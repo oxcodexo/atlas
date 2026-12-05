@@ -93,6 +93,11 @@ class Settings(BaseSettings):
         if self.db_password is None and self.db_password_file is not None:
             self.db_password = SecretStr(_read_secret(self.db_password_file))
 
+        for field in ("db_password", "admin_password", "gateway_token", "router_api_key"):
+            secret = getattr(self, field)
+            if secret is not None and not secret.get_secret_value().strip():
+                setattr(self, field, None)
+
         if self.database_url is None:
             if self.db_password is None:
                 raise ValueError(
@@ -118,11 +123,6 @@ class Settings(BaseSettings):
                 "least 32 characters long"
             )
 
-        if self.gateway_token is not None and not self.gateway_token.get_secret_value().strip():
-            self.gateway_token = None
-        if self.router_api_key is not None and not self.router_api_key.get_secret_value().strip():
-            self.router_api_key = None
-
         self.public_base_url = self.public_base_url.rstrip("/")
         self.gateway_url = self.gateway_url.rstrip("/")
         self.router_url = self.router_url.rstrip("/")
@@ -132,10 +132,6 @@ class Settings(BaseSettings):
     def database_dsn(self) -> str:
         assert self.database_url is not None
         return self.database_url
-
-    @property
-    def router_models_url(self) -> str:
-        return f"{self.router_url}/models"
 
     @property
     def router_health_url(self) -> str:

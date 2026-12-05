@@ -27,8 +27,11 @@ def _alembic(database_url: str, *arguments: str) -> subprocess.CompletedProcess[
 
 
 async def test_migrations_are_idempotent_and_record_the_revision(postgres_url: str) -> None:
-    result = _alembic(postgres_url, "upgrade", "head")
-    assert result.returncode == 0, result.stderr
+    first = _alembic(postgres_url, "upgrade", "head")
+    assert first.returncode == 0, first.stderr
+
+    second = _alembic(postgres_url, "upgrade", "head")
+    assert second.returncode == 0, second.stderr
 
     engine = create_async_engine(postgres_url)
     try:

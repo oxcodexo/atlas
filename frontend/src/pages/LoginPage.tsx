@@ -3,6 +3,7 @@ import { Navigate, useLocation, useNavigate } from "react-router-dom";
 
 import { ApiError } from "../api";
 import { useAuth } from "../auth";
+import { LoadingScreen } from "../components/LoadingScreen";
 
 interface LoginLocationState {
   from?: string;
@@ -17,7 +18,11 @@ export function LoginPage() {
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  if (status === "authenticated") {
+  if (status === "loading") {
+    return <LoadingScreen label="Chargement de la session…" />;
+  }
+
+  if (status === "authenticated" && !submitting) {
     return <Navigate to="/" replace />;
   }
 

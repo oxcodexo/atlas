@@ -27,8 +27,8 @@ Use one Docker Compose project (`compose.yaml`) with six services:
 
 Two networks separate concerns: `edge` carries gateway, router, and study; `data`
 carries study, worker, and db and is marked `internal: true`. Postgres publishes
-no host port. Every image is pinned by version and digest. Data lives in named
-volumes (`pgdata`, `router-data`, `openclaw-state`).
+no host port. Every runtime service image is pinned by version and digest. Data
+lives in named volumes (`pgdata`, `router-data`, `openclaw-state`).
 
 The Python image is multi-stage: Node builds the React bundle, uv installs the
 locked Python environment, and the runtime starts as an unprivileged user. A

@@ -7,6 +7,7 @@ import logging
 import sys
 from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import quote
 
 from atlas.config import Settings
 
@@ -16,18 +17,20 @@ class JsonFormatter(logging.Formatter):
         super().__init__()
         self._redact = [value for value in redact if value]
 
-    def format(self, record: logging.LogRecord) -> str:
-        message = record.getMessage()
+    def _redact_text(self, text: str) -> str:
         for secret in self._redact:
-            message = message.replace(secret, "***")
+            text = text.replace(secret, "***")
+        return text
+
+    def format(self, record: logging.LogRecord) -> str:
         payload: dict[str, Any] = {
             "timestamp": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
             "level": record.levelname,
             "logger": record.name,
-            "message": message,
+            "message": self._redact_text(record.getMessage()),
         }
         if record.exc_info:
-            payload["exception"] = self.formatException(record.exc_info)
+            payload["exception"] = self._redact_text(self.formatException(record.exc_info))
         for key in ("service", "worker_id", "job_id", "kind", "duration_ms"):
             value = getattr(record, key, None)
             if value is not None:
@@ -36,9 +39,11 @@ class JsonFormatter(logging.Formatter):
 
 
 def configure_logging(settings: Settings) -> None:
+    database_password = settings.db_password.get_secret_value() if settings.db_password else ""
     secrets = [
         settings.secret_key.get_secret_value() if settings.secret_key else "",
-        settings.db_password.get_secret_value() if settings.db_password else "",
+        database_password,
+        quote(database_password, safe="") if database_password else "",
         settings.admin_password.get_secret_value() if settings.admin_password else "",
         settings.gateway_token.get_secret_value() if settings.gateway_token else "",
         settings.router_api_key.get_secret_value() if settings.router_api_key else "",

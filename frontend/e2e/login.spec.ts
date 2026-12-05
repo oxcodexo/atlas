@@ -11,7 +11,10 @@ test("login opens the protected study shell and system health", async ({ page })
   await page.getByLabel("Mot de passe").fill(password);
   await page.getByRole("button", { name: "Se connecter" }).click();
 
-  await expect(page).toHaveURL("http://127.0.0.1:8010/");
+  await expect(page).toHaveURL("http://127.0.0.1:8010/system");
+  await expect(page.getByRole("heading", { name: "Système", exact: true })).toBeVisible();
+
+  await page.getByRole("link", { name: "Tableau de bord" }).click();
   await expect(page.getByRole("heading", { name: "Tableau de bord" })).toBeVisible();
 
   await page.getByRole("link", { name: "Système", exact: true }).click();

@@ -9,6 +9,7 @@ from typing import Any
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -93,12 +94,17 @@ def _register_error_handlers(app: FastAPI) -> None:
     async def validation_error_handler(
         request: Request, exc: RequestValidationError
     ) -> JSONResponse:
+        # Do not echo submitted values (including passwords) back in errors.
+        errors = [
+            {key: value for key, value in error.items() if key in {"loc", "msg", "type"}}
+            for error in exc.errors()
+        ]
         return JSONResponse(
             {
                 "error": {
                     "code": "validation_error",
                     "message": "La requête est invalide.",
-                    "details": {"errors": exc.errors()},
+                    "details": {"errors": jsonable_encoder(errors)},
                 }
             },
             status_code=422,

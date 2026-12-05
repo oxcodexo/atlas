@@ -74,7 +74,8 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   }
 
   if (!SAFE_METHODS.has(method)) {
-    csrfToken = csrfToken ?? readCookie(CSRF_COOKIE);
+    // Prefer the cookie: it is what the server's double-submit check sees.
+    csrfToken = readCookie(CSRF_COOKIE) ?? csrfToken;
     if (!csrfToken) {
       csrfToken = await fetchCsrfToken();
     }

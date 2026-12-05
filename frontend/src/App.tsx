@@ -1,6 +1,7 @@
 import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 
 import { useAuth } from "./auth";
+import { LoadingScreen } from "./components/LoadingScreen";
 import { AppLayout } from "./pages/AppLayout";
 import { DashboardPage } from "./pages/DashboardPage";
 import { LoginPage } from "./pages/LoginPage";
@@ -11,12 +12,7 @@ function ProtectedRoutes() {
   const location = useLocation();
 
   if (status === "loading") {
-    return (
-      <main className="loading-shell" aria-live="polite">
-        <span className="spinner" aria-hidden="true" />
-        Chargement de la session…
-      </main>
-    );
+    return <LoadingScreen label="Chargement de la session…" />;
   }
 
   if (status === "anonymous") {

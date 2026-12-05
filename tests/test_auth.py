@@ -151,6 +151,20 @@ async def test_login_rejects_a_foreign_origin(client: httpx.AsyncClient) -> None
     assert accepted.status_code == 200
 
 
+async def test_validation_errors_do_not_echo_submitted_credentials(
+    client: httpx.AsyncClient,
+) -> None:
+    token = (await client.get("/api/auth/csrf")).json()["csrf_token"]
+    sentinel = "do-not-echo-" + "x" * 1100
+    response = await client.post(
+        "/api/auth/login",
+        json={"username": "student", "password": sentinel},
+        headers={"X-CSRF-Token": token},
+    )
+    assert response.status_code == 422
+    assert sentinel not in response.text
+
+
 async def test_unauthenticated_requests_are_rejected(client: httpx.AsyncClient) -> None:
     session = await client.get("/api/auth/session")
     assert session.status_code == 401

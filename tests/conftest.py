@@ -3,7 +3,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from pathlib import Path
 
 import httpx
@@ -66,7 +66,7 @@ class FakeUpstream:
 
 
 @pytest.fixture(scope="session")
-def postgres_url() -> AsyncIterator[str]:
+def postgres_url() -> Iterator[str]:
     with PostgresContainer(
         "pgvector/pgvector:pg17",
         driver="asyncpg",
@@ -141,7 +141,7 @@ async def client(app) -> AsyncIterator[httpx.AsyncClient]:
 
 
 @pytest.fixture
-def login() -> Callable[..., object]:
+def login() -> Callable[..., Awaitable[httpx.Response]]:
     async def _login(
         client: httpx.AsyncClient,
         username: str = "student",

@@ -48,14 +48,6 @@ async def ensure_admin_user(
     return user
 
 
-async def create_user(db: AsyncSession, security: Security, username: str, password: str) -> User:
-    user = User(username=username, password_hash=security.hash_password(password))
-    db.add(user)
-    await db.commit()
-    await db.refresh(user)
-    return user
-
-
 async def set_user_password(
     db: AsyncSession, security: Security, username: str, password: str
 ) -> User:

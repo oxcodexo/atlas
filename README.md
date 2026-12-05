@@ -80,7 +80,7 @@ can mount as files are stored under `secrets/` (directory mode `700`, files mode
 | Secret file | Used by |
 |---|---|
 | `secrets/db_password.txt` | `db` (`POSTGRES_PASSWORD_FILE`) and `study`/`worker`/`migrate` |
-| `secrets/secret_key.txt` | `study` — session/CSRF signing and application secret |
+| `secrets/secret_key.txt` | `study`, `worker`, `migrate` — application secret reserved for signing/encryption as features land |
 | `secrets/admin_password.txt` | first-run local account bootstrap |
 
 The gateway token and 9Router credentials stay in `.env` because those images
@@ -93,17 +93,32 @@ chmod 600 secrets/* .env
 ```
 
 Configuration is validated at boot. The stack refuses to start if the database
-password or a 32+ character `ATLAS_SECRET_KEY_FILE` is missing.
+password or a 32+ character `ATLAS_SECRET_KEY`/`ATLAS_SECRET_KEY_FILE` is
+missing.
 
 ## Development
 
+The Compose stack is the supported full-stack development environment:
+
 ```bash
-uv sync
-uv run alembic upgrade head          # needs a reachable PostgreSQL
-uv run uvicorn atlas.asgi:app --reload
+docker compose up --build -d
+docker compose logs -f study worker
 ```
 
-For the React app:
+The `db` service is intentionally not published to the host, so Alembic and
+uvicorn are not run directly on the host against the Compose database. Use the
+one-shot `migrate` service for migrations, or point `ATLAS_DATABASE_URL` at a
+separate local PostgreSQL when working outside Compose.
+
+Backend tests run on the host and start their own disposable PostgreSQL
+container:
+
+```bash
+uv sync
+uv run pytest
+```
+
+For the React dev server, run the Compose API first, then:
 
 ```bash
 cd frontend

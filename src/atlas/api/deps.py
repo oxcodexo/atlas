@@ -43,10 +43,6 @@ async def get_current_session(
     return session
 
 
-async def get_current_user(session: AuthSession = Depends(get_current_session)) -> AuthSession:
-    return session
-
-
 async def require_session_csrf(
     request: Request,
     session: AuthSession = Depends(get_current_session),

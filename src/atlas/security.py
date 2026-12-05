@@ -47,4 +47,6 @@ class Security:
 
     @staticmethod
     def tokens_equal(left: str, right: str) -> bool:
-        return compare_digest(left, right)
+        # compare_digest rejects non-ASCII str values; compare UTF-8 bytes so a
+        # malformed header becomes a normal CSRF rejection, not a 500.
+        return compare_digest(left.encode("utf-8"), right.encode("utf-8"))
