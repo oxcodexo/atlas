@@ -1,0 +1,219 @@
+name: atlas
+
+x-study-image: &study-image
+  image: atlas-study:0.1.0
+  build:
+    context: .
+    dockerfile: Dockerfile
+
+x-database-env: &database-env
+  ATLAS_DB_HOST: db
+  ATLAS_DB_PORT: "5432"
+  ATLAS_DB_NAME: atlas
+  ATLAS_DB_USER: atlas
+  ATLAS_DB_PASSWORD_FILE: /run/secrets/db_password
+
+x-app-secrets: &app-secrets
+  - db_password
+  - secret_key
+
+services:
+  db:
+    image: pgvector/pgvector:pg17@sha256:b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: atlas
+      POSTGRES_USER: atlas
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_password
+      PGDATA: /var/lib/postgresql/data/pgdata
+    secrets:
+      - db_password
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    networks:
+      - data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U atlas -d atlas"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
+    security_opt:
+      - no-new-privileges:true
+
+  migrate:
+    <<: *study-image
+    restart: "no"
+    command: ["alembic", "upgrade", "head"]
+    environment:
+      <<: *database-env
+      ATLAS_SECRET_KEY_FILE: /run/secrets/secret_key
+      ATLAS_ENVIRONMENT: local
+    secrets: *app-secrets
+    networks:
+      - data
+    depends_on:
+      db:
+        condition: service_healthy
+    security_opt:
+      - no-new-privileges:true
+
+  study:
+    <<: *study-image
+    restart: unless-stopped
+    environment:
+      <<: *database-env
+      ATLAS_ENVIRONMENT: local
+      ATLAS_PUBLIC_BASE_URL: ${ATLAS_PUBLIC_BASE_URL:-http://127.0.0.1:8000}
+      ATLAS_COOKIE_SECURE: ${ATLAS_COOKIE_SECURE:-false}
+      ATLAS_SECRET_KEY_FILE: /run/secrets/secret_key
+      ATLAS_ADMIN_USERNAME: ${ATLAS_ADMIN_USERNAME:-student}
+      ATLAS_ADMIN_PASSWORD_FILE: /run/secrets/admin_password
+      ATLAS_GATEWAY_URL: http://gateway:18789
+      ATLAS_GATEWAY_TOKEN: ${OPENCLAW_GATEWAY_TOKEN:?set OPENCLAW_GATEWAY_TOKEN in .env}
+      ATLAS_ROUTER_URL: http://router:20128/v1
+      ATLAS_ROUTER_API_KEY: ${ATLAS_ROUTER_API_KEY:-}
+      ATLAS_LOG_LEVEL: ${ATLAS_LOG_LEVEL:-INFO}
+    secrets:
+      - db_password
+      - secret_key
+      - admin_password
+    ports:
+      - "127.0.0.1:8000:8000"
+    networks:
+      - edge
+      - data
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      gateway:
+        condition: service_started
+      router:
+        condition: service_started
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)",
+        ]
+      interval: 10s
+      timeout: 4s
+      retries: 10
+      start_period: 10s
+    security_opt:
+      - no-new-privileges:true
+
+  worker:
+    <<: *study-image
+    restart: unless-stopped
+    command: ["python", "-m", "atlas.worker"]
+    environment:
+      <<: *database-env
+      ATLAS_ENVIRONMENT: local
+      ATLAS_SECRET_KEY_FILE: /run/secrets/secret_key
+      ATLAS_LOG_LEVEL: ${ATLAS_LOG_LEVEL:-INFO}
+    secrets: *app-secrets
+    networks:
+      - data
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-m", "atlas.cli", "worker-health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    security_opt:
+      - no-new-privileges:true
+
+  gateway:
+    image: ghcr.io/openclaw/openclaw:2026.9.4@sha256:cc596b846506a5f4cfcee111394a2725f375f01cca2ebb492a161fd1b747f101
+    restart: unless-stopped
+    init: true
+    command:
+      ["node", "dist/index.js", "gateway", "--bind", "lan", "--port", "18789"]
+    environment:
+      HOME: /home/node
+      OPENCLAW_HOME: /home/node
+      OPENCLAW_STATE_DIR: /home/node/.openclaw
+      OPENCLAW_CONFIG_PATH: /home/node/.openclaw/openclaw.json
+      OPENCLAW_CONFIG_DIR: /home/node/.openclaw
+      OPENCLAW_CONFIG_READONLY: "1"
+      OPENCLAW_WORKSPACE_DIR: /home/node/.openclaw/workspace
+      OPENCLAW_GATEWAY_PORT: "18789"
+      OPENCLAW_GATEWAY_BIND: lan
+      OPENCLAW_GATEWAY_TOKEN: ${OPENCLAW_GATEWAY_TOKEN:?set OPENCLAW_GATEWAY_TOKEN in .env}
+      OPENCLAW_DISABLE_BONJOUR: "1"
+      OPENCLAW_TZ: ${ATLAS_TIMEZONE:-Europe/Paris}
+    volumes:
+      - openclaw-state:/home/node/.openclaw
+      - ./docker/openclaw.json:/home/node/.openclaw/openclaw.json:ro
+    ports:
+      - "127.0.0.1:18789:18789"
+    networks:
+      - edge
+    healthcheck:
+      test: ["CMD", "node", "dist/docker-healthcheck.js"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    cap_drop:
+      - NET_RAW
+      - NET_ADMIN
+    security_opt:
+      - no-new-privileges:true
+
+  router:
+    image: decolua/9router:0.5.112@sha256:fab111d99b23bde6c8944ca22982603ab0b09e917a0b1e4ce42a24b05753bec9
+    restart: unless-stopped
+    environment:
+      DATA_DIR: /app/data
+      PORT: "20128"
+      HOSTNAME: "0.0.0.0"
+      NODE_ENV: production
+      INITIAL_PASSWORD: ${ROUTER_INITIAL_PASSWORD:?set ROUTER_INITIAL_PASSWORD in .env}
+      JWT_SECRET: ${ROUTER_JWT_SECRET:?set ROUTER_JWT_SECRET in .env}
+      REQUIRE_API_KEY: ${ROUTER_REQUIRE_API_KEY:-false}
+      AUTH_COOKIE_SECURE: "false"
+    volumes:
+      - router-data:/app/data
+    ports:
+      - "127.0.0.1:20128:20128"
+    networks:
+      - edge
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:20128/').then(r=>process.exit(r.status<500?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    security_opt:
+      - no-new-privileges:true
+
+networks:
+  edge:
+  data:
+    internal: true
+
+volumes:
+  pgdata:
+  router-data:
+  openclaw-state:
+
+secrets:
+  db_password:
+    file: ./secrets/db_password.txt
+  secret_key:
+    file: ./secrets/secret_key.txt
+  admin_password:
+    file: ./secrets/admin_password.txt

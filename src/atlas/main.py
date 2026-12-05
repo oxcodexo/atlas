@@ -1,0 +1,150 @@
+"""FastAPI application factory."""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from typing import Any
+
+import httpx
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
+from atlas.api import auth, system
+from atlas.auth_service import ensure_admin_user
+from atlas.config import Settings, get_settings
+from atlas.db import Database
+from atlas.errors import ApiError, error_payload
+from atlas.health import HealthChecker
+from atlas.logging import configure_logging
+from atlas.middleware import CsrfMiddleware, SecurityHeadersMiddleware
+from atlas.security import Security
+
+logger = logging.getLogger("atlas.app")
+
+
+def create_app(
+    settings: Settings | None = None,
+    *,
+    http_transport: httpx.AsyncBaseTransport | None = None,
+) -> FastAPI:
+    app_settings = settings or get_settings()
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        configure_logging(app_settings)
+        db = Database(app_settings.database_dsn)
+        security = Security(app_settings)
+        app.state.db = db
+        app.state.security = security
+        app.state.health_checker = HealthChecker(app_settings, db, http_transport=http_transport)
+        try:
+            async with db.session() as session:
+                try:
+                    await ensure_admin_user(session, security, app_settings)
+                except Exception as exc:
+                    raise RuntimeError(
+                        "database schema is not ready; run `alembic upgrade head`"
+                    ) from exc
+            logger.info("study service started", extra={"service": "study"})
+            yield
+        finally:
+            await db.dispose()
+            logger.info("study service stopped", extra={"service": "study"})
+
+    app = FastAPI(
+        title=app_settings.app_name,
+        version=app_settings.version,
+        lifespan=lifespan,
+    )
+    app.state.settings = app_settings
+
+    # The last middleware added is the outermost one: security headers also
+    # apply to CSRF rejections.
+    app.add_middleware(CsrfMiddleware, settings=app_settings)
+    app.add_middleware(SecurityHeadersMiddleware)
+
+    app.include_router(auth.router)
+    app.include_router(system.router)
+
+    @app.get("/health", tags=["system"])
+    async def liveness() -> dict[str, str]:
+        return {"status": "ok", "service": "atlas-study", "version": app_settings.version}
+
+    _register_error_handlers(app)
+    _mount_frontend(app, app_settings)
+    return app
+
+
+def _register_error_handlers(app: FastAPI) -> None:
+    @app.exception_handler(ApiError)
+    async def api_error_handler(request: Request, exc: ApiError) -> JSONResponse:
+        return JSONResponse(
+            error_payload(exc),
+            status_code=exc.status_code,
+            headers=exc.headers,
+        )
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error_handler(
+        request: Request, exc: RequestValidationError
+    ) -> JSONResponse:
+        return JSONResponse(
+            {
+                "error": {
+                    "code": "validation_error",
+                    "message": "La requête est invalide.",
+                    "details": {"errors": exc.errors()},
+                }
+            },
+            status_code=422,
+        )
+
+    @app.exception_handler(StarletteHTTPException)
+    async def http_error_handler(
+        request: Request, exc: StarletteHTTPException
+    ) -> JSONResponse | FileResponse:
+        if request.url.path.startswith("/api/"):
+            return JSONResponse(
+                {
+                    "error": {
+                        "code": "http.not_found" if exc.status_code == 404 else "http.error",
+                        "message": "Ressource introuvable."
+                        if exc.status_code == 404
+                        else str(exc.detail),
+                    }
+                },
+                status_code=exc.status_code,
+            )
+        return JSONResponse({"detail": exc.detail}, status_code=exc.status_code)
+
+
+def _mount_frontend(app: FastAPI, settings: Settings) -> None:
+    static_dir = settings.static_dir
+    if static_dir.is_dir() and (static_dir / "index.html").is_file():
+        assets_dir = static_dir / "assets"
+        if assets_dir.is_dir():
+            app.mount("/assets", StaticFiles(directory=assets_dir), name="assets")
+
+        @app.get("/{full_path:path}", include_in_schema=False)
+        async def spa_fallback(full_path: str) -> Any:
+            if full_path.startswith(("api/", "mcp/")):
+                raise HTTPException(status_code=404, detail="Not Found")
+            candidate = (static_dir / full_path).resolve()
+            root = static_dir.resolve()
+            if candidate.is_file() and candidate.is_relative_to(root):
+                return FileResponse(candidate)
+            return FileResponse(static_dir / "index.html")
+
+        return
+
+    @app.get("/", include_in_schema=False)
+    async def api_root() -> dict[str, str]:
+        return {
+            "service": "atlas-study",
+            "message": "Frontend non construit. Utilisez /docs pour l'API.",
+        }

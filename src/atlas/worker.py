@@ -1,0 +1,183 @@
+"""Postgres-backed job worker.
+
+The queue is deliberately small: one row per job, claimed with
+``FOR UPDATE SKIP LOCKED``. No Redis or extra broker is introduced.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+import signal
+from collections.abc import Awaitable, Callable
+from contextlib import suppress
+from datetime import UTC, datetime, timedelta
+
+from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+from atlas.config import Settings, get_settings
+from atlas.db import Database
+from atlas.logging import configure_logging
+from atlas.models import Job, WorkerHeartbeat
+
+logger = logging.getLogger("atlas.worker")
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+class Worker:
+    def __init__(self, settings: Settings, db: Database, worker_id: str | None = None) -> None:
+        self.settings = settings
+        self.db = db
+        self.worker_id = worker_id or settings.worker_id or _default_worker_id()
+
+    async def heartbeat(self) -> None:
+        now = _now()
+        async with self.db.session() as session:
+            statement = (
+                pg_insert(WorkerHeartbeat)
+                .values(
+                    worker_id=self.worker_id,
+                    last_seen_at=now,
+                    version=self.settings.version,
+                )
+                .on_conflict_do_update(
+                    index_elements=[WorkerHeartbeat.worker_id],
+                    set_={"last_seen_at": now, "version": self.settings.version},
+                )
+            )
+            await session.execute(statement)
+            await session.commit()
+
+    async def run_once(self) -> bool:
+        await self.heartbeat()
+        job = await self._claim_job()
+        if job is None:
+            return False
+        await self._process(job)
+        return True
+
+    async def run_forever(self) -> None:
+        stop = asyncio.Event()
+        loop = asyncio.get_running_loop()
+        for signame in (signal.SIGINT, signal.SIGTERM):
+            with suppress(NotImplementedError):  # pragma: no cover - non-Unix platforms
+                loop.add_signal_handler(signame, stop.set)
+
+        heartbeat_task = asyncio.create_task(self._heartbeat_loop(stop))
+        logger.info("worker started", extra={"worker_id": self.worker_id})
+        try:
+            while not stop.is_set():
+                processed = await self.run_once()
+                if not processed:
+                    await asyncio.sleep(self.settings.worker_poll_seconds)
+        finally:
+            stop.set()
+            await heartbeat_task
+            logger.info("worker stopped", extra={"worker_id": self.worker_id})
+
+    async def _heartbeat_loop(self, stop: asyncio.Event) -> None:
+        while not stop.is_set():
+            await self.heartbeat()
+            try:
+                await asyncio.wait_for(stop.wait(), timeout=self.settings.worker_heartbeat_seconds)
+            except TimeoutError:
+                continue
+
+    async def _claim_job(self) -> Job | None:
+        now = _now()
+        async with self.db.session() as session:
+            job = await session.scalar(
+                select(Job)
+                .where(Job.status == "queued", Job.run_after <= now)
+                .order_by(Job.created_at)
+                .limit(1)
+                .with_for_update(skip_locked=True)
+            )
+            if job is None:
+                await session.rollback()
+                return None
+            job.status = "running"
+            job.attempts += 1
+            job.started_at = now
+            await session.commit()
+            return job
+
+    async def _process(self, job: Job) -> None:
+        started = _now()
+        try:
+            handler = self._handlers().get(job.kind)
+            if handler is None:
+                raise ValueError(f"unknown job kind: {job.kind}")
+            await handler(job)
+        except Exception as exc:
+            await self._record_failure(job, exc)
+        else:
+            async with self.db.session() as session:
+                stored = await session.get(Job, job.id)
+                if stored is not None:
+                    stored.status = "succeeded"
+                    stored.finished_at = _now()
+                    stored.last_error = None
+                    await session.commit()
+            logger.info(
+                "job succeeded",
+                extra={
+                    "job_id": str(job.id),
+                    "kind": job.kind,
+                    "duration_ms": int((_now() - started).total_seconds() * 1000),
+                },
+            )
+
+    async def _record_failure(self, job: Job, exc: Exception) -> None:
+        async with self.db.session() as session:
+            stored = await session.get(Job, job.id)
+            if stored is None:
+                return
+            stored.last_error = f"{type(exc).__name__}: {exc}"
+            stored.finished_at = _now()
+            if stored.attempts >= stored.max_attempts:
+                stored.status = "dead"
+            else:
+                stored.status = "queued"
+                stored.run_after = _now() + timedelta(seconds=2**stored.attempts)
+            await session.commit()
+        logger.error(
+            "job failed",
+            extra={"job_id": str(job.id), "kind": job.kind},
+            exc_info=exc,
+        )
+
+    def _handlers(self) -> dict[str, Callable[[Job], Awaitable[None]]]:
+        return {
+            "noop": self._handle_noop,
+        }
+
+    async def _handle_noop(self, job: Job) -> None:
+        await asyncio.sleep(0)
+
+
+def _default_worker_id() -> str:
+    hostname = os.environ.get("HOSTNAME", "worker")
+    return f"{hostname}:{os.getpid()}"
+
+
+async def run_worker(settings: Settings) -> None:
+    configure_logging(settings)
+    db = Database(settings.database_dsn)
+    try:
+        await Worker(settings, db).run_forever()
+    finally:
+        await db.dispose()
+
+
+def main() -> None:
+    asyncio.run(run_worker(get_settings()))
+
+
+if __name__ == "__main__":
+    main()

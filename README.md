@@ -1,0 +1,162 @@
+# ATLAS — local-first study system
+
+ATLAS is a single-host, local-first study stack for six CIID courses. This
+repository currently contains the **Phase 0 walking skeleton**: PostgreSQL with
+pgvector, the FastAPI study service, a durable worker, OpenClaw Gateway, 9Router,
+a React study shell behind a local login, and a `/system` health page.
+
+The full product specification lives in
+[`.scratch/atlas/spec.md`](.scratch/atlas/spec.md). Architecture decisions are
+recorded in [`docs/adr/`](docs/adr/), and the shared vocabulary is in
+[`GLOSSARY.md`](GLOSSARY.md).
+
+## What runs
+
+| Service | Host address | Purpose |
+|---|---|---|
+| `study` | `http://127.0.0.1:8000` | FastAPI API and the built React study app |
+| `gateway` | `http://127.0.0.1:18789` | OpenClaw Gateway / Control UI |
+| `router` | `http://127.0.0.1:20128` | 9Router dashboard and OpenAI-compatible API |
+| `db` | internal `data` network only | PostgreSQL 17 + pgvector |
+| `worker` | internal `data` network only | Postgres-backed job consumer |
+
+Only the three loopback ports above are published. `db` and `worker` are never
+reachable from the host network.
+
+## Requirements
+
+- Docker Engine with Compose v2
+- `uv` (Python 3.13 is selected by `.python-version`)
+- Node.js 22+ and npm for the React app and Playwright smoke test
+- `openssl` for the local secret generator
+
+## First start
+
+```bash
+./scripts/init-secrets.sh
+docker compose up --build -d
+docker compose ps
+```
+
+`init-secrets.sh` creates `.env` from `.env.example` if it does not exist and
+generates the local Docker secrets. It prints where the initial password is
+stored:
+
+```bash
+cat secrets/admin_password.txt
+```
+
+Open <http://127.0.0.1:8000>, log in as `student` with that password, then open
+**Système** to see database, API, worker, gateway, and router health.
+
+The first start builds the React bundle and runs `alembic upgrade head` in the
+one-shot `migrate` service before `study` and `worker` start. Re-running
+`docker compose up` is safe; migrations are versioned and idempotent.
+
+To change the local password:
+
+```bash
+docker compose run --rm study atlas user-set-password
+```
+
+### 9Router and OpenClaw
+
+- 9Router dashboard: <http://127.0.0.1:20128>. The initial dashboard password is
+  `ROUTER_INITIAL_PASSWORD` in `.env`. Configure providers and create an API key
+  in the dashboard, then set `ATLAS_ROUTER_API_KEY` in `.env` and restart
+  `study` with `docker compose up -d study`.
+- OpenClaw Control UI: <http://127.0.0.1:18789>. The gateway token is
+  `OPENCLAW_GATEWAY_TOKEN` in `.env`.
+- The skeleton health page only proves that both services are reachable. The
+  model doctor (ticket 02) proves chat, tool calling, JSON, and embeddings once
+  providers are configured.
+
+## Configuration and secret permissions
+
+All local configuration is read from `.env` (mode `600`). Secrets that Docker
+can mount as files are stored under `secrets/` (directory mode `700`, files mode
+`600`) and passed to containers with `*_FILE` variables:
+
+| Secret file | Used by |
+|---|---|
+| `secrets/db_password.txt` | `db` (`POSTGRES_PASSWORD_FILE`) and `study`/`worker`/`migrate` |
+| `secrets/secret_key.txt` | `study` — session/CSRF signing and application secret |
+| `secrets/admin_password.txt` | first-run local account bootstrap |
+
+The gateway token and 9Router credentials stay in `.env` because those images
+read them from environment variables. `.env`, `secrets/`, and generated
+frontend/test artifacts are git-ignored. Never commit them.
+
+```bash
+chmod 700 secrets
+chmod 600 secrets/* .env
+```
+
+Configuration is validated at boot. The stack refuses to start if the database
+password or a 32+ character `ATLAS_SECRET_KEY_FILE` is missing.
+
+## Development
+
+```bash
+uv sync
+uv run alembic upgrade head          # needs a reachable PostgreSQL
+uv run uvicorn atlas.asgi:app --reload
+```
+
+For the React app:
+
+```bash
+cd frontend
+npm ci
+npm run dev
+```
+
+The Vite dev server proxies `/api` to `http://127.0.0.1:8000`.
+
+### Checks
+
+```bash
+make lint          # ruff + frontend typecheck
+make typecheck     # mypy + tsc
+make test          # pytest against a real PostgreSQL testcontainer
+make e2e           # build SPA + Playwright login smoke test
+```
+
+`make test` requires a running Docker daemon because it starts
+`pgvector/pgvector:pg17` through testcontainers and applies the same Alembic
+migrations used in production. The Playwright smoke test starts its own
+disposable PostgreSQL container and the real FastAPI app, then verifies login,
+the protected shell, `/system` health cards, session persistence on reload, and
+logout.
+
+## API and security
+
+- `GET /health` — unauthenticated liveness probe.
+- `GET /api/auth/csrf` — issues the CSRF cookie/token used by the login form.
+- `POST /api/auth/login` — Argon2id login; HttpOnly, SameSite=Lax session cookie.
+- `GET /api/auth/session` — current user, CSRF token, expiry.
+- `POST /api/auth/logout` — revokes the server-side session.
+- `GET /api/system/health` — authenticated health snapshot with timestamp.
+
+Every state-changing request under `/api` requires a `X-CSRF-Token` header that
+matches the CSRF cookie. Login failures are rate-limited per username and IP in
+PostgreSQL, so the limit survives process restarts. Sessions are server-side
+rows and logout deletes the row immediately.
+
+## Project layout
+
+```text
+src/atlas/          FastAPI app, auth, health, worker, CLI
+migrations/         Alembic migrations (one initial revision)
+frontend/           React + Vite study shell and Playwright smoke test
+docs/adr/           architecture decision records
+docs/operations.md  setup, health, and secret-handling notes
+tests/              API/auth/worker tests against real PostgreSQL
+compose.yaml        loopback-only local stack
+```
+
+## Out of scope for this ticket
+
+Ingestion, the wiki, MCP, quizzes, mastery, backups, and Tailscale arrive in
+later tickets. The schema and service boundaries here are deliberately small so
+those features can land without reshaping auth or the worker.

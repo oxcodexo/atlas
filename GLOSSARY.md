@@ -1,0 +1,168 @@
+# GLOSSARY
+
+Shared vocabulary for ATLAS. Use these terms consistently in issues, ADRs, code,
+tests, and UI copy. Where a term has a stable identifier, that identifier — not a
+display label — is the canonical key.
+
+## Roles and surfaces
+
+**ATLAS** — The Study Manager agent. Reads all courses, writes only cross-course
+syntheses, sees all progress, and delegates tutoring work to course tutors.
+
+**Study service** — The Python/FastAPI application in `src/atlas/`. It owns
+domain state and policy: sources, chunks, wiki index, review, quizzes, mastery,
+jobs, and audit. Agents reach it through MCP, never through direct database
+access.
+
+**Study app** — The React application served by the study service at
+`http://127.0.0.1:8000`. Primary surface for ingestion, the wiki, review,
+quizzes, progress, and `/system`.
+
+**Control UI** — The OpenClaw Control UI at `http://127.0.0.1:18789`. The chat
+and agent-delegation surface. Not reimplemented inside the study app.
+
+**Two surfaces** — The deliberate split between the study app (domain work) and
+OpenClaw Control UI (chat). Citations move from chat into the study app; chat is
+not duplicated.
+
+**Course** — One of six curriculum areas, identified by a stable code and a
+display title. The code is used for scopes, wiki namespaces, and citations.
+
+| Code | Display title | Tutor |
+|---|---|---|
+| `ada` | Programmation Python & Structures de Données | ADA |
+| `euler` | Mathématiques Appliquées à l'IA | EULER |
+| `turing` | Fondements de l'IA et du Machine Learning | TURING |
+| `codd` | Bases de Données SQL & NoSQL | CODD |
+| `shannon` | Compétence Numérique & Culture IA | SHANNON |
+| `berners` | Développement Web & API REST Hybride | BERNERS |
+
+**Tutor** — One of six course agents (ADA, EULER, TURING, CODD, SHANNON,
+BERNERS). Reads all courses, writes only its own course, and owns that course's
+quizzes and progress.
+
+**Scope** — One of seven authorization boundaries: `atlas` plus the six course
+codes. Each scope has its own MCP bearer token and write rules.
+
+## Knowledge and provenance
+
+**Source** — An immutable uploaded artifact (slides, TD, exam, external
+reference, or student note) with course, kind, sensitivity, SHA-256 content hash,
+and version. A changed file creates a new version; old versions remain readable
+for citations.
+
+**Source page** — One page of a source after conversion, with engine, extracted
+text/Markdown, quality score, page number, and bounding boxes.
+
+**Chunk** — The retrieval unit derived from a source page, at most ~800 tokens
+with ~100 tokens of overlap. Carries page/bbox, French and English full-text
+vectors, and optionally an embedding.
+
+**Evidence** — A citation record linking a wiki claim or quiz item to a source,
+page, quote, and bounding box.
+
+**Citation** — The user-facing resolution of evidence: source ID, page, quote,
+bbox, and a deep link into the source viewer. A citation that cannot resolve is
+a lint failure.
+
+**Wiki page** — A Markdown file with YAML frontmatter conforming to
+`atlas/wiki/v1`. One page per concept, source, synthesis, report, or note. The
+wiki is the source of truth; PostgreSQL indexes it.
+
+**Wiki index** — The database mirror of wiki frontmatter and links (page ID,
+course, type, title, origin, AI-generated flag, status, path, content hash). It
+is rebuildable from committed Markdown.
+
+**Origin** — Where knowledge comes from: `official`, `external`, `student`,
+`ai`, or `mixed`. Independent of who wrote the page.
+
+**AI-generated** — Whether page text was written by a model. Independent of
+origin and status.
+
+**Status** — Review state: `draft`, `approved`, or `deprecated`.
+
+**Provenance** — The combination of origin, AI-generated flag, status, evidence,
+and review history shown on every knowledge artifact.
+
+**Review item** — A queued human decision on a wiki page, quiz item, or exam
+simulation, with tier `normal` or `exam-critical`.
+
+**Tiered review** — Auto-approved source pages and validated practice quizzes;
+normal review for AI-written concept and synthesis pages; exam-critical review
+for exam simulations and exam-critical claims. Exam-critical claims require at
+least one official or external evidence record.
+
+**Sensitivity** — Content handling class: `course` may go to cloud providers;
+`personal` and `restricted` stay local and never enter embeddings, agent
+prompts, or MCP retrieval.
+
+## Retrieval and models
+
+**Hybrid retrieval** — The combination of PostgreSQL full-text search (`french`
+and `english` configurations) with pgvector cosine similarity. Results are fused
+with reciprocal rank fusion (RRF), then boosted for approved status, official or
+external evidence, exam relevance, and recency.
+
+**Degraded search** — Full-text-only search when embeddings are unavailable. The
+result explicitly says it is degraded; there is no silent model fallback.
+
+**Embedding cache** — Embeddings keyed by chunk content hash, so re-indexing
+unchanged text does not call the provider again.
+
+**9Router** — The sole model and embedding gateway at
+`http://127.0.0.1:20128`. It owns provider credentials and OpenAI-compatible
+routing. There is no second router or fallback endpoint.
+
+**Model doctor** — The CLI and `/system` check that verifies 9Router chat, tool
+calling, JSON output, embeddings, and embedding dimension before ingestion is
+enabled.
+
+**MCP** — Model Context Protocol over Streamable HTTP at `/mcp/{scope}`. The
+stable boundary between OpenClaw agents and the study service.
+
+**MCP token** — A per-scope bearer token, stored hashed at rest. The server
+derives the allowed course from the token and enforces it on every write.
+
+**Golden set** — Twenty ADA questions with reference answers and citations. A
+manual evaluation harness for model or prompt changes, not a pass/fail CI test.
+
+## Assessment and learning
+
+**Attempt** — One student submission to a quiz item, with answer, score,
+feedback, duration, item, and concept IDs.
+
+**Mastery** — A Beta posterior per concept derived from quiz evidence, with
+confidence and a `weak` (< 0.4), `developing` (0.4–0.7), or `strong` (> 0.7)
+band. Decays toward the prior with a 30-day half-life.
+
+**Feature flag** — A configuration switch for an unfinished capability. FSRS
+scheduling is prepared behind a flag but has no v1 UI.
+
+**FSRS** — Free Spaced Repetition Scheduler. Deferred; only its schema hooks are
+prepared in v1.
+
+## Runtime and operations
+
+**Gateway** — The OpenClaw Gateway container, exposed only at
+`127.0.0.1:18789`. Owns agent sessions, prompts, workspaces, and delegation.
+
+**Router** — The 9Router container, exposed only at `127.0.0.1:20128`.
+
+**Worker** — The Python process that consumes the PostgreSQL job table using
+`FOR UPDATE SKIP LOCKED`, with bounded retries, exponential backoff, and a
+dead-letter status. Publishes a heartbeat for health checks.
+
+**Job** — A durable unit of background work (`kind`, `payload`, `status`,
+`attempts`, `error`, timestamps). Ingestion and re-embedding run as jobs.
+
+**Health snapshot** — The authenticated `/api/system/health` response: status
+for API, database (including migration revision), worker, gateway, and router,
+plus `checked_at` and an overall status.
+
+**Local-first** — All domain state, secrets, and sources stay on the host.
+Cloud models receive `course` content only through 9Router; personal and
+restricted content never leaves the machine.
+
+**Compose stack** — The single-host Docker Compose project in `compose.yaml`:
+`db`, `migrate`, `study`, `worker`, `gateway`, and `router`. Only loopback ports
+are published; `db` and `worker` stay on the internal `data` network.

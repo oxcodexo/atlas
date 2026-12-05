@@ -1,0 +1,55 @@
+# ADR-0005: Per-scope MCP token isolation
+
+- Status: Accepted
+- Date: 2026-12-05
+
+## Context
+
+Seven agents share one study service: ATLAS plus six course tutors. They all
+need to read broadly, but a tutor must not write into another course, and a
+prompt-injection or delegation mistake must not become cross-course corruption.
+OpenClaw plugin APIs are experimental, so the agent boundary must stay stable
+and narrow.
+
+## Decision
+
+Expose the study service as Streamable HTTP MCP at `/mcp/{scope}`. There are
+seven scopes: `atlas`, `ada`, `euler`, `turing`, `codd`, `shannon`, and `berners`.
+
+- Each scope has its own bearer token, stored hashed at rest.
+- The server derives the allowed course from the token; the model never supplies
+  or claims a scope.
+- Reads are broadly allowed so tutors can consult other courses.
+- Writes are limited: ATLAS may write cross-course `syntheses/`; a tutor may
+  write only its own course.
+- Every tool has an explicit read/write scope in the MCP contract. Forbidden
+  writes return a stable structured error.
+- Agents receive only their own MCP server prefix. They have no `exec`, shell,
+  browser-control, or config tools. External research goes through a read-only
+  search/fetch tool and is marked `external`.
+- `personal` and `restricted` content never appears in MCP results.
+- MCP errors are structured: validation, forbidden scope, not found, conflict,
+  unsupported, and internal error.
+
+The contract is specified in the product spec and covered by contract tests:
+tool listing, schemas, structured errors, and a token for one course that cannot
+read or write another course's private data.
+
+## Consequences
+
+- A leaked tutor token cannot write outside its course.
+- Token rotation is per scope and does not affect other agents.
+- The MCP layer, not prompt wording, is the security boundary.
+- A tool added later must declare its scopes and be tested through the same
+  contract; there is no implicit "trusted agent" path.
+- Token provisioning is part of setup and must be documented; the initial
+  skeleton does not expose MCP yet, but the auth model is fixed now.
+
+## Alternatives considered
+
+- **One shared token with prompt-level rules:** rejected; prompts are not a
+  security boundary.
+- **Separate service per course:** rejected; six deployments and duplicate
+  schemas for no isolation benefit at this scale.
+- **Direct database access for agents:** rejected; bypasses policy, provenance,
+  and audit.

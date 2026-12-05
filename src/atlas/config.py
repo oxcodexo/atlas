@@ -1,0 +1,162 @@
+"""Application configuration.
+
+All required values are validated at boot. Secrets may be supplied directly
+through the environment or through files, which is how Docker secrets are
+mounted.
+"""
+
+from __future__ import annotations
+
+from functools import lru_cache
+from pathlib import Path
+from urllib.parse import quote
+
+from pydantic import Field, SecretStr, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_prefix="ATLAS_",
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+        case_sensitive=False,
+    )
+
+    app_name: str = "ATLAS"
+    version: str = "0.1.0"
+    environment: str = "local"
+    log_level: str = "INFO"
+
+    public_base_url: str = "http://127.0.0.1:8000"
+    extra_allowed_origins: str = ""
+    cookie_secure: bool = False
+
+    # Database: either a complete URL or the individual parts. The password may
+    # come from a Docker secret file.
+    database_url: str | None = None
+    db_host: str = "localhost"
+    db_port: int = 5432
+    db_name: str = "atlas"
+    db_user: str = "atlas"
+    db_password: SecretStr | None = None
+    db_password_file: Path | None = None
+
+    secret_key: SecretStr | None = None
+    secret_key_file: Path | None = None
+
+    admin_username: str = "student"
+    admin_password: SecretStr | None = None
+    admin_password_file: Path | None = None
+
+    session_cookie_name: str = "atlas_session"
+    csrf_cookie_name: str = "atlas_csrf"
+    session_ttl_hours: int = 168
+
+    login_max_attempts: int = 5
+    login_window_minutes: int = 15
+
+    argon2_time_cost: int = 3
+    argon2_memory_cost: int = 65536
+    argon2_parallelism: int = 4
+
+    gateway_url: str = "http://127.0.0.1:18789"
+    gateway_token: SecretStr | None = None
+    router_url: str = "http://127.0.0.1:20128/v1"
+    router_api_key: SecretStr | None = None
+    health_timeout_seconds: float = 2.0
+
+    worker_heartbeat_seconds: float = 5.0
+    worker_stale_seconds: float = 30.0
+    worker_poll_seconds: float = 1.0
+    worker_id: str | None = None
+
+    static_dir: Path = Field(default=Path("static"))
+
+    @property
+    def allowed_origins(self) -> list[str]:
+        origins = [self.public_base_url.rstrip("/")]
+        origins.extend(
+            origin.strip().rstrip("/")
+            for origin in self.extra_allowed_origins.split(",")
+            if origin.strip()
+        )
+        return origins
+
+    @model_validator(mode="after")
+    def load_secret_files_and_validate(self) -> Settings:
+        if self.secret_key is None and self.secret_key_file is not None:
+            self.secret_key = SecretStr(_read_secret(self.secret_key_file))
+        if self.admin_password is None and self.admin_password_file is not None:
+            self.admin_password = SecretStr(_read_secret(self.admin_password_file))
+        if self.db_password is None and self.db_password_file is not None:
+            self.db_password = SecretStr(_read_secret(self.db_password_file))
+
+        if self.database_url is None:
+            if self.db_password is None:
+                raise ValueError(
+                    "database credentials are required: set ATLAS_DATABASE_URL or "
+                    "ATLAS_DB_PASSWORD / ATLAS_DB_PASSWORD_FILE"
+                )
+            password = quote(self.db_password.get_secret_value(), safe="")
+            user = quote(self.db_user, safe="")
+            self.database_url = (
+                f"postgresql+asyncpg://{user}:{password}"
+                f"@{self.db_host}:{self.db_port}/{self.db_name}"
+            )
+        elif self.database_url.startswith("postgresql://"):
+            self.database_url = self.database_url.replace(
+                "postgresql://", "postgresql+asyncpg://", 1
+            )
+        elif self.database_url.startswith("postgres://"):
+            self.database_url = self.database_url.replace("postgres://", "postgresql+asyncpg://", 1)
+
+        if self.secret_key is None or len(self.secret_key.get_secret_value()) < 32:
+            raise ValueError(
+                "ATLAS_SECRET_KEY or ATLAS_SECRET_KEY_FILE is required and must be at "
+                "least 32 characters long"
+            )
+
+        if self.gateway_token is not None and not self.gateway_token.get_secret_value().strip():
+            self.gateway_token = None
+        if self.router_api_key is not None and not self.router_api_key.get_secret_value().strip():
+            self.router_api_key = None
+
+        self.public_base_url = self.public_base_url.rstrip("/")
+        self.gateway_url = self.gateway_url.rstrip("/")
+        self.router_url = self.router_url.rstrip("/")
+        return self
+
+    @property
+    def database_dsn(self) -> str:
+        assert self.database_url is not None
+        return self.database_url
+
+    @property
+    def router_models_url(self) -> str:
+        return f"{self.router_url}/models"
+
+    @property
+    def router_health_url(self) -> str:
+        base = self.router_url.removesuffix("/v1")
+        return f"{base}/api/health"
+
+    @property
+    def gateway_health_url(self) -> str:
+        return f"{self.gateway_url}/"
+
+
+def _read_secret(path: Path) -> str:
+    try:
+        value = path.read_text(encoding="utf-8").strip()
+    except OSError as exc:
+        raise ValueError(f"cannot read secret file {path}: {exc}") from exc
+    if not value:
+        raise ValueError(f"secret file {path} is empty")
+    return value
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

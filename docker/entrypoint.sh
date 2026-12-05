@@ -1,0 +1,29 @@
+#!/bin/sh
+set -eu
+
+# Docker Compose mounts secrets as root-owned files outside Swarm. Load them
+# before dropping to the unprivileged application user.
+load_secret() {
+    variable="$1"
+    file_variable="${variable}_FILE"
+    eval "secret_file=\${$file_variable:-}"
+    if [ -n "$secret_file" ]; then
+        if [ ! -r "$secret_file" ]; then
+            echo "atlas-entrypoint: cannot read $secret_file" >&2
+            exit 1
+        fi
+        secret_value="$(cat "$secret_file")"
+        export "$variable=$secret_value"
+        unset "$file_variable"
+    fi
+}
+
+load_secret ATLAS_DB_PASSWORD
+load_secret ATLAS_SECRET_KEY
+load_secret ATLAS_ADMIN_PASSWORD
+
+if [ "$(id -u)" = "0" ]; then
+    exec gosu atlas "$@"
+fi
+
+exec "$@"
