@@ -25,7 +25,7 @@ DOCTOR_CHECK_LABELS = {
     "tool_call": "Appel d'outil",
     "json": "JSON strict",
     "embedding": "Embeddings",
-    "dimension": "Dimension",
+    "dimension": "Dimension et modèle épinglés",
 }
 
 

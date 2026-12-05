@@ -156,10 +156,20 @@ latency, the observed dimension where relevant, and a French message.
 
 A successful run is stored in `doctor_runs` and pins `chat_model`,
 `embedding_model`, `embedding_dimension`, and the run ID in `system_config`.
-Later runs compare the observed embedding dimension with the pinned value.
-Changing the embedding model without a planned re-embed therefore fails with
-`dimension_mismatch` instead of silently mixing vector dimensions. A failed run
-keeps the previous pinned configuration.
+Later runs compare the configured embedding model and the observed dimension
+with the pinned values. Changing the embedding model without a planned re-embed
+fails with `embedding_model_changed`; changing the dimension fails with
+`dimension_mismatch`. A failed run keeps the previous pinned configuration.
+
+To intentionally switch the embedding model, plan the full re-embed first, then
+clear the pinned embedding keys before running the doctor again:
+
+```bash
+docker compose exec postgres psql -U atlas -d atlas \
+  -c "DELETE FROM system_config WHERE key IN ('embedding_model', 'embedding_dimension');"
+```
+
+The re-embed workflow arrives with ingestion; until then this reset is manual.
 
 Common failures and fixes:
 
@@ -168,15 +178,16 @@ Common failures and fixes:
 | `router_unreachable` / `router_timeout` | Start `router`, check `ATLAS_ROUTER_URL`, and inspect router/provider load. |
 | `router_auth_failed` | Fix `ATLAS_ROUTER_API_KEY` in `.env`, then `docker compose up -d --force-recreate study`. |
 | `chat_failed` / `chat_empty` | Check `ATLAS_CHAT_MODEL` and the provider configured in 9Router. |
-| `tool_missing` / `tool_invalid_arguments` | Choose a model with reliable tool calling in 9Router. |
-| `json_unsupported` / `json_invalid` | Choose a model that supports strict `response_format` `json_schema`. |
+| `tool_failed` / `tool_missing` / `tool_invalid_arguments` | Check the provider, then choose a model with reliable tool calling in 9Router. |
+| `json_failed` / `json_unsupported` / `json_invalid` | Check the provider, then choose a model that supports strict `response_format` `json_schema`. |
 | `embedding_failed` / `embedding_invalid` | Check `ATLAS_EMBEDDING_MODEL` and the embedding provider. |
+| `embedding_model_changed` | Keep the pinned model, or plan a full re-embed and clear the pinned embedding keys before switching. |
 | `dimension_mismatch` | Keep the pinned model, or plan a full re-embed before changing `ATLAS_EMBEDDING_DIMENSION`. |
 | `dimension_unverified` | Fix the embedding failure first; the dimension cannot be trusted. |
 
 `ATLAS_EMBEDDING_DIMENSION` is optional. Leave it empty to let the first
 successful run pin the observed dimension; set it only when you want to enforce
-a known value explicitly.
+a known value explicitly. It does not bypass the embedding-model change guard.
 
 OpenClaw configuration is read-only at
 `docker/openclaw.json`; state lives in the `openclaw-state` volume. 9Router state

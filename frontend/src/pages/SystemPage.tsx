@@ -32,7 +32,7 @@ const DOCTOR_CHECK_LABELS: Record<string, string> = {
   tool_call: "Appel d'outil",
   json: "JSON strict",
   embedding: "Embeddings",
-  dimension: "Dimension des embeddings",
+  dimension: "Dimension et modèle épinglés",
 };
 
 const dateFormatter = new Intl.DateTimeFormat("fr-FR", {

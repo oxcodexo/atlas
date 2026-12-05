@@ -17,6 +17,23 @@ def test_cli_exposes_the_doctor_command(capsys: pytest.CaptureFixture[str]) -> N
     assert "model doctor" in capsys.readouterr().out
 
 
+def test_main_dispatches_the_doctor_command(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: dict[str, object] = {}
+
+    async def fake_run(settings, *, as_json: bool = False) -> int:
+        calls["as_json"] = as_json
+        return 0
+
+    monkeypatch.setattr("atlas.cli.get_settings", lambda: object())
+    monkeypatch.setattr("atlas.cli.run_doctor_cli", fake_run)
+
+    with pytest.raises(SystemExit) as exit_info:
+        main(["doctor", "--json"])
+
+    assert exit_info.value.code == 0
+    assert calls["as_json"] is True
+
+
 async def test_cli_doctor_prints_each_check_and_the_pinned_dimension(
     settings,
     database: Database,

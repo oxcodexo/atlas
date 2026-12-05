@@ -54,11 +54,18 @@ class FakeUpstream:
         self.router_status = 200
         self.router_api_status = 200
         self.raise_connection = False
+        self.raise_timeout = False
+        self.chat_status = 200
+        self.tool_status = 200
+        self.json_status = 200
+        self.embedding_status = 200
         self.chat_content: str | None = "OK"
         self.tool_mode = "ok"
         self.json_mode = "ok"
         self.embedding_mode = "ok"
         self.embedding_dimension = 3
+        self.chat_response_model = "openai/gpt-4o-mini"
+        self.embedding_response_model = "openai/text-embedding-3-small"
         self.requests: list[httpx.Request] = []
 
     @property
@@ -69,6 +76,8 @@ class FakeUpstream:
         self.requests.append(request)
         if self.raise_connection:
             raise httpx.ConnectError("connection refused", request=request)
+        if self.raise_timeout:
+            raise httpx.ReadTimeout("timed out")
         if request.url.host == "gateway":
             return httpx.Response(self.gateway_status, json={"status": self.gateway_status})
         if request.url.host != "router":
@@ -85,14 +94,29 @@ class FakeUpstream:
 
         body: dict[str, Any] = json.loads(request.content or b"{}")
         if path == "/v1/embeddings":
+            if self.embedding_status >= 400:
+                return self._api_error(self.embedding_status)
             return self._embedding()
         if path == "/v1/chat/completions":
             if "tools" in body:
+                if self.tool_status >= 400:
+                    return self._api_error(self.tool_status)
                 return self._tool_call()
             if "response_format" in body:
+                if self.json_status >= 400:
+                    return self._api_error(self.json_status)
                 return self._json_response()
+            if self.chat_status >= 400:
+                return self._api_error(self.chat_status)
             return self._chat()
         return httpx.Response(404, json={"error": "unknown fake path"})
+
+    @staticmethod
+    def _api_error(status: int) -> httpx.Response:
+        return httpx.Response(
+            status,
+            json={"error": {"message": f"erreur simulée HTTP {status}"}},
+        )
 
     def _chat(self) -> httpx.Response:
         return httpx.Response(
@@ -100,6 +124,7 @@ class FakeUpstream:
             json={
                 "id": "chatcmpl-doctor",
                 "object": "chat.completion",
+                "model": self.chat_response_model,
                 "choices": [
                     {
                         "index": 0,
@@ -134,6 +159,7 @@ class FakeUpstream:
             json={
                 "id": "chatcmpl-doctor-tool",
                 "object": "chat.completion",
+                "model": self.chat_response_model,
                 "choices": [{"index": 0, "message": message, "finish_reason": "tool_calls"}],
             },
         )
@@ -154,6 +180,7 @@ class FakeUpstream:
             json={
                 "id": "chatcmpl-doctor-json",
                 "object": "chat.completion",
+                "model": self.chat_response_model,
                 "choices": [
                     {
                         "index": 0,
@@ -174,7 +201,7 @@ class FakeUpstream:
             json={
                 "object": "list",
                 "data": [{"object": "embedding", "index": 0, "embedding": vector}],
-                "model": "text-embedding-test",
+                "model": self.embedding_response_model,
             },
         )
 

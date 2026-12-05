@@ -77,10 +77,12 @@ class ModelDoctor:
         settings: Settings,
         *,
         expected_dimension: int | None = None,
+        pinned_embedding_model: str | None = None,
         http_transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self.settings = settings
         self.expected_dimension = expected_dimension
+        self.pinned_embedding_model = pinned_embedding_model
         self.http_transport = http_transport
 
     async def run(self) -> list[CheckResult]:
@@ -132,10 +134,12 @@ class ModelDoctor:
         except RouterError as exc:
             return self._failure("chat", self.settings.chat_model, exc.code, exc.message, started)
 
+        body = self._json_body(response)
+        model = self._model_used(body, self.settings.chat_model)
         if response.status_code >= 400:
             return self._failure(
                 "chat",
-                self.settings.chat_model,
+                model,
                 "chat_failed",
                 "L'appel de chat a échoué "
                 f"(HTTP {response.status_code}). Vérifiez ATLAS_CHAT_MODEL et les "
@@ -143,12 +147,12 @@ class ModelDoctor:
                 started,
             )
 
-        message = self._first_message(self._json_body(response))
+        message = self._first_message(body)
         content = message.get("content") if message is not None else None
         if not isinstance(content, str) or not content.strip():
             return self._failure(
                 "chat",
-                self.settings.chat_model,
+                model,
                 "chat_empty",
                 "9Router a répondu sans contenu texte. Vérifiez le modèle "
                 "ATLAS_CHAT_MODEL dans 9Router.",
@@ -156,7 +160,7 @@ class ModelDoctor:
             )
         return self._success(
             "chat",
-            self.settings.chat_model,
+            model,
             "Réponse de chat reçue.",
             started,
         )
@@ -200,10 +204,12 @@ class ModelDoctor:
                 "tool_call", self.settings.chat_model, exc.code, exc.message, started
             )
 
+        body = self._json_body(response)
+        model = self._model_used(body, self.settings.chat_model)
         if response.status_code >= 400:
             return self._failure(
                 "tool_call",
-                self.settings.chat_model,
+                model,
                 "tool_failed",
                 "L'appel d'outil a échoué "
                 f"(HTTP {response.status_code}). Vérifiez ATLAS_CHAT_MODEL et le "
@@ -211,14 +217,14 @@ class ModelDoctor:
                 started,
             )
 
-        message = self._first_message(self._json_body(response))
+        message = self._first_message(body)
         tool_calls = message.get("tool_calls") if message is not None else None
         if not isinstance(tool_calls, list) or not tool_calls:
             return self._failure(
                 "tool_call",
-                self.settings.chat_model,
+                model,
                 "tool_missing",
-                f"Le modèle {self.settings.chat_model} n'a pas appelé d'outil. Choisissez "
+                f"Le modèle {model} n'a pas appelé d'outil. Choisissez "
                 "un modèle qui supporte le tool calling dans 9Router.",
                 started,
             )
@@ -242,7 +248,7 @@ class ModelDoctor:
             if not isinstance(parsed, dict) or parsed.get("answer") != "ok":
                 return self._failure(
                     "tool_call",
-                    self.settings.chat_model,
+                    model,
                     "tool_invalid_arguments",
                     "Le modèle a appelé l'outil, mais ses arguments ne sont pas le JSON "
                     "attendu. Choisissez un modèle plus fiable pour le tool calling.",
@@ -250,16 +256,16 @@ class ModelDoctor:
                 )
             return self._success(
                 "tool_call",
-                self.settings.chat_model,
+                model,
                 "Appel d'outil `record_answer` reçu avec des arguments JSON valides.",
                 started,
             )
 
         return self._failure(
             "tool_call",
-            self.settings.chat_model,
+            model,
             "tool_missing",
-            f"Le modèle {self.settings.chat_model} n'a pas appelé l'outil "
+            f"Le modèle {model} n'a pas appelé l'outil "
             "`record_answer`. Choisissez un modèle qui supporte le tool calling dans "
             "9Router.",
             started,
@@ -294,10 +300,12 @@ class ModelDoctor:
         except RouterError as exc:
             return self._failure("json", self.settings.chat_model, exc.code, exc.message, started)
 
+        body = self._json_body(response)
+        model = self._model_used(body, self.settings.chat_model)
         if response.status_code in {400, 404, 422, 501}:
             return self._failure(
                 "json",
-                self.settings.chat_model,
+                model,
                 "json_unsupported",
                 "9Router ou le modèle a refusé le format JSON strict "
                 f"(HTTP {response.status_code}). Choisissez un modèle compatible avec "
@@ -308,19 +316,19 @@ class ModelDoctor:
         if response.status_code >= 400:
             return self._failure(
                 "json",
-                self.settings.chat_model,
+                model,
                 "json_failed",
                 f"L'appel JSON a échoué (HTTP {response.status_code}). Détail : "
                 f"{self._error_detail(response)}",
                 started,
             )
 
-        message = self._first_message(self._json_body(response))
+        message = self._first_message(body)
         content = message.get("content") if message is not None else None
         if not isinstance(content, str):
             return self._failure(
                 "json",
-                self.settings.chat_model,
+                model,
                 "json_invalid",
                 "Le modèle a répondu sans contenu JSON. Choisissez un modèle qui "
                 "supporte la sortie structurée.",
@@ -331,7 +339,7 @@ class ModelDoctor:
         except json.JSONDecodeError:
             return self._failure(
                 "json",
-                self.settings.chat_model,
+                model,
                 "json_invalid",
                 "Le modèle a répondu, mais le contenu n'est pas un JSON valide. "
                 "Choisissez un modèle qui supporte la sortie structurée.",
@@ -340,7 +348,7 @@ class ModelDoctor:
         if parsed != {"status": "ok", "count": 1}:
             return self._failure(
                 "json",
-                self.settings.chat_model,
+                model,
                 "json_invalid",
                 "Le JSON reçu ne respecte pas le schéma strict attendu. Choisissez un "
                 "modèle qui supporte la sortie structurée.",
@@ -348,7 +356,7 @@ class ModelDoctor:
             )
         return self._success(
             "json",
-            self.settings.chat_model,
+            model,
             "Réponse JSON stricte valide.",
             started,
         )
@@ -366,10 +374,12 @@ class ModelDoctor:
                 "embedding", self.settings.embedding_model, exc.code, exc.message, started
             )
 
+        body = self._json_body(response)
+        model = self._model_used(body, self.settings.embedding_model)
         if response.status_code >= 400:
             return self._failure(
                 "embedding",
-                self.settings.embedding_model,
+                model,
                 "embedding_failed",
                 "L'appel d'embeddings a échoué "
                 f"(HTTP {response.status_code}). Vérifiez ATLAS_EMBEDDING_MODEL et le "
@@ -378,7 +388,6 @@ class ModelDoctor:
                 started,
             )
 
-        body = self._json_body(response)
         data = body.get("data") if body is not None else None
         vector: Any = None
         if isinstance(data, list) and data:
@@ -394,7 +403,7 @@ class ModelDoctor:
         ):
             return self._failure(
                 "embedding",
-                self.settings.embedding_model,
+                model,
                 "embedding_invalid",
                 "La réponse d'embeddings ne contient pas un vecteur numérique non vide. "
                 "Vérifiez ATLAS_EMBEDDING_MODEL dans 9Router.",
@@ -404,47 +413,64 @@ class ModelDoctor:
         dimension = len(vector)
         return self._success(
             "embedding",
-            self.settings.embedding_model,
+            model,
             f"Vecteur d'embedding reçu ({dimension} dimensions).",
             started,
             dimension=dimension,
         )
 
     def _dimension(self, embedding: CheckResult) -> CheckResult:
+        started = time.perf_counter()
+        model = embedding.model or self.settings.embedding_model
         if embedding.status != PASS or embedding.dimension is None:
             return self._failure(
                 "dimension",
-                self.settings.embedding_model,
+                model,
                 "dimension_unverified",
                 "Dimension non vérifiée : l'appel d'embeddings a échoué.",
-                None,
+                started,
             )
 
         observed = embedding.dimension
+        if (
+            self.pinned_embedding_model is not None
+            and self.settings.embedding_model != self.pinned_embedding_model
+        ):
+            return self._failure(
+                "dimension",
+                model,
+                "embedding_model_changed",
+                f"Le modèle d'embeddings configuré ({self.settings.embedding_model}) "
+                f"diffère du modèle épinglé ({self.pinned_embedding_model}). L'ancien "
+                "index reste utilisable ; planifiez une réindexation complète avant de "
+                "changer de modèle.",
+                started,
+                dimension=observed,
+            )
         if self.expected_dimension is None:
             return self._success(
                 "dimension",
-                self.settings.embedding_model,
+                model,
                 f"Dimension {observed} observée (première mesure).",
-                None,
+                started,
                 dimension=observed,
             )
         if observed != self.expected_dimension:
             return self._failure(
                 "dimension",
-                self.settings.embedding_model,
+                model,
                 "dimension_mismatch",
                 f"Dimension observée {observed}, dimension épinglée "
                 f"{self.expected_dimension}. Utilisez le modèle d'embeddings épinglé ou "
                 "planifiez une réindexation avant de changer la dimension.",
-                None,
+                started,
                 dimension=observed,
             )
         return self._success(
             "dimension",
-            self.settings.embedding_model,
+            model,
             f"Dimension {observed} conforme à la dimension épinglée.",
-            None,
+            started,
             dimension=observed,
         )
 
@@ -455,8 +481,11 @@ class ModelDoctor:
         payload: dict[str, Any],
     ) -> httpx.Response:
         url = f"{self.settings.router_url}{path}"
+        headers = {}
+        if self.settings.router_api_key is not None:
+            headers["Authorization"] = f"Bearer {self.settings.router_api_key.get_secret_value()}"
         try:
-            response = await client.post(url, json=payload)
+            response = await client.post(url, json=payload, headers=headers)
         except httpx.TimeoutException as exc:
             raise RouterError(
                 "router_timeout",
@@ -486,6 +515,14 @@ class ModelDoctor:
         except ValueError:
             return None
         return body if isinstance(body, dict) else None
+
+    @staticmethod
+    def _model_used(body: dict[str, Any] | None, fallback: str) -> str:
+        if body is not None:
+            model = body.get("model")
+            if isinstance(model, str) and model.strip():
+                return model.strip()
+        return fallback
 
     @staticmethod
     def _first_message(body: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -582,15 +619,21 @@ class DoctorRunner:
     async def run(self) -> dict[str, Any]:
         pinned_before = await self._read_pinned()
         expected_dimension = self.settings.embedding_dimension
-        if expected_dimension is None and pinned_before is not None:
-            pinned_dimension = pinned_before.get("embedding_dimension")
-            if isinstance(pinned_dimension, int) and not isinstance(pinned_dimension, bool):
-                expected_dimension = pinned_dimension
+        pinned_embedding_model: str | None = None
+        if pinned_before is not None:
+            if expected_dimension is None:
+                pinned_dimension = pinned_before.get("embedding_dimension")
+                if isinstance(pinned_dimension, int) and not isinstance(pinned_dimension, bool):
+                    expected_dimension = pinned_dimension
+            pinned_model = pinned_before.get("embedding_model")
+            if isinstance(pinned_model, str) and pinned_model:
+                pinned_embedding_model = pinned_model
 
         started = utcnow()
         checks = await ModelDoctor(
             self.settings,
             expected_dimension=expected_dimension,
+            pinned_embedding_model=pinned_embedding_model,
             http_transport=self.http_transport,
         ).run()
         finished = utcnow()

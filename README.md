@@ -95,9 +95,9 @@ where relevant, and an actionable French message. There is no fallback endpoint.
 
 A successful run pins the chat model, embedding model, and embedding dimension
 in `system_config`; `/system` shows the last run, its timestamp, each check, and
-the pinned dimension. Later runs compare the observed dimension with the pinned
-one, so changing the embedding model without planning a re-index becomes a
-visible failure instead of a silent mixed index.
+the pinned dimension. Later runs compare the configured embedding model and the
+observed dimension with the pinned values, so an unplanned model or dimension
+change becomes a visible failure instead of a silent mixed index.
 
 | Failure code | Meaning | What to do |
 |---|---|---|
@@ -105,15 +105,19 @@ visible failure instead of a silent mixed index.
 | `router_timeout` | 9Router did not answer before `ATLAS_DOCTOR_TIMEOUT_SECONDS`. | Check router/provider load and raise the timeout only if justified. |
 | `router_auth_failed` | 9Router rejected the API key (HTTP 401/403). | Fix `ATLAS_ROUTER_API_KEY` in `.env` and recreate `study`. |
 | `chat_failed` / `chat_empty` | Chat returned an HTTP error or no text. | Check `ATLAS_CHAT_MODEL` and the provider in 9Router. |
-| `tool_missing` / `tool_invalid_arguments` | The model did not call the probe tool, or sent invalid arguments. | Choose a tool-capable model in 9Router. |
-| `json_unsupported` / `json_invalid` | The model refused strict JSON or returned the wrong JSON. | Choose a model that supports `response_format` `json_schema`. |
+| `tool_failed` / `tool_missing` / `tool_invalid_arguments` | The tool call failed, was not attempted, or sent invalid arguments. | Check the provider, then choose a tool-capable model in 9Router. |
+| `json_failed` / `json_unsupported` / `json_invalid` | The JSON call failed, was refused, or returned the wrong JSON. | Check the provider, then choose a model that supports `response_format` `json_schema`. |
 | `embedding_failed` / `embedding_invalid` | The embedding call failed or returned no numeric vector. | Check `ATLAS_EMBEDDING_MODEL` and the embedding provider. |
-| `dimension_mismatch` | The observed dimension differs from the pinned one. | Keep the pinned model, or plan a full re-embed before changing the dimension. |
+| `embedding_model_changed` | The configured embedding model differs from the pinned one. | Keep the pinned model, or plan a full re-embed and clear the pinned keys before switching. |
+| `dimension_mismatch` | The observed dimension differs from the pinned or explicit one. | Keep the pinned model, or plan a full re-embed before changing the dimension. |
 | `dimension_unverified` | The embedding check failed, so the dimension cannot be trusted. | Fix the embedding failure first. |
 
 The optional `ATLAS_EMBEDDING_DIMENSION` setting pins an expected dimension
 explicitly. Leave it empty to let the first successful doctor run pin the
-observed dimension.
+observed dimension. Changing the embedding model still requires a planned
+re-embed: the doctor keeps the old pin and reports `embedding_model_changed`
+until the pinned `system_config` keys are cleared. The ingestion re-embed
+workflow will automate that reset.
 
 ## Configuration and secret permissions
 

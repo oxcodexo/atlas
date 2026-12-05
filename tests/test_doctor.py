@@ -58,6 +58,29 @@ async def test_doctor_passes_every_check_and_pins_models_and_dimension(
     paths = [request.url.path for request in fake_upstream.requests]
     assert paths.count("/v1/chat/completions") == 3
     assert paths.count("/v1/embeddings") == 1
+    assert all(
+        request.headers.get("Authorization") == "Bearer router-test-key"
+        for request in fake_upstream.requests
+        if request.url.path.startswith("/v1/")
+    )
+
+
+async def test_doctor_reports_the_model_that_actually_answered(
+    client: httpx.AsyncClient, login, fake_upstream: FakeUpstream
+) -> None:
+    fake_upstream.chat_response_model = "router/chat-alias"
+    fake_upstream.embedding_response_model = "router/embedding-alias"
+
+    body = (await _run_doctor(client, login)).json()
+    checks = _checks(body)
+    for key in ("chat", "tool_call", "json"):
+        assert checks[key]["model"] == "router/chat-alias"
+    for key in ("embedding", "dimension"):
+        assert checks[key]["model"] == "router/embedding-alias"
+
+    # The pin records the configured IDs, not the router's runtime alias.
+    assert body["pinned"]["chat_model"] == "openai/gpt-4o-mini"
+    assert body["pinned"]["embedding_model"] == "openai/text-embedding-3-small"
 
 
 async def test_doctor_has_no_run_before_the_first_check(client: httpx.AsyncClient, login) -> None:
@@ -97,6 +120,81 @@ async def test_doctor_reports_unreachable_router_and_does_not_pin(
     assert {check["status"] for check in checks.values()} == {"fail"}
     assert {check["code"] for check in checks.values()} == {"router_unreachable"}
     assert "injoignable" in checks["chat"]["message"]
+    assert body["pinned"] is None
+
+
+async def test_doctor_reports_a_router_timeout_and_does_not_pin(
+    client: httpx.AsyncClient, login, fake_upstream: FakeUpstream
+) -> None:
+    fake_upstream.raise_timeout = True
+
+    body = (await _run_doctor(client, login)).json()
+    assert body["run"]["status"] == "failed"
+    checks = _checks(body)
+    assert {check["status"] for check in checks.values()} == {"fail"}
+    assert {check["code"] for check in checks.values()} == {"router_timeout"}
+    assert "délai" in checks["chat"]["message"]
+    assert body["pinned"] is None
+
+
+async def test_doctor_reports_a_chat_http_failure(
+    client: httpx.AsyncClient, login, fake_upstream: FakeUpstream
+) -> None:
+    fake_upstream.chat_status = 500
+
+    body = (await _run_doctor(client, login)).json()
+    checks = _checks(body)
+    assert checks["chat"]["status"] == "fail"
+    assert checks["chat"]["code"] == "chat_failed"
+    assert "HTTP 500" in checks["chat"]["message"]
+    assert "erreur simulée" in checks["chat"]["message"]
+    assert checks["tool_call"]["status"] == "pass"
+    assert checks["json"]["status"] == "pass"
+    assert checks["embedding"]["status"] == "pass"
+    assert checks["dimension"]["status"] == "pass"
+    assert body["pinned"] is None
+
+
+async def test_doctor_reports_a_tool_call_http_failure(
+    client: httpx.AsyncClient, login, fake_upstream: FakeUpstream
+) -> None:
+    fake_upstream.tool_status = 503
+
+    body = (await _run_doctor(client, login)).json()
+    checks = _checks(body)
+    assert checks["tool_call"]["status"] == "fail"
+    assert checks["tool_call"]["code"] == "tool_failed"
+    assert "HTTP 503" in checks["tool_call"]["message"]
+    assert checks["json"]["status"] == "pass"
+    assert body["pinned"] is None
+
+
+async def test_doctor_reports_a_json_http_failure(
+    client: httpx.AsyncClient, login, fake_upstream: FakeUpstream
+) -> None:
+    fake_upstream.json_status = 500
+
+    body = (await _run_doctor(client, login)).json()
+    checks = _checks(body)
+    assert checks["json"]["status"] == "fail"
+    assert checks["json"]["code"] == "json_failed"
+    assert "HTTP 500" in checks["json"]["message"]
+    assert checks["embedding"]["status"] == "pass"
+    assert body["pinned"] is None
+
+
+async def test_doctor_reports_an_embedding_http_failure(
+    client: httpx.AsyncClient, login, fake_upstream: FakeUpstream
+) -> None:
+    fake_upstream.embedding_status = 502
+
+    body = (await _run_doctor(client, login)).json()
+    checks = _checks(body)
+    assert checks["embedding"]["status"] == "fail"
+    assert checks["embedding"]["code"] == "embedding_failed"
+    assert "HTTP 502" in checks["embedding"]["message"]
+    assert checks["dimension"]["status"] == "fail"
+    assert checks["dimension"]["code"] == "dimension_unverified"
     assert body["pinned"] is None
 
 
@@ -218,6 +316,53 @@ async def test_doctor_reports_dimension_mismatch_and_keeps_the_pinned_dimension(
     latest = (await client.get("/api/system/doctor")).json()
     assert latest["run"]["id"] == second["run"]["id"]
     assert latest["pinned"]["embedding_dimension"] == 3
+
+
+async def test_doctor_enforces_an_explicit_embedding_dimension(
+    client: httpx.AsyncClient, login, settings, monkeypatch
+) -> None:
+    monkeypatch.setattr(settings, "embedding_dimension", 4)
+
+    body = (await _run_doctor(client, login)).json()
+    checks = _checks(body)
+    assert checks["embedding"]["dimension"] == 3
+    assert checks["dimension"]["status"] == "fail"
+    assert checks["dimension"]["code"] == "dimension_mismatch"
+    assert "3" in checks["dimension"]["message"]
+    assert "4" in checks["dimension"]["message"]
+    assert body["pinned"] is None
+
+
+async def test_doctor_accepts_a_matching_explicit_embedding_dimension(
+    client: httpx.AsyncClient, login, settings, monkeypatch
+) -> None:
+    monkeypatch.setattr(settings, "embedding_dimension", 3)
+
+    body = (await _run_doctor(client, login)).json()
+    assert body["run"]["status"] == "passed"
+    assert body["pinned"]["embedding_dimension"] == 3
+
+
+async def test_doctor_reports_an_embedding_model_change_without_repinning(
+    client: httpx.AsyncClient, login, settings, monkeypatch
+) -> None:
+    first = (await _run_doctor(client, login)).json()
+    assert first["run"]["status"] == "passed"
+    assert first["pinned"]["embedding_model"] == "openai/text-embedding-3-small"
+
+    monkeypatch.setattr(settings, "embedding_model", "openai/text-embedding-3-large")
+
+    second = (await _run_doctor(client, login)).json()
+    checks = _checks(second)
+    assert checks["embedding"]["status"] == "pass"
+    assert checks["dimension"]["status"] == "fail"
+    assert checks["dimension"]["code"] == "embedding_model_changed"
+    assert "openai/text-embedding-3-large" in checks["dimension"]["message"]
+    assert "openai/text-embedding-3-small" in checks["dimension"]["message"]
+    assert second["run"]["status"] == "failed"
+    assert second["pinned"]["embedding_model"] == "openai/text-embedding-3-small"
+    assert second["pinned"]["embedding_dimension"] == 3
+    assert second["pinned"]["run_id"] == first["run"]["id"]
 
 
 async def test_doctor_requires_login(client: httpx.AsyncClient) -> None:
