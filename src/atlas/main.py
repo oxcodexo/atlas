@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from atlas.api import auth, system
+from atlas.api import auth, sources, system
 from atlas.auth_service import ensure_admin_user
 from atlas.config import Settings, get_settings
 from atlas.db import Database
@@ -71,6 +71,7 @@ def create_app(
     app.add_middleware(SecurityHeadersMiddleware)
 
     app.include_router(auth.router)
+    app.include_router(sources.router)
     app.include_router(system.router)
 
     @app.get("/health", tags=["system"])

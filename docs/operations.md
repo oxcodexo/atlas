@@ -57,8 +57,9 @@ docker compose run --rm migrate
 ### Migrations and a fresh volume
 
 The migration chain creates the `vector` extension, auth tables, jobs, a worker
-heartbeat table, and the model doctor run and pinned configuration tables.
-Applying it twice is a no-op. To verify from scratch:
+heartbeat table, the model doctor run and pinned configuration tables, and the
+sources and source-pages tables. Applying it twice is a no-op. To verify from
+scratch:
 
 ```bash
 docker compose down -v
@@ -79,19 +80,45 @@ database.
 | `gateway` | `http://127.0.0.1:18789` | `edge` |
 | `router` | `http://127.0.0.1:20128` | `edge` |
 | `db` | no host port | `data` (internal) |
-| `worker` | no host port | `data` (internal) |
+| `worker` | no host port | `data` (internal), `edge` (egress only) |
 | `migrate` | one-shot, no port | `data` (internal) |
 
 `data` is marked `internal: true`, so it has no route to the host or the
-internet. Only loopback ports are published. Do not change these mappings to
-`0.0.0.0` for convenience; remote access will use Tailscale Serve later.
+internet. The worker also joins `edge` without publishing a port: Docling must
+download OCR models on first use, and the optional LlamaParse fallback needs
+outbound HTTPS. Only loopback ports are published. Do not change these mappings
+to `0.0.0.0` for convenience; remote access will use Tailscale Serve later.
+
+## Source storage and ingestion
+
+Uploaded files are immutable and content-addressed by SHA-256. The API writes
+them to `ATLAS_SOURCE_DIR` (the shared `sources` volume in Compose) and the
+worker reads the same path. The database stores the relative path, hash, size,
+media type, version, and per-page extraction state.
+
+- The same bytes cannot be uploaded twice; the API returns `source.duplicate`
+  with the existing source ID.
+- Replacing a source creates a new row with the next version and the same
+  document ID. Older versions become `superseded` only after the new version is
+  ready, so citations keep resolving during conversion.
+- Retry and re-ingest create a new queued job that points at the already stored
+  file. No re-upload is needed.
+- Archiving sets `archived_at` and hides the source from `GET /api/sources`,
+  while `GET /api/sources/{id}` and page endpoints still resolve old citations.
+- Personal and restricted sources are converted locally only. LlamaParse is
+  called only for failed pages of `course` sources and only when
+  `LLAMA_CLOUD_API_KEY` is set in `.env`.
+
+Docling model files live in the `docling-cache` volume. Deleting that volume
+forces a fresh download on the next ingestion; the `sources` volume must be kept
+with the database because the two are backed up and restored together.
 
 ## Secrets and permissions
 
 `.env` holds values that container images read from environment variables:
-gateway token, 9Router dashboard password, 9Router JWT secret, and the optional
-router API key. Docker secrets hold the database password, the application
-secret key, and the initial admin password.
+gateway token, 9Router dashboard password, 9Router JWT secret, the optional
+router API key, and the optional `LLAMA_CLOUD_API_KEY`. Docker secrets hold the
+database password, the application secret key, and the initial admin password.
 
 The init script sets:
 
@@ -287,9 +314,9 @@ throwaway local volume only, `docker compose down -v` resets everything.
 loopback mapping, keeping the container port unchanged. Do not publish a
 non-loopback address.
 
-## Out of scope for Phase 0
+## Out of scope for this slice
 
-Backups and restore drills, Tailscale, the sandbox runner, ingestion, the wiki,
-MCP endpoints, quizzes, and mastery UI arrive in later tickets. The health page,
-model doctor, and worker heartbeat are the operational hooks those features
-will extend.
+Backups and restore drills, Tailscale, the sandbox runner, chunking and search,
+the wiki, MCP endpoints, quizzes, and mastery UI arrive in later tickets. The
+health page, model doctor, source storage, ingestion pipeline, and worker
+heartbeat are the operational hooks those features will extend.

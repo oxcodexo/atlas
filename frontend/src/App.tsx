@@ -5,6 +5,8 @@ import { LoadingScreen } from "./components/LoadingScreen";
 import { AppLayout } from "./pages/AppLayout";
 import { DashboardPage } from "./pages/DashboardPage";
 import { LoginPage } from "./pages/LoginPage";
+import { SourcesPage } from "./pages/SourcesPage";
+import { SourceViewerPage } from "./pages/SourceViewerPage";
 import { SystemPage } from "./pages/SystemPage";
 
 function ProtectedRoutes() {
@@ -34,6 +36,8 @@ export function App() {
       <Route path="/login" element={<LoginPage />} />
       <Route element={<ProtectedRoutes />}>
         <Route path="/" element={<DashboardPage />} />
+        <Route path="/sources" element={<SourcesPage />} />
+        <Route path="/sources/:sourceId" element={<SourceViewerPage />} />
         <Route path="/system" element={<SystemPage />} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />

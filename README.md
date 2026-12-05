@@ -1,10 +1,11 @@
 # ATLAS — local-first study system
 
 ATLAS is a single-host, local-first study stack for six CIID courses. This
-repository currently contains the **Phase 0 walking skeleton**: PostgreSQL with
-pgvector, the FastAPI study service, a durable worker, OpenClaw Gateway, 9Router,
-a React study shell behind a local login, and a `/system` page with health and
-the model doctor.
+repository currently contains the **Phase 0 walking skeleton** plus the **ADA
+ingestion slice**: PostgreSQL with pgvector, the FastAPI study service, a durable
+worker, OpenClaw Gateway, 9Router, a React study shell behind a local login, a
+`/system` page with health and the model doctor, and a source list and page
+viewer fed by Docling.
 
 The full product specification lives in
 [`.scratch/atlas/spec.md`](.scratch/atlas/spec.md). Architecture decisions are
@@ -19,10 +20,12 @@ recorded in [`docs/adr/`](docs/adr/), and the shared vocabulary is in
 | `gateway` | `http://127.0.0.1:18789` | OpenClaw Gateway / Control UI |
 | `router` | `http://127.0.0.1:20128` | 9Router dashboard and OpenAI-compatible API |
 | `db` | internal `data` network only | PostgreSQL 17 + pgvector |
-| `worker` | internal `data` network only | Postgres-backed job consumer |
+| `worker` | internal networks only | Postgres-backed job consumer and Docling ingestion |
 
 Only the three loopback ports above are published. `db` and `worker` are never
-reachable from the host network.
+reachable from the host network. The worker joins the `edge` network without a
+published port so Docling can download its OCR models and LlamaParse can be
+reached when a key is configured.
 
 ## Requirements
 
@@ -87,6 +90,32 @@ docker compose run --rm study atlas doctor --json   # machine-readable
 ```
 
 From the study app: **Système → Lancer le diagnostic**.
+
+### Sources and ingestion
+
+Open **Sources** to upload a PDF, DOCX, PPTX, or image with a course, kind,
+sensitivity, and title. The file is hashed with SHA-256 and stored immutably in
+the shared `sources` volume; uploading the same bytes again is rejected as a
+duplicate.
+
+A durable `source.ingest` job converts the file with Docling into page-level
+Markdown, text, tables, formulas, page numbers, and normalized bounding boxes.
+Formula enrichment is enabled by default; set
+`ATLAS_DOCLING_FORMULA_ENRICHMENT=false` on a low-power host. The job card shows
+progress, the current stage, attempts, and the error message;
+**Réingérer** retries from the stored file without a new upload. Replacing a
+source with different bytes creates the next version and keeps the previous
+version readable for old citations. Archiving hides a source from the list.
+
+Each page passes a local quality gate. When a page fails and
+`LLAMA_CLOUD_API_KEY` is set, **course** pages are retried through LlamaParse and
+the engine is stored per page. `personal` and `restricted` pages always stay
+local. The viewer highlights a citation box; links such as
+`/sources/<id>?page=2&bbox=0.1,0.2,0.6,0.3` open the exact page and box, and a
+`quote` parameter locates the matching block when no box is supplied.
+
+Docling downloads OCR models on the first image ingestion and caches them in the
+`docling-cache` volume. The first run can take a minute.
 
 The doctor makes five checks against the configured 9Router endpoint only: chat,
 tool calling, strict JSON output, embeddings, and embedding dimension. Every
@@ -202,6 +231,14 @@ logout.
 - `GET /api/system/health` — authenticated health snapshot with timestamp.
 - `GET /api/system/doctor` — last model doctor run and pinned configuration.
 - `POST /api/system/doctor` — run the model doctor (CSRF required).
+- `GET /api/system/jobs` — recent jobs with progress, stage, attempts, and errors.
+- `GET /api/sources` — latest source version per document; `include_archived=true` also shows archived sources.
+- `POST /api/sources` — multipart upload with `file`, `title`, `course`, `kind`, and `sensitivity`.
+- `GET /api/sources/{id}` — source metadata, job state, and pages.
+- `GET /api/sources/{id}/pages` and `GET /api/sources/{id}/pages/{n}` — page text, Markdown, blocks, and bounding boxes.
+- `POST /api/sources/{id}/versions` — upload a replacement file as a new version.
+- `POST /api/sources/{id}/reingest` — queue a fresh ingestion job from the stored file.
+- `POST /api/sources/{id}/archive` — hide the source from new searches.
 
 Every state-changing request under `/api` requires a `X-CSRF-Token` header that
 matches the CSRF cookie. Login failures are rate-limited per username and IP in
@@ -211,17 +248,18 @@ rows and logout deletes the row immediately.
 ## Project layout
 
 ```text
-src/atlas/          FastAPI app, auth, health, model doctor, worker, CLI
-migrations/         Alembic migrations (initial schema plus model doctor)
+src/atlas/          FastAPI app, auth, health, model doctor, ingestion, worker, CLI
+migrations/         Alembic migrations (auth, model doctor, sources and pages)
 frontend/           React + Vite study shell and Playwright smoke test
 docs/adr/           architecture decision records
-docs/operations.md  setup, health, and secret-handling notes
-tests/              API/auth/worker tests against real PostgreSQL
+docs/operations.md  setup, health, storage, and secret-handling notes
+tests/              API/auth/worker/ingestion tests against real PostgreSQL
 compose.yaml        loopback-only local stack
 ```
 
 ## Out of scope for this ticket
 
-Ingestion, the wiki, MCP, quizzes, mastery, backups, and Tailscale arrive in
-later tickets. The schema and service boundaries here are deliberately small so
-those features can land without reshaping auth or the worker.
+Chunking, embeddings, hybrid search, the wiki, MCP, quizzes, mastery, backups,
+and Tailscale arrive in later tickets. The schema and service boundaries here
+are deliberately small so those features can land without reshaping auth, the
+worker, or the source pipeline.

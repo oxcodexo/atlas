@@ -77,11 +77,15 @@ services:
       ATLAS_EMBEDDING_MODEL: ${ATLAS_EMBEDDING_MODEL:-openai/text-embedding-3-small}
       ATLAS_EMBEDDING_DIMENSION: ${ATLAS_EMBEDDING_DIMENSION:-}
       ATLAS_DOCTOR_TIMEOUT_SECONDS: ${ATLAS_DOCTOR_TIMEOUT_SECONDS:-30}
+      ATLAS_SOURCE_DIR: /data/sources
+      ATLAS_INGESTION_MAX_UPLOAD_BYTES: ${ATLAS_INGESTION_MAX_UPLOAD_BYTES:-104857600}
       ATLAS_LOG_LEVEL: ${ATLAS_LOG_LEVEL:-INFO}
     secrets:
       - db_password
       - secret_key
       - admin_password
+    volumes:
+      - sources:/data/sources
     ports:
       - "127.0.0.1:8000:8000"
     networks:
@@ -117,10 +121,17 @@ services:
       <<: *database-env
       ATLAS_ENVIRONMENT: local
       ATLAS_SECRET_KEY_FILE: /run/secrets/secret_key
+      ATLAS_SOURCE_DIR: /data/sources
+      ATLAS_INGESTION_MAX_UPLOAD_BYTES: ${ATLAS_INGESTION_MAX_UPLOAD_BYTES:-104857600}
+      LLAMA_CLOUD_API_KEY: ${LLAMA_CLOUD_API_KEY:-}
       ATLAS_LOG_LEVEL: ${ATLAS_LOG_LEVEL:-INFO}
     secrets: *app-secrets
+    volumes:
+      - sources:/data/sources
+      - docling-cache:/home/atlas/.cache
     networks:
       - data
+      - edge
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -213,6 +224,8 @@ volumes:
   pgdata:
   router-data:
   openclaw-state:
+  sources:
+  docling-cache:
 
 secrets:
   db_password:

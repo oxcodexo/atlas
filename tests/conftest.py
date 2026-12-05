@@ -233,10 +233,14 @@ def settings(postgres_url: str, tmp_path_factory: pytest.TempPathFactory) -> Set
         admin_username="student",
         admin_password=TEST_PASSWORD,
         static_dir=tmp_path_factory.mktemp("static"),
+        source_dir=tmp_path_factory.mktemp("sources"),
         gateway_url="http://gateway:18789",
         gateway_token="gateway-test-token",
         router_url="http://router:20128/v1",
         router_api_key="router-test-key",
+        llamaparse_base_url="http://llamaparse",
+        llamaparse_poll_seconds=0,
+        llamaparse_timeout_seconds=5,
         argon2_time_cost=1,
         argon2_memory_cost=8192,
         argon2_parallelism=1,
@@ -251,7 +255,8 @@ async def clean_database(postgres_url: str) -> AsyncIterator[None]:
         await connection.execute(
             text(
                 "TRUNCATE TABLE users, auth_sessions, login_attempts, jobs, "
-                "worker_heartbeats, doctor_runs, system_config RESTART IDENTITY CASCADE"
+                "worker_heartbeats, doctor_runs, system_config, source_pages, sources "
+                "RESTART IDENTITY CASCADE"
             )
         )
     await engine.dispose()

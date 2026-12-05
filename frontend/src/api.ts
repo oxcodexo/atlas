@@ -106,7 +106,11 @@ async function fetchCsrfToken(): Promise<string> {
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const method = (options.method ?? "GET").toUpperCase();
   const headers = new Headers(options.headers);
-  if (options.body !== undefined && !headers.has("Content-Type")) {
+  if (
+    options.body !== undefined &&
+    !(options.body instanceof FormData) &&
+    !headers.has("Content-Type")
+  ) {
     headers.set("Content-Type", "application/json");
   }
 
@@ -176,4 +180,137 @@ export async function getDoctor(): Promise<DoctorSnapshot> {
 
 export async function runDoctor(): Promise<DoctorSnapshot> {
   return request<DoctorSnapshot>("/api/system/doctor", { method: "POST" });
+}
+
+export type SourceStatus =
+  | "queued"
+  | "processing"
+  | "ready"
+  | "failed"
+  | "superseded"
+  | "archived";
+
+export type SourceCourse =
+  | "ada"
+  | "euler"
+  | "turing"
+  | "codd"
+  | "shannon"
+  | "berners";
+
+export type SourceKind = "slides" | "td" | "exam" | "external" | "notes";
+export type SourceSensitivity = "course" | "personal" | "restricted";
+export type SourceEngine = "docling" | "llamaparse";
+
+export interface SourceJob {
+  id: string;
+  kind: string;
+  status: "queued" | "running" | "succeeded" | "failed" | "dead" | "cancelled";
+  progress: number;
+  stage: string | null;
+  attempts: number;
+  max_attempts: number;
+  last_error: string | null;
+  created_at: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+}
+
+export interface SourceBlock {
+  kind: "text" | "table" | "formula" | string;
+  text: string;
+  markdown: string;
+  bbox: [number, number, number, number] | null;
+}
+
+export interface SourcePage {
+  id: string;
+  page_number: number;
+  engine: SourceEngine;
+  markdown: string;
+  text: string;
+  quality_score: number;
+  quality_status: "pass" | "failed" | string;
+  language: string | null;
+  width: number | null;
+  height: number | null;
+  blocks: SourceBlock[];
+  created_at: string | null;
+  updated_at: string | null;
+}
+
+export interface Source {
+  id: string;
+  document_id: string;
+  course: SourceCourse;
+  kind: SourceKind;
+  sensitivity: SourceSensitivity;
+  title: string;
+  filename: string;
+  media_type: string;
+  sha256: string;
+  size_bytes: number;
+  version: number;
+  status: SourceStatus;
+  page_count: number | null;
+  created_at: string | null;
+  updated_at: string | null;
+  archived_at: string | null;
+  job: SourceJob | null;
+  pages?: SourcePage[];
+}
+
+export interface SourceList {
+  items: Source[];
+}
+
+export interface UploadSourceInput {
+  file: File;
+  title: string;
+  course: SourceCourse;
+  kind: SourceKind;
+  sensitivity: SourceSensitivity;
+}
+
+export async function listSources(includeArchived = false): Promise<SourceList> {
+  const query = includeArchived ? "?include_archived=true" : "";
+  return request<SourceList>(`/api/sources${query}`);
+}
+
+export async function getSource(sourceId: string): Promise<Source> {
+  return request<Source>(`/api/sources/${sourceId}`);
+}
+
+export async function uploadSource(input: UploadSourceInput): Promise<Source> {
+  const body = new FormData();
+  body.set("file", input.file);
+  body.set("title", input.title);
+  body.set("course", input.course);
+  body.set("kind", input.kind);
+  body.set("sensitivity", input.sensitivity);
+  return request<Source>("/api/sources", { method: "POST", body });
+}
+
+export async function uploadSourceVersion(
+  sourceId: string,
+  file: File,
+): Promise<Source> {
+  const body = new FormData();
+  body.set("file", file);
+  return request<Source>(`/api/sources/${sourceId}/versions`, {
+    method: "POST",
+    body,
+  });
+}
+
+export async function reingestSource(sourceId: string): Promise<Source> {
+  return request<Source>(`/api/sources/${sourceId}/reingest`, {
+    method: "POST",
+  });
+}
+
+export async function archiveSource(sourceId: string): Promise<Source> {
+  return request<Source>(`/api/sources/${sourceId}/archive`, {
+    method: "POST",
+  });
 }

@@ -18,7 +18,10 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from atlas.config import Settings, get_settings
+from atlas.conversion import DoclingConverter
 from atlas.db import Database
+from atlas.ingestion import IngestionService
+from atlas.llamaparse import LlamaParseClient
 from atlas.logging import configure_logging
 from atlas.models import Job, WorkerHeartbeat
 
@@ -30,10 +33,20 @@ def _now() -> datetime:
 
 
 class Worker:
-    def __init__(self, settings: Settings, db: Database, worker_id: str | None = None) -> None:
+    def __init__(
+        self,
+        settings: Settings,
+        db: Database,
+        worker_id: str | None = None,
+        *,
+        converter: DoclingConverter | None = None,
+        llamaparse: LlamaParseClient | None = None,
+    ) -> None:
         self.settings = settings
         self.db = db
         self.worker_id = worker_id or settings.worker_id or _default_worker_id()
+        self.converter = converter
+        self.llamaparse = llamaparse
 
     async def heartbeat(self) -> None:
         now = _now()
@@ -145,6 +158,8 @@ class Worker:
             else:
                 stored.status = "queued"
                 stored.run_after = _now() + timedelta(seconds=2**stored.attempts)
+                stored.progress = 0
+                stored.stage = "Nouvel essai programmé"
             await session.commit()
         logger.error(
             "job failed",
@@ -155,10 +170,20 @@ class Worker:
     def _handlers(self) -> dict[str, Callable[[Job], Awaitable[None]]]:
         return {
             "noop": self._handle_noop,
+            "source.ingest": self._handle_source_ingest,
         }
 
     async def _handle_noop(self, job: Job) -> None:
         await asyncio.sleep(0)
+
+    async def _handle_source_ingest(self, job: Job) -> None:
+        service = IngestionService(
+            self.settings,
+            self.db,
+            converter=self.converter,
+            llamaparse=self.llamaparse,
+        )
+        await service.process(job)
 
 
 def _default_worker_id() -> str:

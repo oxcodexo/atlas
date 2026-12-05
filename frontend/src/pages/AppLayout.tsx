@@ -27,6 +27,7 @@ export function AppLayout() {
           <NavLink to="/" end>
             Tableau de bord
           </NavLink>
+          <NavLink to="/sources">Sources</NavLink>
           <NavLink to="/system">Système</NavLink>
         </nav>
         <div className="account">

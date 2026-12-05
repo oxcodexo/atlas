@@ -23,6 +23,8 @@ load_secret ATLAS_SECRET_KEY
 load_secret ATLAS_ADMIN_PASSWORD
 
 if [ "$(id -u)" = "0" ]; then
+    mkdir -p /home/atlas/.cache /data/sources
+    chown -R atlas:atlas /home/atlas/.cache /data/sources
     exec gosu atlas "$@"
 fi
 

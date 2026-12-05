@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from pydantic import Field, SecretStr, field_validator, model_validator
+from pydantic import AliasChoices, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -23,6 +23,7 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
         extra="ignore",
         case_sensitive=False,
+        populate_by_name=True,
     )
 
     app_name: str = "ATLAS"
@@ -78,6 +79,24 @@ class Settings(BaseSettings):
     worker_poll_seconds: float = 1.0
     worker_id: str | None = None
 
+    source_dir: Path = Field(default=Path("sources"))
+    ingestion_max_upload_bytes: int = 100 * 1024 * 1024
+    ingestion_min_page_chars: int = 20
+    ingestion_quality_threshold: float = 0.5
+    ingestion_max_attempts: int = 3
+
+    docling_formula_enrichment: bool = True
+
+    llama_cloud_api_key: SecretStr | None = Field(
+        default=None,
+        validation_alias=AliasChoices("ATLAS_LLAMA_CLOUD_API_KEY", "LLAMA_CLOUD_API_KEY"),
+    )
+    llamaparse_base_url: str = "https://api.cloud.llamaindex.ai"
+    llamaparse_tier: str = "cost_effective"
+    llamaparse_version: str = "latest"
+    llamaparse_timeout_seconds: float = 180.0
+    llamaparse_poll_seconds: float = 2.0
+
     static_dir: Path = Field(default=Path("static"))
 
     @property
@@ -110,6 +129,12 @@ class Settings(BaseSettings):
             secret = getattr(self, field)
             if secret is not None and not secret.get_secret_value().strip():
                 setattr(self, field, None)
+
+        if (
+            self.llama_cloud_api_key is not None
+            and not self.llama_cloud_api_key.get_secret_value().strip()
+        ):
+            self.llama_cloud_api_key = None
 
         if self.database_url is None:
             if self.db_password is None:
@@ -148,6 +173,19 @@ class Settings(BaseSettings):
         self.public_base_url = self.public_base_url.rstrip("/")
         self.gateway_url = self.gateway_url.rstrip("/")
         self.router_url = self.router_url.rstrip("/")
+        self.llamaparse_base_url = self.llamaparse_base_url.rstrip("/")
+        if self.ingestion_max_upload_bytes <= 0:
+            raise ValueError("ATLAS_INGESTION_MAX_UPLOAD_BYTES must be positive")
+        if self.ingestion_min_page_chars < 1:
+            raise ValueError("ATLAS_INGESTION_MIN_PAGE_CHARS must be at least 1")
+        if not 0 <= self.ingestion_quality_threshold <= 1:
+            raise ValueError("ATLAS_INGESTION_QUALITY_THRESHOLD must be between 0 and 1")
+        if self.ingestion_max_attempts < 1:
+            raise ValueError("ATLAS_INGESTION_MAX_ATTEMPTS must be at least 1")
+        if self.llamaparse_timeout_seconds <= 0:
+            raise ValueError("ATLAS_LLAMAPARSE_TIMEOUT_SECONDS must be positive")
+        if self.llamaparse_poll_seconds < 0:
+            raise ValueError("ATLAS_LLAMAPARSE_POLL_SECONDS must not be negative")
         return self
 
     @property
