@@ -1,6 +1,15 @@
 import { useCallback, useEffect, useState } from "react";
 
-import { ApiError, getHealth, type HealthSnapshot, type ServiceHealth } from "../api";
+import {
+  ApiError,
+  getDoctor,
+  getHealth,
+  runDoctor,
+  type DoctorCheck,
+  type DoctorSnapshot,
+  type HealthSnapshot,
+  type ServiceHealth,
+} from "../api";
 
 const SERVICE_LABELS: Record<string, string> = {
   api: "API d'étude",
@@ -18,6 +27,14 @@ const STATUS_LABELS: Record<string, string> = {
   down: "Indisponible",
 };
 
+const DOCTOR_CHECK_LABELS: Record<string, string> = {
+  chat: "Chat",
+  tool_call: "Appel d'outil",
+  json: "JSON strict",
+  embedding: "Embeddings",
+  dimension: "Dimension des embeddings",
+};
+
 const dateFormatter = new Intl.DateTimeFormat("fr-FR", {
   dateStyle: "long",
   timeStyle: "medium",
@@ -27,6 +44,10 @@ export function SystemPage() {
   const [health, setHealth] = useState<HealthSnapshot | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+
+  const [doctor, setDoctor] = useState<DoctorSnapshot | null>(null);
+  const [doctorError, setDoctorError] = useState<string | null>(null);
+  const [runningDoctor, setRunningDoctor] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -44,13 +65,45 @@ export function SystemPage() {
     }
   }, []);
 
+  const loadDoctor = useCallback(async () => {
+    try {
+      const snapshot = await getDoctor();
+      setDoctor(snapshot);
+      setDoctorError(null);
+    } catch (caught) {
+      setDoctorError(
+        caught instanceof ApiError
+          ? caught.message
+          : "Impossible de lire le diagnostic des modèles.",
+      );
+    }
+  }, []);
+
   useEffect(() => {
     void load();
+    void loadDoctor();
     const timer = window.setInterval(() => {
       void load();
     }, 15_000);
     return () => window.clearInterval(timer);
-  }, [load]);
+  }, [load, loadDoctor]);
+
+  async function handleRunDoctor() {
+    setRunningDoctor(true);
+    try {
+      const snapshot = await runDoctor();
+      setDoctor(snapshot);
+      setDoctorError(null);
+    } catch (caught) {
+      setDoctorError(
+        caught instanceof ApiError
+          ? caught.message
+          : "Le diagnostic des modèles n'a pas pu être exécuté.",
+      );
+    } finally {
+      setRunningDoctor(false);
+    }
+  }
 
   return (
     <section className="page-section">
@@ -95,6 +148,128 @@ export function SystemPage() {
           </div>
         </>
       ) : null}
+
+      <section className="doctor-section" data-testid="doctor-panel">
+        <header className="page-heading">
+          <div>
+            <p className="eyebrow">Modèles</p>
+            <h2>Diagnostic des modèles</h2>
+            <p className="muted">
+              Vérifie le chat, le tool calling, le JSON strict, les embeddings et
+              la dimension auprès du 9Router configuré. Aucun autre routeur n'est
+              essayé.
+            </p>
+          </div>
+          <button
+            type="button"
+            className="primary"
+            onClick={() => void handleRunDoctor()}
+            disabled={runningDoctor}
+          >
+            {runningDoctor ? "Diagnostic en cours…" : "Lancer le diagnostic"}
+          </button>
+        </header>
+
+        {doctorError ? (
+          <p className="form-error" role="alert">
+            {doctorError}
+          </p>
+        ) : null}
+
+        {doctor === null ? (
+          <p className="muted">Chargement du diagnostic…</p>
+        ) : null}
+
+        {doctor !== null && doctor.run === null ? (
+          <article className="panel note">
+            <p className="muted">
+              Aucun diagnostic exécuté. Lancez-le après avoir configuré un
+              fournisseur et une clé API dans 9Router, avant d'ingérer des
+              documents.
+            </p>
+          </article>
+        ) : null}
+
+        {doctor?.run ? (
+          <>
+            <div
+              className={`overall-banner ${
+                doctor.run.status === "passed" ? "ok" : "down"
+              }`}
+            >
+              <div>
+                <span className="status-dot" aria-hidden="true" />
+                <strong data-testid="doctor-run-status">
+                  Dernier diagnostic :{" "}
+                  {doctor.run.status === "passed" ? "réussi" : "échec"}
+                </strong>
+              </div>
+              <span data-testid="doctor-run-timestamp">
+                Exécuté le{" "}
+                {dateFormatter.format(new Date(doctor.run.finished_at))}
+              </span>
+            </div>
+
+            <div className="grid two">
+              <article className="panel">
+                <h2>Configuration épinglée</h2>
+                {doctor.pinned ? (
+                  <dl className="service-meta pinned-meta">
+                    <dt>Modèle de chat</dt>
+                    <dd>{doctor.pinned.chat_model}</dd>
+                    <dt>Modèle d'embeddings</dt>
+                    <dd>{doctor.pinned.embedding_model}</dd>
+                    <dt>Dimension épinglée</dt>
+                    <dd data-testid="pinned-dimension">
+                      {doctor.pinned.embedding_dimension}
+                    </dd>
+                    <dt>Épinglée le</dt>
+                    <dd>
+                      {dateFormatter.format(
+                        new Date(doctor.pinned.checked_at),
+                      )}
+                    </dd>
+                  </dl>
+                ) : (
+                  <p className="muted">
+                    Aucune configuration épinglée tant que le diagnostic n'a pas
+                    réussi. Les modèles et la dimension précédents restent
+                    utilisés.
+                  </p>
+                )}
+              </article>
+
+              <article className="panel">
+                <h2>Résumé</h2>
+                <p className="muted">
+                  {
+                    doctor.run.checks.filter((check) => check.status === "pass")
+                      .length
+                  }{" "}
+                  / {doctor.run.checks.length} vérifications réussies.
+                </p>
+                {doctor.run.checks.some((check) => check.status === "fail") ? (
+                  <p className="muted">
+                    Corrigez les échecs ci-dessous puis relancez le diagnostic.
+                    Aucun repli vers un autre modèle ou routeur n'est effectué.
+                  </p>
+                ) : (
+                  <p className="muted">
+                    Le chat, le tool calling, le JSON strict, les embeddings et
+                    la dimension sont utilisables.
+                  </p>
+                )}
+              </article>
+            </div>
+
+            <div className="grid doctor-checks">
+              {doctor.run.checks.map((check) => (
+                <DoctorCheckCard key={check.key} check={check} />
+              ))}
+            </div>
+          </>
+        ) : null}
+      </section>
     </section>
   );
 }
@@ -143,6 +318,48 @@ function ServiceCard({
           <>
             <dt>Dernier signal</dt>
             <dd>{dateFormatter.format(new Date(service.last_seen_at))}</dd>
+          </>
+        ) : null}
+      </dl>
+    </article>
+  );
+}
+
+function DoctorCheckCard({ check }: { check: DoctorCheck }) {
+  const statusClass = check.status === "pass" ? "pass" : "fail";
+  return (
+    <article
+      className={`panel doctor-check ${statusClass}`}
+      data-testid={`doctor-check-${check.key}`}
+    >
+      <div className="service-heading">
+        <h3>{DOCTOR_CHECK_LABELS[check.key] ?? check.key}</h3>
+        <span className={`badge ${statusClass}`}>
+          {check.status === "pass" ? "Réussi" : "Échec"}
+        </span>
+      </div>
+      <p>{check.message}</p>
+      <dl className="service-meta">
+        {check.model ? (
+          <>
+            <dt>Modèle</dt>
+            <dd>{check.model}</dd>
+          </>
+        ) : null}
+        <dt>Latence</dt>
+        <dd>{check.latency_ms} ms</dd>
+        {check.dimension !== null ? (
+          <>
+            <dt>Dimension</dt>
+            <dd>{check.dimension}</dd>
+          </>
+        ) : null}
+        {check.code ? (
+          <>
+            <dt>Code</dt>
+            <dd>
+              <code>{check.code}</code>
+            </dd>
           </>
         ) : null}
       </dl>

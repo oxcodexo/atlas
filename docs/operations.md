@@ -56,8 +56,9 @@ docker compose run --rm migrate
 
 ### Migrations and a fresh volume
 
-The initial revision creates the `vector` extension, auth tables, jobs, and a
-worker heartbeat table. Applying it twice is a no-op. To verify from scratch:
+The migration chain creates the `vector` extension, auth tables, jobs, a worker
+heartbeat table, and the model doctor run and pinned configuration tables.
+Applying it twice is a no-op. To verify from scratch:
 
 ```bash
 docker compose down -v
@@ -131,9 +132,51 @@ the study image so the entrypoint is present, and confirm the service uses
   ```
 
 The `/system` health page checks gateway reachability and the 9Router
-`/api/health` endpoint. It does not prove that a model works. The model doctor
-(ticket 02) verifies chat, tool calling, JSON output, embeddings, and embedding
-dimension before ingestion is enabled.
+`/api/health` endpoint. It does not prove that a model works.
+
+## Model doctor
+
+Run the doctor after configuring a provider and `ATLAS_ROUTER_API_KEY` in
+9Router, before the first ingestion, and again whenever `ATLAS_CHAT_MODEL` or
+`ATLAS_EMBEDDING_MODEL` changes. The model IDs must match the IDs configured in
+9Router.
+
+```bash
+docker compose run --rm study atlas doctor
+docker compose run --rm study atlas doctor --json
+```
+
+The same run is available in the study app at **Système → Lancer le
+diagnostic**. The command exits `0` when all five checks pass and `1` when any
+check fails; `--json` prints the same run and pinned configuration as the API.
+
+The doctor calls only `ATLAS_ROUTER_URL`. It does not try another router,
+provider, or model when a check fails. Each check reports pass/fail, the model,
+latency, the observed dimension where relevant, and a French message.
+
+A successful run is stored in `doctor_runs` and pins `chat_model`,
+`embedding_model`, `embedding_dimension`, and the run ID in `system_config`.
+Later runs compare the observed embedding dimension with the pinned value.
+Changing the embedding model without a planned re-embed therefore fails with
+`dimension_mismatch` instead of silently mixing vector dimensions. A failed run
+keeps the previous pinned configuration.
+
+Common failures and fixes:
+
+| Code | Fix |
+|---|---|
+| `router_unreachable` / `router_timeout` | Start `router`, check `ATLAS_ROUTER_URL`, and inspect router/provider load. |
+| `router_auth_failed` | Fix `ATLAS_ROUTER_API_KEY` in `.env`, then `docker compose up -d --force-recreate study`. |
+| `chat_failed` / `chat_empty` | Check `ATLAS_CHAT_MODEL` and the provider configured in 9Router. |
+| `tool_missing` / `tool_invalid_arguments` | Choose a model with reliable tool calling in 9Router. |
+| `json_unsupported` / `json_invalid` | Choose a model that supports strict `response_format` `json_schema`. |
+| `embedding_failed` / `embedding_invalid` | Check `ATLAS_EMBEDDING_MODEL` and the embedding provider. |
+| `dimension_mismatch` | Keep the pinned model, or plan a full re-embed before changing `ATLAS_EMBEDDING_DIMENSION`. |
+| `dimension_unverified` | Fix the embedding failure first; the dimension cannot be trusted. |
+
+`ATLAS_EMBEDDING_DIMENSION` is optional. Leave it empty to let the first
+successful run pin the observed dimension; set it only when you want to enforce
+a known value explicitly.
 
 OpenClaw configuration is read-only at
 `docker/openclaw.json`; state lives in the `openclaw-state` volume. 9Router state
@@ -236,6 +279,6 @@ non-loopback address.
 ## Out of scope for Phase 0
 
 Backups and restore drills, Tailscale, the sandbox runner, ingestion, the wiki,
-MCP endpoints, quizzes, mastery UI, and model doctor automation arrive in later
-tickets. The health page and worker heartbeat are the operational hooks those
-features will extend.
+MCP endpoints, quizzes, and mastery UI arrive in later tickets. The health page,
+model doctor, and worker heartbeat are the operational hooks those features
+will extend.

@@ -50,7 +50,7 @@ async def test_migrations_are_idempotent_and_record_the_revision(postgres_url: s
     finally:
         await engine.dispose()
 
-    assert revision == "0001_initial"
+    assert revision == "0002_model_doctor"
     assert vector == "vector"
     assert {
         "users",
@@ -58,6 +58,8 @@ async def test_migrations_are_idempotent_and_record_the_revision(postgres_url: s
         "login_attempts",
         "jobs",
         "worker_heartbeats",
+        "doctor_runs",
+        "system_config",
     } <= tables
 
 
@@ -75,4 +77,4 @@ async def test_a_fresh_database_can_run_the_whole_migration_chain(postgres_url: 
             revision = await connection.scalar(text("SELECT version_num FROM alembic_version"))
     finally:
         await engine.dispose()
-    assert revision == "0001_initial"
+    assert revision == "0002_model_doctor"

@@ -477,6 +477,68 @@ input:focus {
   overflow-wrap: anywhere;
 }
 
+/* Model doctor */
+
+.doctor-section {
+  display: grid;
+  gap: 1.3rem;
+  padding-top: 1.4rem;
+  border-top: 1px solid var(--line);
+}
+
+.doctor-section .page-heading h2 {
+  margin-bottom: 0.35rem;
+  font-size: clamp(1.4rem, 2.5vw, 2rem);
+  letter-spacing: -0.03em;
+}
+
+.grid.doctor-checks {
+  grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr));
+}
+
+.doctor-check {
+  border-left-width: 4px;
+}
+
+.doctor-check.pass {
+  border-left-color: var(--accent);
+}
+
+.doctor-check.fail {
+  border-left-color: var(--danger);
+}
+
+.doctor-check h3 {
+  margin: 0;
+  font-size: 0.98rem;
+}
+
+.doctor-check p {
+  min-height: 2.6rem;
+  margin: 0.8rem 0;
+  color: var(--muted);
+  font-size: 0.85rem;
+  line-height: 1.45;
+}
+
+.badge.pass {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.badge.fail {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.pinned-meta {
+  margin-top: 0.8rem;
+}
+
+.pinned-meta dd {
+  text-align: left;
+}
+
 /* Loading */
 
 .loading-shell {

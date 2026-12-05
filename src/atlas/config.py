@@ -9,9 +9,10 @@ from __future__ import annotations
 
 from functools import lru_cache
 from pathlib import Path
+from typing import Any
 from urllib.parse import quote
 
-from pydantic import Field, SecretStr, model_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -67,6 +68,11 @@ class Settings(BaseSettings):
     router_api_key: SecretStr | None = None
     health_timeout_seconds: float = 2.0
 
+    chat_model: str = "openai/gpt-4o-mini"
+    embedding_model: str = "openai/text-embedding-3-small"
+    embedding_dimension: int | None = None
+    doctor_timeout_seconds: float = 30.0
+
     worker_heartbeat_seconds: float = 5.0
     worker_stale_seconds: float = 30.0
     worker_poll_seconds: float = 1.0
@@ -83,6 +89,13 @@ class Settings(BaseSettings):
             if origin.strip()
         )
         return origins
+
+    @field_validator("embedding_dimension", mode="before")
+    @classmethod
+    def _blank_dimension_means_unset(cls, value: Any) -> Any:
+        if value in (None, "", "0", 0):
+            return None
+        return value
 
     @model_validator(mode="after")
     def load_secret_files_and_validate(self) -> Settings:
@@ -122,6 +135,15 @@ class Settings(BaseSettings):
                 "ATLAS_SECRET_KEY or ATLAS_SECRET_KEY_FILE is required and must be at "
                 "least 32 characters long"
             )
+
+        self.chat_model = self.chat_model.strip()
+        self.embedding_model = self.embedding_model.strip()
+        if not self.chat_model:
+            raise ValueError("ATLAS_CHAT_MODEL must not be empty")
+        if not self.embedding_model:
+            raise ValueError("ATLAS_EMBEDDING_MODEL must not be empty")
+        if self.embedding_dimension is not None and self.embedding_dimension <= 0:
+            raise ValueError("ATLAS_EMBEDDING_DIMENSION must be a positive integer when set")
 
         self.public_base_url = self.public_base_url.rstrip("/")
         self.gateway_url = self.gateway_url.rstrip("/")

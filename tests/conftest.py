@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from pathlib import Path
+from typing import Any
 
 import httpx
 import pytest
@@ -40,12 +42,23 @@ def run_migrations(database_url: str) -> None:
 
 
 class FakeUpstream:
-    """Fakes 9Router and OpenClaw at their HTTP boundary."""
+    """Fakes 9Router and OpenClaw at their HTTP boundary.
+
+    ``router_status`` controls the health endpoint. ``router_api_status``
+    controls every OpenAI-compatible call. The chat/tool/JSON/embedding modes
+    let a test exercise each doctor failure without a real provider.
+    """
 
     def __init__(self) -> None:
         self.gateway_status = 200
         self.router_status = 200
+        self.router_api_status = 200
         self.raise_connection = False
+        self.chat_content: str | None = "OK"
+        self.tool_mode = "ok"
+        self.json_mode = "ok"
+        self.embedding_mode = "ok"
+        self.embedding_dimension = 3
         self.requests: list[httpx.Request] = []
 
     @property
@@ -57,12 +70,113 @@ class FakeUpstream:
         if self.raise_connection:
             raise httpx.ConnectError("connection refused", request=request)
         if request.url.host == "gateway":
-            status = self.gateway_status
-        elif request.url.host == "router":
-            status = self.router_status
-        else:
+            return httpx.Response(self.gateway_status, json={"status": self.gateway_status})
+        if request.url.host != "router":
             return httpx.Response(404, json={"error": "unknown fake"})
-        return httpx.Response(status, json={"status": status})
+
+        path = request.url.path
+        if path == "/api/health":
+            return httpx.Response(self.router_status, json={"status": self.router_status})
+        if self.router_api_status >= 400:
+            return httpx.Response(
+                self.router_api_status,
+                json={"error": {"message": "clé API refusée"}},
+            )
+
+        body: dict[str, Any] = json.loads(request.content or b"{}")
+        if path == "/v1/embeddings":
+            return self._embedding()
+        if path == "/v1/chat/completions":
+            if "tools" in body:
+                return self._tool_call()
+            if "response_format" in body:
+                return self._json_response()
+            return self._chat()
+        return httpx.Response(404, json={"error": "unknown fake path"})
+
+    def _chat(self) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "id": "chatcmpl-doctor",
+                "object": "chat.completion",
+                "choices": [
+                    {
+                        "index": 0,
+                        "message": {"role": "assistant", "content": self.chat_content},
+                        "finish_reason": "stop",
+                    }
+                ],
+            },
+        )
+
+    def _tool_call(self) -> httpx.Response:
+        if self.tool_mode == "missing":
+            message: dict[str, Any] = {
+                "role": "assistant",
+                "content": "Je ne peux pas appeler d'outil.",
+            }
+        else:
+            arguments = '{"answer": "ok"}' if self.tool_mode == "ok" else "{not valid json"
+            message = {
+                "role": "assistant",
+                "content": None,
+                "tool_calls": [
+                    {
+                        "id": "call_doctor",
+                        "type": "function",
+                        "function": {"name": "record_answer", "arguments": arguments},
+                    }
+                ],
+            }
+        return httpx.Response(
+            200,
+            json={
+                "id": "chatcmpl-doctor-tool",
+                "object": "chat.completion",
+                "choices": [{"index": 0, "message": message, "finish_reason": "tool_calls"}],
+            },
+        )
+
+    def _json_response(self) -> httpx.Response:
+        if self.json_mode == "unsupported":
+            return httpx.Response(
+                400,
+                json={"error": {"message": "response_format json_schema is not supported"}},
+            )
+        content = (
+            '{"status": "ok", "count": 1}'
+            if self.json_mode == "ok"
+            else 'Voici le JSON : {"status": "ok", "count": 1}'
+        )
+        return httpx.Response(
+            200,
+            json={
+                "id": "chatcmpl-doctor-json",
+                "object": "chat.completion",
+                "choices": [
+                    {
+                        "index": 0,
+                        "message": {"role": "assistant", "content": content},
+                        "finish_reason": "stop",
+                    }
+                ],
+            },
+        )
+
+    def _embedding(self) -> httpx.Response:
+        if self.embedding_mode == "empty":
+            vector: list[float] = []
+        else:
+            vector = [0.1] * self.embedding_dimension
+        return httpx.Response(
+            200,
+            json={
+                "object": "list",
+                "data": [{"object": "embedding", "index": 0, "embedding": vector}],
+                "model": "text-embedding-test",
+            },
+        )
 
 
 @pytest.fixture(scope="session")
@@ -110,7 +224,7 @@ async def clean_database(postgres_url: str) -> AsyncIterator[None]:
         await connection.execute(
             text(
                 "TRUNCATE TABLE users, auth_sessions, login_attempts, jobs, "
-                "worker_heartbeats RESTART IDENTITY CASCADE"
+                "worker_heartbeats, doctor_runs, system_config RESTART IDENTITY CASCADE"
             )
         )
     await engine.dispose()

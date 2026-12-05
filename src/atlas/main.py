@@ -42,6 +42,7 @@ def create_app(
         security = Security(app_settings)
         app.state.db = db
         app.state.security = security
+        app.state.doctor_transport = http_transport
         app.state.health_checker = HealthChecker(app_settings, db, http_transport=http_transport)
         try:
             async with db.session() as session:

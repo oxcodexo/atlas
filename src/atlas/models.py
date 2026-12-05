@@ -112,3 +112,30 @@ class WorkerHeartbeat(Base):
         DateTime(timezone=True), default=utcnow, server_default=func.now(), index=True
     )
     version: Mapped[str] = mapped_column(String(32), default="0.1.0")
+
+
+class DoctorRun(Base):
+    __tablename__ = "doctor_runs"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    status: Mapped[str] = mapped_column(String(16))
+    chat_model: Mapped[str] = mapped_column(String(200))
+    embedding_model: Mapped[str] = mapped_column(String(200))
+    embedding_dimension: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    checks: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list)
+    started_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, server_default=func.now()
+    )
+    finished_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, server_default=func.now(), index=True
+    )
+
+
+class SystemConfig(Base):
+    __tablename__ = "system_config"
+
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    value: Mapped[Any] = mapped_column(JSONB, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow, server_default=func.now()
+    )

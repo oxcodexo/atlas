@@ -3,7 +3,8 @@
 ATLAS is a single-host, local-first study stack for six CIID courses. This
 repository currently contains the **Phase 0 walking skeleton**: PostgreSQL with
 pgvector, the FastAPI study service, a durable worker, OpenClaw Gateway, 9Router,
-a React study shell behind a local login, and a `/system` health page.
+a React study shell behind a local login, and a `/system` page with health and
+the model doctor.
 
 The full product specification lives in
 [`.scratch/atlas/spec.md`](.scratch/atlas/spec.md). Architecture decisions are
@@ -47,7 +48,8 @@ cat secrets/admin_password.txt
 ```
 
 Open <http://127.0.0.1:8000>, log in as `student` with that password, then open
-**Système** to see database, API, worker, gateway, and router health.
+**Système** to see database, API, worker, gateway, and router health and to run
+the model doctor.
 
 The first start builds the React bundle and runs `alembic upgrade head` in the
 one-shot `migrate` service before `study` and `worker` start. Re-running
@@ -67,9 +69,51 @@ docker compose run --rm study atlas user-set-password
   `study` with `docker compose up -d study`.
 - OpenClaw Control UI: <http://127.0.0.1:18789>. The gateway token is
   `OPENCLAW_GATEWAY_TOKEN` in `.env`.
-- The skeleton health page only proves that both services are reachable. The
-  model doctor (ticket 02) proves chat, tool calling, JSON, and embeddings once
-  providers are configured.
+- The health page only proves that both services are reachable. The model doctor
+  proves chat, tool calling, JSON, and embeddings once providers are configured.
+
+### Model doctor
+
+Run the doctor after configuring a provider and `ATLAS_ROUTER_API_KEY` in
+9Router, **before the first ingestion**, and again whenever you change
+`ATLAS_CHAT_MODEL` or `ATLAS_EMBEDDING_MODEL`. The model IDs must match the IDs
+configured in 9Router.
+
+From the CLI:
+
+```bash
+docker compose run --rm study atlas doctor
+docker compose run --rm study atlas doctor --json   # machine-readable
+```
+
+From the study app: **Système → Lancer le diagnostic**.
+
+The doctor makes five checks against the configured 9Router endpoint only: chat,
+tool calling, strict JSON output, embeddings, and embedding dimension. Every
+check reports pass or fail with the model used, latency, the observed dimension
+where relevant, and an actionable French message. There is no fallback endpoint.
+
+A successful run pins the chat model, embedding model, and embedding dimension
+in `system_config`; `/system` shows the last run, its timestamp, each check, and
+the pinned dimension. Later runs compare the observed dimension with the pinned
+one, so changing the embedding model without planning a re-index becomes a
+visible failure instead of a silent mixed index.
+
+| Failure code | Meaning | What to do |
+|---|---|---|
+| `router_unreachable` | 9Router is not reachable at `ATLAS_ROUTER_URL`. | Start the `router` service and check the URL. |
+| `router_timeout` | 9Router did not answer before `ATLAS_DOCTOR_TIMEOUT_SECONDS`. | Check router/provider load and raise the timeout only if justified. |
+| `router_auth_failed` | 9Router rejected the API key (HTTP 401/403). | Fix `ATLAS_ROUTER_API_KEY` in `.env` and recreate `study`. |
+| `chat_failed` / `chat_empty` | Chat returned an HTTP error or no text. | Check `ATLAS_CHAT_MODEL` and the provider in 9Router. |
+| `tool_missing` / `tool_invalid_arguments` | The model did not call the probe tool, or sent invalid arguments. | Choose a tool-capable model in 9Router. |
+| `json_unsupported` / `json_invalid` | The model refused strict JSON or returned the wrong JSON. | Choose a model that supports `response_format` `json_schema`. |
+| `embedding_failed` / `embedding_invalid` | The embedding call failed or returned no numeric vector. | Check `ATLAS_EMBEDDING_MODEL` and the embedding provider. |
+| `dimension_mismatch` | The observed dimension differs from the pinned one. | Keep the pinned model, or plan a full re-embed before changing the dimension. |
+| `dimension_unverified` | The embedding check failed, so the dimension cannot be trusted. | Fix the embedding failure first. |
+
+The optional `ATLAS_EMBEDDING_DIMENSION` setting pins an expected dimension
+explicitly. Leave it empty to let the first successful doctor run pin the
+observed dimension.
 
 ## Configuration and secret permissions
 
@@ -152,6 +196,8 @@ logout.
 - `GET /api/auth/session` — current user, CSRF token, expiry.
 - `POST /api/auth/logout` — revokes the server-side session.
 - `GET /api/system/health` — authenticated health snapshot with timestamp.
+- `GET /api/system/doctor` — last model doctor run and pinned configuration.
+- `POST /api/system/doctor` — run the model doctor (CSRF required).
 
 Every state-changing request under `/api` requires a `X-CSRF-Token` header that
 matches the CSRF cookie. Login failures are rate-limited per username and IP in
@@ -161,8 +207,8 @@ rows and logout deletes the row immediately.
 ## Project layout
 
 ```text
-src/atlas/          FastAPI app, auth, health, worker, CLI
-migrations/         Alembic migrations (one initial revision)
+src/atlas/          FastAPI app, auth, health, model doctor, worker, CLI
+migrations/         Alembic migrations (initial schema plus model doctor)
 frontend/           React + Vite study shell and Playwright smoke test
 docs/adr/           architecture decision records
 docs/operations.md  setup, health, and secret-handling notes

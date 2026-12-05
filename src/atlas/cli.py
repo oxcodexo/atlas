@@ -1,20 +1,32 @@
-"""Operator CLI: local user management and container health probes."""
+"""Operator CLI: local user management, worker health, and the model doctor."""
 
 from __future__ import annotations
 
 import argparse
 import asyncio
 import getpass
+import json
 import sys
 from datetime import UTC, datetime
+from typing import Any
 
+import httpx
 from sqlalchemy import desc, select
 
 from atlas.auth_service import set_user_password
 from atlas.config import Settings, get_settings
 from atlas.db import Database
+from atlas.doctor import DoctorRunner
 from atlas.models import WorkerHeartbeat
 from atlas.security import Security
+
+DOCTOR_CHECK_LABELS = {
+    "chat": "Chat",
+    "tool_call": "Appel d'outil",
+    "json": "JSON strict",
+    "embedding": "Embeddings",
+    "dimension": "Dimension",
+}
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -29,6 +41,16 @@ def main(argv: list[str] | None = None) -> None:
     health = subparsers.add_parser("worker-health", help="probe the worker heartbeat")
     health.add_argument("--max-age", type=float)
 
+    doctor = subparsers.add_parser(
+        "doctor",
+        help="run the 9Router model doctor (chat, tools, JSON, embeddings)",
+        description=(
+            "Run the 9Router model doctor: chat, tool calling, strict JSON, "
+            "embeddings, and embedding dimension."
+        ),
+    )
+    doctor.add_argument("--json", action="store_true", dest="as_json")
+
     subparsers.add_parser("version", help="print the version")
 
     args = parser.parse_args(argv)
@@ -38,6 +60,8 @@ def main(argv: list[str] | None = None) -> None:
         asyncio.run(_reset_password(settings, args.username, args.password))
     elif args.command == "worker-health":
         raise SystemExit(asyncio.run(_worker_health(settings, args.max_age)))
+    elif args.command == "doctor":
+        raise SystemExit(asyncio.run(run_doctor_cli(settings, as_json=args.as_json)))
     elif args.command == "version":
         print(settings.version)
 
@@ -76,6 +100,51 @@ async def _worker_health(settings: Settings, max_age: float | None) -> int:
         return 1
     print(f"worker healthy ({age:.1f}s)")
     return 0
+
+
+async def run_doctor_cli(
+    settings: Settings,
+    *,
+    as_json: bool = False,
+    http_transport: httpx.AsyncBaseTransport | None = None,
+    db: Database | None = None,
+) -> int:
+    owns_db = db is None
+    database = db or Database(settings.database_dsn)
+    try:
+        result = await DoctorRunner(
+            settings,
+            database,
+            http_transport=http_transport,
+        ).run()
+    finally:
+        if owns_db:
+            await database.dispose()
+
+    if as_json:
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+    else:
+        _print_doctor_result(result)
+    return 0 if result["run"]["status"] == "passed" else 1
+
+
+def _print_doctor_result(result: dict[str, Any]) -> None:
+    run = result["run"]
+    print("Diagnostic des modèles ATLAS")
+    print("============================")
+    for check in run["checks"]:
+        label = DOCTOR_CHECK_LABELS.get(check["key"], check["key"])
+        status = "RÉUSSI" if check["status"] == "pass" else "ÉCHEC"
+        print(f"[{status}] {label} ({check['model']}) — {check['latency_ms']} ms")
+        print(f"         {check['message']}")
+
+    pinned = result.get("pinned")
+    if pinned is None:
+        print("Aucune configuration épinglée : le diagnostic a échoué.")
+    else:
+        print(f"Dimension épinglée : {pinned['embedding_dimension']}")
+        print(f"Modèles épinglés : {pinned['chat_model']} / {pinned['embedding_model']}")
+    print(f"Résultat : {'réussi' if run['status'] == 'passed' else 'échec'}")
 
 
 def _prompt_password() -> str:

@@ -24,7 +24,7 @@ async def test_system_health_reports_every_service_with_timestamp(
     datetime.fromisoformat(body["checked_at"].replace("Z", "+00:00"))
     assert body["services"]["api"]["status"] == "ok"
     assert body["services"]["database"]["status"] == "ok"
-    assert body["services"]["database"]["migration"] == "0001_initial"
+    assert body["services"]["database"]["migration"] == "0002_model_doctor"
     assert body["services"]["worker"]["status"] == "ok"
     assert body["services"]["worker"]["worker_id"] == "test-worker"
     assert body["services"]["gateway"]["status"] == "ok"

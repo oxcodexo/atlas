@@ -18,6 +18,43 @@ export interface HealthSnapshot {
   services: Record<string, ServiceHealth>;
 }
 
+export type DoctorCheckStatus = "pass" | "fail";
+export type DoctorRunStatus = "passed" | "failed";
+
+export interface DoctorCheck {
+  key: string;
+  status: DoctorCheckStatus;
+  message: string;
+  model: string | null;
+  latency_ms: number;
+  dimension: number | null;
+  code: string | null;
+}
+
+export interface DoctorRun {
+  id: string;
+  status: DoctorRunStatus;
+  chat_model: string;
+  embedding_model: string;
+  embedding_dimension: number | null;
+  checks: DoctorCheck[];
+  started_at: string;
+  finished_at: string;
+}
+
+export interface PinnedModels {
+  chat_model: string;
+  embedding_model: string;
+  embedding_dimension: number;
+  run_id: string;
+  checked_at: string;
+}
+
+export interface DoctorSnapshot {
+  run: DoctorRun | null;
+  pinned: PinnedModels | null;
+}
+
 export interface User {
   id: number;
   username: string;
@@ -131,4 +168,12 @@ export async function logout(): Promise<void> {
 
 export async function getHealth(): Promise<HealthSnapshot> {
   return request<HealthSnapshot>("/api/system/health");
+}
+
+export async function getDoctor(): Promise<DoctorSnapshot> {
+  return request<DoctorSnapshot>("/api/system/doctor");
+}
+
+export async function runDoctor(): Promise<DoctorSnapshot> {
+  return request<DoctorSnapshot>("/api/system/doctor", { method: "POST" });
 }

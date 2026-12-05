@@ -28,6 +28,14 @@ test("login opens the protected study shell and system health", async ({ page })
   await expect(page.getByTestId("service-worker")).toContainText("Fonctionnel");
   await expect(page.getByTestId("health-timestamp")).toContainText("Vérifié le");
 
+  await expect(page.getByTestId("doctor-panel")).toBeVisible();
+  await expect(page.getByTestId("doctor-panel")).toContainText(
+    "Aucun diagnostic exécuté",
+  );
+  await expect(
+    page.getByRole("button", { name: "Lancer le diagnostic" }),
+  ).toBeVisible();
+
   await page.reload();
   await expect(page.getByRole("heading", { name: "Système", exact: true })).toBeVisible();
 
