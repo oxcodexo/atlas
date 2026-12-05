@@ -11,7 +11,7 @@ from pathlib import Path
 from sqlalchemy import delete, update
 
 from atlas.config import Settings
-from atlas.conversion import ConvertedBlock, ConvertedDocument, ConvertedPage, DoclingConverter
+from atlas.conversion import ConvertedDocument, ConvertedPage, DoclingConverter
 from atlas.db import Database
 from atlas.llamaparse import FallbackPage, LlamaParseClient
 from atlas.models import Job, Source, SourcePage, utcnow
@@ -29,7 +29,7 @@ class IngestionError(Exception):
 class _ProgressState:
     percent: int = 10
     stage: str = "Conversion Docling"
-    version: int = 0
+    revision: int = 0
 
 
 class IngestionService:
@@ -108,11 +108,11 @@ class IngestionService:
             loop.call_soon_threadsafe(_update_state, state, percent, stage)
 
         task = asyncio.create_task(self.converter.convert(path, report))
-        flushed = state.version
+        flushed = state.revision
         while True:
             done, _ = await asyncio.wait({task}, timeout=0.5)
-            if state.version != flushed:
-                flushed = state.version
+            if state.revision != flushed:
+                flushed = state.revision
                 await self._set_job(job.id, state.percent, state.stage)
             if task in done:
                 break
@@ -122,14 +122,18 @@ class IngestionService:
 
     def _assess(self, document: ConvertedDocument) -> None:
         for page in document.pages:
-            score, status, language = assess_page(
-                page.text,
-                min_chars=self.settings.ingestion_min_page_chars,
-                threshold=self.settings.ingestion_quality_threshold,
-            )
-            page.quality_score = score
-            page.quality_status = status
-            page.language = language
+            self._assess_page(page)
+
+    def _assess_page(self, page: ConvertedPage) -> None:
+        score, status, language = assess_page(
+            page.text,
+            min_chars=self.settings.ingestion_min_page_chars,
+            threshold=self.settings.ingestion_quality_threshold,
+            scan_confidence=page.scan_confidence,
+        )
+        page.quality_score = score
+        page.quality_status = status
+        page.language = language
 
     async def _apply_fallback(
         self, job: Job, source: Source, document: ConvertedDocument
@@ -160,26 +164,8 @@ class IngestionService:
             self._replace_with_fallback(page, fallback)
 
     def _replace_with_fallback(self, page: ConvertedPage, fallback: FallbackPage) -> None:
-        page.engine = "llamaparse"
-        page.markdown = fallback.markdown
-        page.text = fallback.text
-        page.blocks = [
-            ConvertedBlock(
-                kind="text",
-                text=fallback.text,
-                markdown=fallback.markdown,
-                bbox=None,
-            )
-        ]
-        confidence = fallback.confidence if fallback.confidence is not None else 0.9
-        page.quality_score = round(max(confidence, self.settings.ingestion_quality_threshold), 3)
-        page.quality_status = "pass"
-        if not page.language:
-            _score, _status, page.language = assess_page(
-                page.text,
-                min_chars=self.settings.ingestion_min_page_chars,
-                threshold=self.settings.ingestion_quality_threshold,
-            )
+        page.apply_fallback(markdown=fallback.markdown, text=fallback.text)
+        self._assess_page(page)
 
     async def _persist(self, source: Source, document: ConvertedDocument) -> None:
         async with self.db.session() as session:
@@ -238,4 +224,4 @@ class IngestionService:
 def _update_state(state: _ProgressState, percent: int, stage: str) -> None:
     state.percent = percent
     state.stage = stage
-    state.version += 1
+    state.revision += 1

@@ -10,31 +10,15 @@ import {
   type Source,
   type SourceBlock,
   type SourcePage,
-  type SourceStatus,
 } from "../api";
-
-const STATUS_LABELS: Record<SourceStatus, string> = {
-  queued: "En attente",
-  processing: "Ingestion…",
-  ready: "Prêt",
-  failed: "Échec",
-  superseded: "Remplacé",
-  archived: "Archivé",
-};
-
-const STATUS_CLASS: Record<SourceStatus, string> = {
-  queued: "pending",
-  processing: "pending",
-  ready: "ok",
-  failed: "down",
-  superseded: "neutral",
-  archived: "neutral",
-};
-
-const ENGINE_LABELS: Record<string, string> = {
-  docling: "Docling",
-  llamaparse: "LlamaParse",
-};
+import {
+  ENGINE_LABELS,
+  JOB_STATUS_LABELS,
+  SOURCE_STATUS_CLASS,
+  SOURCE_STATUS_LABELS,
+  isSourceInFlight,
+} from "../sources";
+import { usePolling } from "../usePolling";
 
 type BoundingBox = [number, number, number, number];
 
@@ -111,18 +95,10 @@ export function SourceViewerPage() {
     void load();
   }, [load]);
 
-  useEffect(() => {
-    if (source === null) {
-      return;
-    }
-    if (source.status !== "queued" && source.status !== "processing") {
-      return;
-    }
-    const timer = window.setInterval(() => {
-      void load();
-    }, 2_000);
-    return () => window.clearInterval(timer);
-  }, [load, source]);
+  usePolling(
+    () => void load(),
+    source !== null && isSourceInFlight(source.status),
+  );
 
   const pages = source?.pages ?? [];
   const pageParam = Number(searchParams.get("page") ?? "1");
@@ -168,7 +144,7 @@ export function SourceViewerPage() {
       setError(
         caught instanceof ApiError
           ? caught.message
-          : "Le réingestion a échoué.",
+          : "La réingestion a échoué.",
       );
     } finally {
       setBusy(false);
@@ -262,7 +238,7 @@ export function SourceViewerPage() {
   }
 
   const job = source.job;
-  const inFlight = source.status === "queued" || source.status === "processing";
+  const inFlight = isSourceInFlight(source.status);
 
   return (
     <section className="page-section">
@@ -275,8 +251,8 @@ export function SourceViewerPage() {
           <p className="muted">
             {source.filename} · v{source.version} ·{" "}
             {source.page_count !== null ? `${source.page_count} page(s)` : "pages inconnues"} ·{" "}
-            <span className={`badge ${STATUS_CLASS[source.status]}`}>
-              {STATUS_LABELS[source.status]}
+            <span className={`badge ${SOURCE_STATUS_CLASS[source.status]}`}>
+              {SOURCE_STATUS_LABELS[source.status]}
             </span>
           </p>
         </div>
@@ -306,14 +282,14 @@ export function SourceViewerPage() {
           <div className="job-heading">
             <h2>Tâche d'ingestion</h2>
             <span className={`badge ${job.status === "succeeded" ? "ok" : job.status === "dead" || job.status === "failed" ? "down" : "pending"}`}>
-              {job.status} · {job.progress}%
+              {JOB_STATUS_LABELS[job.status] ?? job.status} · {job.progress}%
             </span>
           </div>
           <div className="job-progress" aria-hidden="true">
             <span style={{ width: `${job.progress}%` }} />
           </div>
           <p className="muted job-caption">
-            Essaie {job.attempts}/{job.max_attempts}
+            Essai {job.attempts}/{job.max_attempts}
             {job.stage ? ` · ${job.stage}` : ""}
             {job.finished_at ? ` · terminée le ${new Date(job.finished_at).toLocaleString("fr-FR")}` : ""}
           </p>
@@ -338,8 +314,11 @@ export function SourceViewerPage() {
                   onClick={() => selectPage(page.page_number)}
                 >
                   <span>Page {page.page_number}</span>
-                  <span className={`badge ${page.quality_status === "pass" ? "ok" : "down"}`}>
+                  <span className="badge neutral">
                     {ENGINE_LABELS[page.engine] ?? page.engine}
+                  </span>
+                  <span className={`badge ${page.quality_status === "pass" ? "ok" : "down"}`}>
+                    {page.quality_status === "pass" ? "OK" : "À vérifier"}
                   </span>
                 </button>
               </li>

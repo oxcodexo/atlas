@@ -9,13 +9,8 @@ from atlas.conversion import ConvertedBlock, ConvertedDocument, ConvertedPage
 from atlas.db import Database
 from atlas.llamaparse import LlamaParseClient
 from atlas.worker import Worker
-from tests.conftest import FakeUpstream
-from tests.test_sources import (
-    FakeConverter,
-    authenticate,
-    fixture_bytes,
-    upload_source,
-)
+from tests.fakes import FakeConverter
+from tests.test_sources import authenticate, fixture_bytes, upload_source
 
 
 def low_quality_document() -> ConvertedDocument:
@@ -103,7 +98,7 @@ def with_llamaparse_key(settings, key: str = "test-llama-key"):
 
 
 async def test_quality_gate_falls_back_for_course_when_key_is_configured(
-    client: httpx.AsyncClient, login, settings, database: Database, fake_upstream: FakeUpstream
+    client: httpx.AsyncClient, login, settings, database: Database
 ) -> None:
     headers = await authenticate(client, login)
     created = (await upload_source(client, headers, sensitivity="course")).json()
@@ -126,7 +121,7 @@ async def test_quality_gate_falls_back_for_course_when_key_is_configured(
     assert pages[0]["quality_status"] == "pass"
     assert pages[1]["engine"] == "llamaparse"
     assert pages[1]["quality_status"] == "pass"
-    assert pages[1]["quality_score"] >= 0.9
+    assert pages[1]["quality_score"] >= 0.5
     assert "LlamaParse" in pages[1]["markdown"]
 
     assert len(fake.requests) == 2
@@ -140,6 +135,31 @@ async def test_quality_gate_falls_back_for_course_when_key_is_configured(
     assert (await client.get(f"/api/sources/{created['id']}/pages/2")).json()["text"] == (
         "Page deux\nContenu lu par LlamaParse."
     )
+
+
+async def test_fallback_text_is_reassessed_by_the_local_quality_gate(
+    client: httpx.AsyncClient, login, settings, database: Database
+) -> None:
+    headers = await authenticate(client, login)
+    created = (await upload_source(client, headers, sensitivity="course")).json()
+
+    fake = FakeLlamaParse()
+    fake.pages[2]["markdown"] = ""
+    fake.pages[2]["text"] = ""
+    fake.pages[2]["confidence"] = 0.99
+    worker = Worker(
+        settings,
+        database,
+        worker_id="ingestion-test",
+        converter=FakeConverter(low_quality_document()),
+        llamaparse=LlamaParseClient(with_llamaparse_key(settings), transport=fake.transport),
+    )
+    assert await worker.run_once() is True
+
+    pages = (await client.get(f"/api/sources/{created['id']}/pages")).json()["items"]
+    assert pages[1]["engine"] == "llamaparse"
+    assert pages[1]["quality_status"] == "failed"
+    assert pages[1]["quality_score"] < settings.ingestion_quality_threshold
 
 
 async def test_quality_gate_never_sends_personal_content_to_llamaparse(

@@ -11,58 +11,19 @@ import {
   type SourceCourse,
   type SourceKind,
   type SourceSensitivity,
-  type SourceStatus,
 } from "../api";
-
-const COURSES: { value: SourceCourse; label: string }[] = [
-  { value: "ada", label: "ADA — Algorithmique et structures de données" },
-  { value: "euler", label: "EULER — Mathématiques" },
-  { value: "turing", label: "TURING — Informatique théorique" },
-  { value: "codd", label: "CODD — Bases de données" },
-  { value: "shannon", label: "SHANNON — Réseaux" },
-  { value: "berners", label: "BERNERS — Web" },
-];
-
-const KINDS: { value: SourceKind; label: string }[] = [
-  { value: "slides", label: "Diapositives" },
-  { value: "td", label: "TD / exercices" },
-  { value: "exam", label: "Examen" },
-  { value: "external", label: "Référence externe" },
-  { value: "notes", label: "Notes personnelles" },
-];
-
-const SENSITIVITIES: { value: SourceSensitivity; label: string }[] = [
-  { value: "course", label: "Cours — envoi cloud et LlamaParse autorisés" },
-  { value: "personal", label: "Personnel — conversion locale uniquement" },
-  { value: "restricted", label: "Restreint — conversion locale uniquement" },
-];
-
-const STATUS_LABELS: Record<SourceStatus, string> = {
-  queued: "En attente",
-  processing: "Ingestion…",
-  ready: "Prêt",
-  failed: "Échec",
-  superseded: "Remplacé",
-  archived: "Archivé",
-};
-
-const STATUS_CLASS: Record<SourceStatus, string> = {
-  queued: "pending",
-  processing: "pending",
-  ready: "ok",
-  failed: "down",
-  superseded: "neutral",
-  archived: "neutral",
-};
-
-const JOB_LABELS: Record<string, string> = {
-  queued: "en file",
-  running: "en cours",
-  succeeded: "réussie",
-  failed: "échouée",
-  dead: "abandonnée",
-  cancelled: "annulée",
-};
+import {
+  COURSES,
+  JOB_STATUS_LABELS,
+  KINDS,
+  SENSITIVITIES,
+  SOURCE_STATUS_CLASS,
+  SOURCE_STATUS_LABELS,
+  isSourceInFlight,
+  kindLabel,
+  sensitivityLabel,
+} from "../sources";
+import { usePolling } from "../usePolling";
 
 function formatBytes(size: number): string {
   if (size < 1024) {
@@ -109,18 +70,10 @@ export function SourcesPage() {
     void load();
   }, [load]);
 
-  useEffect(() => {
-    const active = sources.some(
-      (source) => source.status === "queued" || source.status === "processing",
-    );
-    if (!active) {
-      return;
-    }
-    const timer = window.setInterval(() => {
-      void load();
-    }, 2_000);
-    return () => window.clearInterval(timer);
-  }, [load, sources]);
+  usePolling(
+    () => void load(),
+    sources.some((source) => isSourceInFlight(source.status)),
+  );
 
   async function handleUpload(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -166,7 +119,7 @@ export function SourcesPage() {
       setError(
         caught instanceof ApiError
           ? caught.message
-          : "Le réingestion a échoué.",
+          : "La réingestion a échoué.",
       );
     } finally {
       setBusyId(null);
@@ -233,7 +186,7 @@ export function SourcesPage() {
             <select value={course} onChange={(event) => setCourse(event.target.value as SourceCourse)}>
               {COURSES.map((item) => (
                 <option key={item.value} value={item.value}>
-                  {item.label}
+                  {item.label} — {item.title}
                 </option>
               ))}
             </select>
@@ -332,9 +285,9 @@ function SourceCard({
   onArchive: () => void;
 }) {
   const job = source.job;
-  const inFlight = source.status === "queued" || source.status === "processing";
-  const courseLabel =
-    COURSES.find((item) => item.value === source.course)?.label ?? source.course;
+  const inFlight = isSourceInFlight(source.status);
+  const course = COURSES.find((item) => item.value === source.course);
+  const courseLabel = course ? `${course.label} — ${course.title}` : source.course;
 
   return (
     <article className="panel source-card" data-testid={`source-${source.id}`}>
@@ -344,17 +297,17 @@ function SourceCard({
             <Link to={`/sources/${source.id}`} className="source-title">
               {source.title}
             </Link>
-            <span className={`badge ${STATUS_CLASS[source.status]}`}>
-              {STATUS_LABELS[source.status]}
+            <span className={`badge ${SOURCE_STATUS_CLASS[source.status]}`}>
+              {SOURCE_STATUS_LABELS[source.status]}
             </span>
             {source.version > 1 ? (
               <span className="badge neutral">v{source.version}</span>
             ) : null}
           </div>
           <p className="muted source-meta">
-            {courseLabel} · {KINDS.find((item) => item.value === source.kind)?.label ?? source.kind}
+            {courseLabel} · {kindLabel(source.kind)}
             {" · "}
-            {source.sensitivity === "course" ? "Cours" : source.sensitivity === "personal" ? "Personnel" : "Restreint"}
+            {sensitivityLabel(source.sensitivity)}
             {" · "}
             {formatBytes(source.size_bytes)}
             {source.page_count !== null ? ` · ${source.page_count} page(s)` : ""}
@@ -385,7 +338,7 @@ function SourceCard({
             <span style={{ width: `${job.progress}%` }} />
           </div>
           <span className="muted job-caption">
-            Tâche {JOB_LABELS[job.status] ?? job.status} · {job.progress}%
+            Tâche {JOB_STATUS_LABELS[job.status] ?? job.status} · {job.progress}%
             {job.stage ? ` · ${job.stage}` : ""}
             {job.status === "queued" && job.last_error ? " · nouvel essai programmé" : ""}
           </span>

@@ -32,7 +32,6 @@ class LlamaParseNotConfigured(LlamaParseError):
 class FallbackPage:
     markdown: str
     text: str
-    confidence: float | None = None
 
 
 class LlamaParseClient:
@@ -107,7 +106,7 @@ class LlamaParseClient:
                 await asyncio.sleep(self.settings.llamaparse_poll_seconds)
                 polled = await client.get(
                     f"/api/v2/parse/{job_id}",
-                    params={"expand": "markdown,text,metadata"},
+                    params={"expand": "markdown,text"},
                 )
                 result = _json_body(polled)
 
@@ -118,7 +117,7 @@ class LlamaParseClient:
     async def _fetch_result(self, client: httpx.AsyncClient, job_id: str) -> dict[str, Any]:
         response = await client.get(
             f"/api/v2/parse/{job_id}",
-            params={"expand": "markdown,text,metadata"},
+            params={"expand": "markdown,text"},
         )
         return _json_body(response)
 
@@ -174,11 +173,6 @@ def _fallback_pages(
         for page in ((body.get("text") or {}).get("pages") or [])
         if "page_number" in page
     }
-    metadata_pages = {
-        int(page["page_number"]): page
-        for page in ((body.get("metadata") or {}).get("pages") or [])
-        if "page_number" in page
-    }
 
     result: dict[int, FallbackPage] = {}
     for page_number in page_numbers:
@@ -187,16 +181,7 @@ def _fallback_pages(
             continue
         markdown = str(page.get("markdown") or "").strip()
         text = str(text_pages.get(page_number, {}).get("text") or markdown).strip()
-        confidence = metadata_pages.get(page_number, {}).get("confidence")
-        try:
-            confidence_value = float(confidence) if confidence is not None else None
-        except (TypeError, ValueError):
-            confidence_value = None
-        result[page_number] = FallbackPage(
-            markdown=markdown,
-            text=text,
-            confidence=confidence_value,
-        )
+        result[page_number] = FallbackPage(markdown=markdown, text=text)
     return result
 
 

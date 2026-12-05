@@ -21,14 +21,19 @@ Use one Docker Compose project (`compose.yaml`) with six services:
 - `study` — FastAPI plus the built React SPA, published only on
   `127.0.0.1:8000`.
 - `worker` — the same image as `study`, running the Postgres job consumer;
-  internal to `data`.
+  internal to `data`, with outbound-only access through `edge` so Docling can
+  download OCR models and the optional LlamaParse fallback can be reached. It
+  publishes no port.
 - `gateway` — OpenClaw Gateway, published only on `127.0.0.1:18789`.
 - `router` — 9Router, published only on `127.0.0.1:20128`.
 
-Two networks separate concerns: `edge` carries gateway, router, and study; `data`
-carries study, worker, and db and is marked `internal: true`. Postgres publishes
-no host port. Every runtime service image is pinned by version and digest. Data
-lives in named volumes (`pgdata`, `router-data`, `openclaw-state`).
+Two networks separate concerns: `edge` carries gateway, router, study, and
+worker egress; `data` carries study, worker, and db and is marked
+`internal: true`. Postgres publishes no host port. Every runtime service image is
+pinned by version and digest. Data lives in named volumes (`pgdata`,
+`router-data`, `openclaw-state`, `sources`, `docling-cache`). The `sources`
+volume is mounted by both `study` and `worker` at the same path so uploads are
+visible to conversion; `docling-cache` keeps downloaded models across restarts.
 
 The Python image is multi-stage: Node builds the React bundle, uv installs the
 locked Python environment, and the runtime starts as an unprivileged user. A

@@ -8,6 +8,7 @@ import httpx
 from atlas.db import Database
 from atlas.models import Job
 from atlas.worker import Worker
+from tests.fakes import FakeConverter
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -337,21 +338,3 @@ async def test_replacement_creates_a_version_and_archive_keeps_old_evidence(
     assert (await client.get(f"/api/sources/{first['id']}")).status_code == 200
     assert (await client.get(f"/api/sources/{first['id']}/pages/1")).status_code == 200
 
-
-class FakeConverter:
-    def __init__(self, document=None, error: Exception | None = None) -> None:
-        self.document = document
-        self.error = error
-        self.calls: list[Path] = []
-
-    async def convert(self, path: Path, progress=None):
-        from atlas.conversion import ConvertedDocument
-
-        self.calls.append(Path(path))
-        if progress is not None:
-            progress(25, "Conversion Docling")
-        if self.error is not None:
-            raise self.error
-        if self.document is None:
-            self.document = ConvertedDocument(pages=[])
-        return self.document

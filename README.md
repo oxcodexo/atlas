@@ -107,7 +107,8 @@ progress, the current stage, attempts, and the error message;
 source with different bytes creates the next version and keeps the previous
 version readable for old citations. Archiving hides a source from the list.
 
-Each page passes a local quality gate. When a page fails and
+Each page passes a local quality gate using text length, language detection,
+and Docling's page confidence. When a page fails and
 `LLAMA_CLOUD_API_KEY` is set, **course** pages are retried through LlamaParse and
 the engine is stored per page. `personal` and `restricted` pages always stay
 local. The viewer highlights a citation box; links such as

@@ -43,7 +43,13 @@ _ENGLISH_MARKERS = {
 }
 
 
-def assess_page(text: str, *, min_chars: int, threshold: float) -> tuple[float, str, str | None]:
+def assess_page(
+    text: str,
+    *,
+    min_chars: int,
+    threshold: float,
+    scan_confidence: float | None = None,
+) -> tuple[float, str, str | None]:
     clean = " ".join(text.split())
     if not clean:
         return 0.0, "failed", None
@@ -53,10 +59,15 @@ def assess_page(text: str, *, min_chars: int, threshold: float) -> tuple[float, 
     replacement_ratio = clean.count("\ufffd") / length
     length_factor = min(1.0, length / 120)
     score = 0.30 + (0.45 * ratio) + (0.25 * length_factor) - replacement_ratio
+    low_confidence = False
+    if scan_confidence is not None:
+        confidence = max(0.0, min(1.0, scan_confidence))
+        score *= 0.6 + (0.4 * confidence)
+        low_confidence = confidence < 0.4
     score = round(max(0.0, min(1.0, score)), 3)
 
     words = _WORD.findall(clean)
-    if length < min_chars or not words:
+    if length < min_chars or not words or low_confidence:
         score = min(score, 0.2)
         status = "failed"
     else:

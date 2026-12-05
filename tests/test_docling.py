@@ -34,6 +34,8 @@ async def test_docling_extracts_pdf_pages_text_tables_and_bboxes(
     assert "liste chainee" in first.text
     assert "f(n)" in first.text
     assert first.width and first.height
+    assert first.scan_confidence is not None
+    assert first.scan_confidence > 0.5
     assert any(block.kind == "table" for block in first.blocks)
     assert any(block.kind == "text" for block in first.blocks)
     bboxes = [block.bbox for block in first.blocks if block.bbox is not None]

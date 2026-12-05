@@ -7,6 +7,7 @@ the service so ingestion, the API, and tests share a small page/block shape.
 from __future__ import annotations
 
 import asyncio
+import math
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -37,6 +38,16 @@ class ConvertedPage:
     quality_score: float = 0.0
     quality_status: str = "pending"
     language: str | None = None
+    scan_confidence: float | None = None
+
+    def apply_fallback(self, *, markdown: str, text: str) -> None:
+        self.engine = "llamaparse"
+        self.markdown = markdown
+        self.text = text
+        self.scan_confidence = None
+        self.blocks = [
+            ConvertedBlock(kind="text", text=text, markdown=markdown, bbox=None)
+        ]
 
 
 @dataclass
@@ -105,6 +116,7 @@ class DoclingConverter:
         has_provenance_pages = bool(page_numbers)
         if not page_numbers:
             page_numbers = [1]
+        scan_confidences = self._page_confidences(result.confidence)
 
         blocks_by_page: dict[int, list[ConvertedBlock]] = {number: [] for number in page_numbers}
         for item, _level in document.iterate_items(with_groups=False):
@@ -136,9 +148,26 @@ class DoclingConverter:
                     width=width,
                     height=height,
                     blocks=blocks_by_page.get(page_number, []),
+                    scan_confidence=scan_confidences.get(page_number),
                 )
             )
         return ConvertedDocument(pages=pages)
+
+    @staticmethod
+    def _page_confidences(confidence: object) -> dict[int, float]:
+        pages = getattr(confidence, "pages", None) or {}
+        result: dict[int, float] = {}
+        for page_number, scores in pages.items():
+            value = getattr(scores, "mean_score", None)
+            if value is None:
+                value = getattr(scores, "low_score", None)
+            if value is None:
+                continue
+            score = float(value)
+            if math.isnan(score):
+                continue
+            result[int(page_number)] = max(0.0, min(1.0, score))
+        return result
 
     @staticmethod
     def _item_page_number(item: object, page_numbers: list[int]) -> int:

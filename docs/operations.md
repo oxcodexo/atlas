@@ -108,6 +108,9 @@ media type, version, and per-page extraction state.
 - Personal and restricted sources are converted locally only. LlamaParse is
   called only for failed pages of `course` sources and only when
   `LLAMA_CLOUD_API_KEY` is set in `.env`.
+- The quality gate combines text length, alphanumeric content, language
+  detection, and Docling's per-page confidence. Pages whose fallback text still
+  fails the gate stay `failed`; confidence alone never marks a page ready.
 
 Docling model files live in the `docling-cache` volume. Deleting that volume
 forces a fresh download on the next ingestion; the `sources` volume must be kept

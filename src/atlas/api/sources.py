@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from dataclasses import dataclass
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile
@@ -79,34 +80,21 @@ def _duplicate(source: Source) -> ApiError:
     )
 
 
-def _queue_ingestion(source: Source, settings: Settings) -> Job:
-    job = Job(
-        id=uuid.uuid4(),
-        kind="source.ingest",
-        payload={"source_id": str(source.id)},
-        status="queued",
-        max_attempts=settings.ingestion_max_attempts,
-        progress=0,
-        stage="En attente",
-    )
-    source.ingest_job_id = job.id
-    source.status = "queued"
-    return job
+@dataclass(frozen=True)
+class _ReceivedUpload:
+    filename: str
+    media_type: str
+    sha256: str
+    size_bytes: int
+    storage_path: str
 
 
-@router.post("", status_code=201)
-async def upload_source(
-    request: Request,
-    file: Annotated[UploadFile, File()],
-    title: Annotated[str, Form(min_length=1, max_length=300)],
-    course: Annotated[Course, Form()],
-    kind: Annotated[SourceKind, Form()],
-    sensitivity: Annotated[Sensitivity, Form()],
-    session: Annotated[AuthSession, Depends(require_session_csrf)],
-    db: Annotated[AsyncSession, Depends(get_db)],
-) -> dict[str, Any]:
-    settings: Settings = request.app.state.settings
-    storage = _storage(request)
+async def _receive_upload(
+    file: UploadFile,
+    db: AsyncSession,
+    storage: SourceStorage,
+    settings: Settings,
+) -> _ReceivedUpload:
     filename = safe_filename(file.filename)
     try:
         media_type = media_type_for(filename)
@@ -140,21 +128,80 @@ async def upload_source(
     except Exception:
         storage.discard(temp_path)
         raise
+    return _ReceivedUpload(
+        filename=filename,
+        media_type=media_type,
+        sha256=sha256,
+        size_bytes=size,
+        storage_path=storage_path,
+    )
 
-    source = Source(
+
+def _new_source(
+    upload: _ReceivedUpload,
+    *,
+    document_id: uuid.UUID,
+    course: str,
+    kind: str,
+    sensitivity: str,
+    title: str,
+    version: int,
+) -> Source:
+    return Source(
         id=uuid.uuid4(),
+        document_id=document_id,
+        course=course,
+        kind=kind,
+        sensitivity=sensitivity,
+        title=title,
+        filename=upload.filename,
+        media_type=upload.media_type,
+        sha256=upload.sha256,
+        size_bytes=upload.size_bytes,
+        version=version,
+        status="queued",
+        storage_path=upload.storage_path,
+    )
+
+
+def _queue_ingestion(source: Source, settings: Settings) -> Job:
+    job = Job(
+        id=uuid.uuid4(),
+        kind="source.ingest",
+        payload={"source_id": str(source.id)},
+        status="queued",
+        max_attempts=settings.ingestion_max_attempts,
+        progress=0,
+        stage="En attente",
+    )
+    source.ingest_job_id = job.id
+    source.status = "queued"
+    return job
+
+
+@router.post("", status_code=201)
+async def upload_source(
+    request: Request,
+    file: Annotated[UploadFile, File()],
+    title: Annotated[str, Form(min_length=1, max_length=300)],
+    course: Annotated[Course, Form()],
+    kind: Annotated[SourceKind, Form()],
+    sensitivity: Annotated[Sensitivity, Form()],
+    session: Annotated[AuthSession, Depends(require_session_csrf)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> dict[str, Any]:
+    settings: Settings = request.app.state.settings
+    storage = _storage(request)
+    upload = await _receive_upload(file, db, storage, settings)
+
+    source = _new_source(
+        upload,
         document_id=uuid.uuid4(),
         course=course,
         kind=kind,
         sensitivity=sensitivity,
         title=title.strip(),
-        filename=filename,
-        media_type=media_type,
-        sha256=sha256,
-        size_bytes=size,
         version=1,
-        status="queued",
-        storage_path=storage_path,
     )
     job = _queue_ingestion(source, settings)
     db.add_all([source, job])
@@ -255,53 +302,19 @@ async def upload_version(
     settings: Settings = request.app.state.settings
     base = await _load_source(db, source_id)
     storage = _storage(request)
-    filename = safe_filename(file.filename)
-    try:
-        media_type = media_type_for(filename)
-    except UnsupportedFileType as exc:
-        raise ApiError("source.unsupported_type", str(exc), status_code=415) from exc
-
-    temp_path = storage.new_temp_path()
-    try:
-        sha256, size = storage.write_upload(
-            file.file, temp_path, settings.ingestion_max_upload_bytes
-        )
-    except EmptyUpload as exc:
-        raise ApiError("source.empty", str(exc), status_code=400) from exc
-    except UploadTooLarge as exc:
-        raise ApiError("source.too_large", str(exc), status_code=413) from exc
-    except Exception:
-        storage.discard(temp_path)
-        raise
-
-    existing = await _find_by_hash(db, sha256)
-    if existing is not None:
-        storage.discard(temp_path)
-        raise _duplicate(existing)
-
-    try:
-        storage_path = storage.commit(temp_path, sha256, filename)
-    except Exception:
-        storage.discard(temp_path)
-        raise
+    upload = await _receive_upload(file, db, storage, settings)
 
     max_version = await db.scalar(
         select(func.max(Source.version)).where(Source.document_id == base.document_id)
     )
-    source = Source(
-        id=uuid.uuid4(),
+    source = _new_source(
+        upload,
         document_id=base.document_id,
         course=base.course,
         kind=base.kind,
         sensitivity=base.sensitivity,
         title=base.title,
-        filename=filename,
-        media_type=media_type,
-        sha256=sha256,
-        size_bytes=size,
         version=int(max_version or 0) + 1,
-        status="queued",
-        storage_path=storage_path,
     )
     job = _queue_ingestion(source, settings)
     db.add_all([source, job])
