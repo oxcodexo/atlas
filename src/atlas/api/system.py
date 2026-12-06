@@ -45,9 +45,7 @@ async def list_jobs(
     session: Annotated[AuthSession, Depends(get_current_session)],
     limit: int = Query(default=50, ge=1, le=200),
 ) -> dict[str, Any]:
-    jobs = list(
-        await db.scalars(select(Job).order_by(Job.created_at.desc()).limit(limit))
-    )
+    jobs = list(await db.scalars(select(Job).order_by(Job.created_at.desc()).limit(limit)))
     return {"items": [job_dict(job) for job in jobs]}
 
 

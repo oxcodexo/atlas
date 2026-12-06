@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import uuid
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
@@ -50,7 +51,7 @@ async def test_migrations_are_idempotent_and_record_the_revision(postgres_url: s
     finally:
         await engine.dispose()
 
-    assert revision == "0003_sources_ingestion"
+    assert revision == "0004_language_stage_codes"
     assert vector == "vector"
     assert {
         "users",
@@ -79,4 +80,72 @@ async def test_a_fresh_database_can_run_the_whole_migration_chain(postgres_url: 
             revision = await connection.scalar(text("SELECT version_num FROM alembic_version"))
     finally:
         await engine.dispose()
-    assert revision == "0003_sources_ingestion"
+    assert revision == "0004_language_stage_codes"
+
+
+async def test_legacy_job_stages_are_backfilled_and_unknown_values_survive(
+    postgres_url: str,
+) -> None:
+    down = _alembic(postgres_url, "downgrade", "0003_sources_ingestion")
+    assert down.returncode == 0, down.stderr
+
+    legacy_stages = [
+        "En attente",
+        "Préparation",
+        "Conversion Docling",
+        "Repli LlamaParse",
+        "Enregistrement des pages",
+        "Terminé",
+        "Source archivée",
+        "Nouvel essai programmé",
+        "Legacy inconnu",
+    ]
+    engine = create_async_engine(postgres_url)
+    try:
+        async with engine.begin() as connection:
+            for stage in legacy_stages:
+                await connection.execute(
+                    text("INSERT INTO jobs (id, kind, stage) VALUES (:id, 'noop', :stage)"),
+                    {"id": uuid.uuid4(), "stage": stage},
+                )
+    finally:
+        await engine.dispose()
+
+    up = _alembic(postgres_url, "upgrade", "head")
+    assert up.returncode == 0, up.stderr
+
+    engine = create_async_engine(postgres_url)
+    try:
+        async with engine.begin() as connection:
+            stages = set((await connection.execute(text("SELECT stage FROM jobs"))).scalars())
+            await connection.execute(
+                text("INSERT INTO users (username, password_hash) VALUES ('legacy-user', 'x')")
+            )
+            language = await connection.scalar(
+                text("SELECT language FROM users WHERE username = 'legacy-user'")
+            )
+            constraint = await connection.scalar(
+                text(
+                    "SELECT pg_get_constraintdef(oid) FROM pg_constraint "
+                    "WHERE conname = 'ck_users_language'"
+                )
+            )
+    finally:
+        await engine.dispose()
+
+    assert stages == {
+        "queued",
+        "preparing",
+        "converting",
+        "fallback",
+        "saving_pages",
+        "done",
+        "archived",
+        "retry_scheduled",
+        "Legacy inconnu",
+    }
+    assert language == "en"
+    assert constraint is not None
+    assert "language" in constraint
+    assert "'en'" in constraint
+    assert "'fr'" in constraint

@@ -37,8 +37,12 @@ The initial local account is `student`. Its password is the content of
 cat secrets/admin_password.txt
 ```
 
-Open <http://127.0.0.1:8000>, log in, then open **Système**. A healthy stack shows
-API, database, worker, gateway, and router as `ok` with a timestamp.
+Open <http://127.0.0.1:8000>, log in, then open **System**. A healthy stack shows
+API, database, worker, gateway, and router as `ok` with a timestamp. The
+interface starts in English. Operators who prefer French can switch under
+**Settings → Language**; the choice is stored on the account and survives reload
+and new sessions. Source text, Markdown, citations, filenames, and user-entered
+titles are never translated.
 
 To change the password after first login:
 
@@ -176,13 +180,15 @@ docker compose run --rm study atlas doctor
 docker compose run --rm study atlas doctor --json
 ```
 
-The same run is available in the study app at **Système → Lancer le
-diagnostic**. The command exits `0` when all five checks pass and `1` when any
-check fails; `--json` prints the same run and pinned configuration as the API.
+The same run is available in the study app at **System → Run doctor**. The
+command exits `0` when all five checks pass and `1` when any check fails;
+`--json` prints the same run and pinned configuration as the API.
 
 The doctor calls only `ATLAS_ROUTER_URL`. It does not try another router,
 provider, or model when a check fails. Each check reports pass/fail, the model,
-latency, the observed dimension where relevant, and a French message.
+latency, the observed dimension where relevant, a stable code with parameters,
+and an English fallback message. The study interface translates that code into
+the active language, while raw exception text stays under **Technical details**.
 
 A successful run is stored in `doctor_runs` and pins `chat_model`,
 `embedding_model`, `embedding_dimension`, and the run ID in `system_config`.

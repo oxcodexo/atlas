@@ -20,7 +20,7 @@ class FakeConverter:
     ) -> ConvertedDocument:
         self.calls.append(Path(path))
         if progress is not None:
-            progress(25, "Conversion Docling")
+            progress(25, "converting")
         if self.error is not None:
             raise self.error
         if self.document is None:

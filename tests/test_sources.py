@@ -337,4 +337,3 @@ async def test_replacement_creates_a_version_and_archive_keeps_old_evidence(
     # Old citations still resolve, even after the whole document is archived.
     assert (await client.get(f"/api/sources/{first['id']}")).status_code == 200
     assert (await client.get(f"/api/sources/{first['id']}/pages/1")).status_code == 200
-

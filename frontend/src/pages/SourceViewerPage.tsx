@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 
 import {
-  ApiError,
   archiveSource,
   getSource,
   reingestSource,
@@ -11,12 +11,16 @@ import {
   type SourceBlock,
   type SourcePage,
 } from "../api";
+import { translateApiError } from "../errors";
+import { formatDate } from "../format";
 import {
-  ENGINE_LABELS,
-  JOB_STATUS_LABELS,
   SOURCE_STATUS_CLASS,
-  SOURCE_STATUS_LABELS,
+  blockKindLabel,
+  engineLabel,
   isSourceInFlight,
+  jobStatusLabel,
+  stageLabel,
+  statusLabel,
 } from "../sources";
 import { usePolling } from "../usePolling";
 
@@ -48,23 +52,30 @@ function parseBoundingBox(value: string | null): BoundingBox | null {
   ];
 }
 
-function normalize(value: string): string {
-  return value.toLocaleLowerCase("fr").replace(/\s+/g, " ").trim();
+function normalize(value: string, language: string): string {
+  return value.toLocaleLowerCase(language).replace(/\s+/g, " ").trim();
 }
 
-function blockMatchingQuote(page: SourcePage, quote: string): SourceBlock | null {
-  const needle = normalize(quote);
+function blockMatchingQuote(
+  page: SourcePage,
+  quote: string,
+  language: string,
+): SourceBlock | null {
+  const needle = normalize(quote, language);
   if (!needle) {
     return null;
   }
   return (
     page.blocks.find(
-      (block) => block.bbox !== null && normalize(block.text).includes(needle),
+      (block) =>
+        block.bbox !== null &&
+        normalize(block.text, language).includes(needle),
     ) ?? null
   );
 }
 
 export function SourceViewerPage() {
+  const { t, i18n } = useTranslation();
   const { sourceId = "" } = useParams();
   const [searchParams, setSearchParams] = useSearchParams();
   const [source, setSource] = useState<Source | null>(null);
@@ -81,15 +92,11 @@ export function SourceViewerPage() {
       setSource(body);
       setError(null);
     } catch (caught) {
-      setError(
-        caught instanceof ApiError
-          ? caught.message
-          : "Impossible de charger cette source.",
-      );
+      setError(translateApiError(caught, t, "viewer.loadFailed"));
     } finally {
       setLoading(false);
     }
-  }, [sourceId]);
+  }, [sourceId, t]);
 
   useEffect(() => {
     void load();
@@ -111,8 +118,11 @@ export function SourceViewerPage() {
     [searchParams],
   );
   const quoteBlock = useMemo(
-    () => (selectedPage && quote ? blockMatchingQuote(selectedPage, quote) : null),
-    [quote, selectedPage],
+    () =>
+      selectedPage && quote
+        ? blockMatchingQuote(selectedPage, quote, i18n.language)
+        : null,
+    [i18n.language, quote, selectedPage],
   );
   const highlight: BoundingBox | null = bbox ?? (quoteBlock?.bbox ?? null);
 
@@ -141,18 +151,17 @@ export function SourceViewerPage() {
       await reingestSource(source.id);
       await load();
     } catch (caught) {
-      setError(
-        caught instanceof ApiError
-          ? caught.message
-          : "La réingestion a échoué.",
-      );
+      setError(translateApiError(caught, t, "sources.reingestFailed"));
     } finally {
       setBusy(false);
     }
   }
 
   async function handleArchive() {
-    if (source === null || !window.confirm(`Archiver « ${source.title} » ?`)) {
+    if (
+      source === null ||
+      !window.confirm(t("sources.archiveConfirm", { title: source.title }))
+    ) {
       return;
     }
     setBusy(true);
@@ -160,11 +169,7 @@ export function SourceViewerPage() {
       await archiveSource(source.id);
       await load();
     } catch (caught) {
-      setError(
-        caught instanceof ApiError
-          ? caught.message
-          : "L'archivage a échoué.",
-      );
+      setError(translateApiError(caught, t, "sources.archiveFailed"));
     } finally {
       setBusy(false);
     }
@@ -174,7 +179,7 @@ export function SourceViewerPage() {
     event.preventDefault();
     const form = event.currentTarget;
     if (source === null || versionFile === null) {
-      setVersionError("Choisissez le fichier de remplacement.");
+      setVersionError(t("viewer.chooseFile"));
       return;
     }
     setVersionError(null);
@@ -188,11 +193,7 @@ export function SourceViewerPage() {
       }
       window.location.assign(`/sources/${created.id}`);
     } catch (caught) {
-      setVersionError(
-        caught instanceof ApiError
-          ? caught.message
-          : "Le remplacement a échoué.",
-      );
+      setVersionError(translateApiError(caught, t, "viewer.versionFailed"));
     } finally {
       setBusy(false);
     }
@@ -219,7 +220,7 @@ export function SourceViewerPage() {
   }
 
   if (loading && source === null) {
-    return <p className="muted">Chargement de la source…</p>;
+    return <p className="muted">{t("viewer.loading")}</p>;
   }
 
   if (error && source === null) {
@@ -228,13 +229,13 @@ export function SourceViewerPage() {
         <p className="form-error" role="alert">
           {error}
         </p>
-        <Link to="/sources">← Retour aux sources</Link>
+        <Link to="/sources">{t("viewer.back")}</Link>
       </section>
     );
   }
 
   if (source === null) {
-    return <p className="muted">Source introuvable.</p>;
+    return <p className="muted">{t("viewer.notFound")}</p>;
   }
 
   const job = source.job;
@@ -245,27 +246,46 @@ export function SourceViewerPage() {
       <header className="page-heading">
         <div>
           <p className="eyebrow">
-            <Link to="/sources">Sources</Link> / {source.course.toUpperCase()}
+            <Link to="/sources">{t("sources.title")}</Link> /{" "}
+            {source.course.toUpperCase()}
           </p>
           <h1>{source.title}</h1>
           <p className="muted">
             {source.filename} · v{source.version} ·{" "}
-            {source.page_count !== null ? `${source.page_count} page(s)` : "pages inconnues"} ·{" "}
+            {source.page_count !== null
+              ? t("sources.pageCount", { count: source.page_count })
+              : t("viewer.pagesUnknown")}{" "}
+            ·{" "}
             <span className={`badge ${SOURCE_STATUS_CLASS[source.status]}`}>
-              {SOURCE_STATUS_LABELS[source.status]}
+              {statusLabel(t, source.status)}
             </span>
           </p>
         </div>
         <div className="source-actions">
-          <button type="button" className="ghost" onClick={() => void copyCitation()} disabled={!selectedPage}>
-            {copied ? "Lien copié" : "Copier le lien de citation"}
+          <button
+            type="button"
+            className="ghost"
+            onClick={() => void copyCitation()}
+            disabled={!selectedPage}
+          >
+            {copied ? t("viewer.copied") : t("viewer.copyCitation")}
           </button>
-          <button type="button" className="ghost" onClick={() => void handleReingest()} disabled={busy || inFlight}>
-            Réingérer
+          <button
+            type="button"
+            className="ghost"
+            onClick={() => void handleReingest()}
+            disabled={busy || inFlight}
+          >
+            {t("sources.reingest")}
           </button>
           {source.status !== "archived" ? (
-            <button type="button" className="ghost danger" onClick={() => void handleArchive()} disabled={busy}>
-              Archiver
+            <button
+              type="button"
+              className="ghost danger"
+              onClick={() => void handleArchive()}
+              disabled={busy}
+            >
+              {t("sources.archive")}
             </button>
           ) : null}
         </div>
@@ -280,45 +300,75 @@ export function SourceViewerPage() {
       {job ? (
         <article className="panel">
           <div className="job-heading">
-            <h2>Tâche d'ingestion</h2>
-            <span className={`badge ${job.status === "succeeded" ? "ok" : job.status === "dead" || job.status === "failed" ? "down" : "pending"}`}>
-              {JOB_STATUS_LABELS[job.status] ?? job.status} · {job.progress}%
+            <h2>{t("viewer.ingestionJob")}</h2>
+            <span
+              className={`badge ${
+                job.status === "succeeded"
+                  ? "ok"
+                  : job.status === "dead" || job.status === "failed"
+                    ? "down"
+                    : "pending"
+              }`}
+            >
+              {jobStatusLabel(t, job.status)} · {job.progress}%
             </span>
           </div>
           <div className="job-progress" aria-hidden="true">
             <span style={{ width: `${job.progress}%` }} />
           </div>
           <p className="muted job-caption">
-            Essai {job.attempts}/{job.max_attempts}
-            {job.stage ? ` · ${job.stage}` : ""}
-            {job.finished_at ? ` · terminée le ${new Date(job.finished_at).toLocaleString("fr-FR")}` : ""}
+            {t("viewer.attempt", {
+              attempts: job.attempts,
+              max: job.max_attempts,
+            })}
+            {job.stage ? ` · ${stageLabel(t, job.stage)}` : ""}
+            {job.finished_at
+              ? t("viewer.finishedAt", {
+                  date: formatDate(job.finished_at, i18n.language),
+                })
+              : ""}
           </p>
           {job.last_error ? (
-            <p className="job-error" role="status">
-              {job.last_error}
-            </p>
+            <details className="technical-details">
+              <summary>{t("sources.technicalDetails")}</summary>
+              <p className="job-error" role="status">
+                {job.last_error}
+              </p>
+            </details>
           ) : null}
         </article>
       ) : null}
 
       <div className="source-viewer">
-        <aside className="panel page-list" aria-label="Pages de la source">
-          <h2>Pages</h2>
-          {pages.length === 0 ? <p className="muted">Aucune page extraite.</p> : null}
+        <aside className="panel page-list" aria-label={t("viewer.pageAria")}>
+          <h2>{t("viewer.pages")}</h2>
+          {pages.length === 0 ? (
+            <p className="muted">{t("viewer.noPagesExtracted")}</p>
+          ) : null}
           <ol>
             {pages.map((page) => (
               <li key={page.id}>
                 <button
                   type="button"
-                  className={page.page_number === selectedPage?.page_number ? "page-link active" : "page-link"}
+                  className={
+                    page.page_number === selectedPage?.page_number
+                      ? "page-link active"
+                      : "page-link"
+                  }
                   onClick={() => selectPage(page.page_number)}
                 >
-                  <span>Page {page.page_number}</span>
+                  <span>{t("viewer.pageButton", { number: page.page_number })}</span>
                   <span className="badge neutral">
-                    {ENGINE_LABELS[page.engine] ?? page.engine}
+                    {engineLabel(t, page.engine)}
                   </span>
-                  <span className={`badge ${page.quality_status === "pass" ? "ok" : "down"}`}>
-                    {page.quality_status === "pass" ? "OK" : "À vérifier"}
+                  <span
+                    className={`badge ${
+                      page.quality_status === "pass" ? "ok" : "down"
+                    }`}
+                  >
+                    {page.quality_status === "pass"
+                      ? t("viewer.qualityOk")
+                      : t("viewer.qualityFailed")}
                   </span>
                 </button>
               </li>
@@ -331,17 +381,18 @@ export function SourceViewerPage() {
             <>
               <article className="panel">
                 <div className="viewer-heading">
-                  <h2>Page {selectedPage.page_number}</h2>
+                  <h2>{t("viewer.pageButton", { number: selectedPage.page_number })}</h2>
                   <span className="muted">
-                    {ENGINE_LABELS[selectedPage.engine] ?? selectedPage.engine} · qualité{" "}
-                    {Math.round(selectedPage.quality_score * 100)}%
-                    {selectedPage.language ? ` · ${selectedPage.language.toUpperCase()}` : ""}
+                    {engineLabel(t, selectedPage.engine)} ·{" "}
+                    {t("viewer.quality", {
+                      percent: Math.round(selectedPage.quality_score * 100),
+                    })}
+                    {selectedPage.language
+                      ? ` · ${selectedPage.language.toUpperCase()}`
+                      : ""}
                   </span>
                 </div>
-                <p className="muted viewer-hint">
-                  Page reconstruite à partir des blocs extraits. La zone encadrée
-                  correspond au passage cité ; cliquez un bloc pour le surligner.
-                </p>
+                <p className="muted viewer-hint">{t("viewer.reconstructedHint")}</p>
                 <div
                   className="page-preview"
                   style={{
@@ -382,25 +433,31 @@ export function SourceViewerPage() {
                   ) : null}
                 </div>
                 {quote ? (
-                  <blockquote className="quote">
-                    « {quote} »
+                  <blockquote className="quote" data-testid="source-quote">
+                    {t("viewer.quoteOpen")}
+                    <span data-testid="source-quote-text">{quote}</span>
+                    {t("viewer.quoteClose")}
                     {quoteBlock === null && !bbox ? (
-                      <span className="muted"> — passage non localisé dans les blocs.</span>
+                      <span className="muted">
+                        {t("viewer.quoteNotLocated")}
+                      </span>
                     ) : null}
                   </blockquote>
                 ) : null}
               </article>
 
               <article className="panel">
-                <h2>Texte extrait</h2>
-                <pre className="extracted">{selectedPage.markdown || selectedPage.text || "Page vide."}</pre>
+                <h2>{t("viewer.extractedText")}</h2>
+                <pre className="extracted">
+                  {selectedPage.markdown || selectedPage.text || t("viewer.emptyPage")}
+                </pre>
               </article>
 
               <article className="panel">
-                <h2>Blocs</h2>
+                <h2>{t("viewer.blocks")}</h2>
                 <ul className="block-list">
                   {selectedPage.blocks.length === 0 ? (
-                    <li className="muted">Aucun bloc positionné.</li>
+                    <li className="muted">{t("viewer.noBlocks")}</li>
                   ) : null}
                   {selectedPage.blocks.map((block, index) => (
                     <li key={`${block.kind}-${index}`}>
@@ -410,8 +467,16 @@ export function SourceViewerPage() {
                         onClick={() => selectBlock(block)}
                         disabled={block.bbox === null}
                       >
-                        <span className={`badge ${block.kind === "table" ? "pending" : block.kind === "formula" ? "neutral" : "ok"}`}>
-                          {block.kind}
+                        <span
+                          className={`badge ${
+                            block.kind === "table"
+                              ? "pending"
+                              : block.kind === "formula"
+                                ? "neutral"
+                                : "ok"
+                          }`}
+                        >
+                          {blockKindLabel(t, block.kind)}
                         </span>
                         <span>{block.text.slice(0, 300)}</span>
                       </button>
@@ -423,9 +488,7 @@ export function SourceViewerPage() {
           ) : (
             <article className="panel note">
               <p className="muted">
-                {inFlight
-                  ? "L'ingestion est en cours. Les pages apparaîtront ici automatiquement."
-                  : "Aucune page disponible pour cette source."}
+                {inFlight ? t("viewer.ingesting") : t("viewer.noPages")}
               </p>
             </article>
           )}
@@ -433,19 +496,23 @@ export function SourceViewerPage() {
       </div>
 
       <article className="panel">
-        <h2>Remplacer le fichier</h2>
-        <p className="muted">
-          Un fichier différent crée une nouvelle version. L'ancienne version
-          reste consultable pour les citations existantes.
-        </p>
-        <form className="version-form" onSubmit={(event) => void handleVersionUpload(event)}>
+        <h2>{t("viewer.replaceTitle")}</h2>
+        <p className="muted">{t("viewer.replaceBody")}</p>
+        <form
+          className="version-form"
+          onSubmit={(event) => void handleVersionUpload(event)}
+        >
           <input
             type="file"
             accept=".pdf,.docx,.pptx,.png,.jpg,.jpeg,.webp,.tif,.tiff,.bmp"
             onChange={(event) => setVersionFile(event.target.files?.[0] ?? null)}
           />
-          <button type="submit" className="primary" disabled={busy || versionFile === null}>
-            Créer la version suivante
+          <button
+            type="submit"
+            className="primary"
+            disabled={busy || versionFile === null}
+          >
+            {t("viewer.createVersion")}
           </button>
           {versionError ? (
             <p className="form-error" role="alert">

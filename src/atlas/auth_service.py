@@ -48,6 +48,13 @@ async def ensure_admin_user(
     return user
 
 
+async def update_user_language(db: AsyncSession, user: User, language: str) -> User:
+    user.language = language
+    await db.commit()
+    await db.refresh(user)
+    return user
+
+
 async def set_user_password(
     db: AsyncSession, security: Security, username: str, password: str
 ) -> User:

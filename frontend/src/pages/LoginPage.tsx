@@ -1,15 +1,17 @@
 import { useState, type FormEvent } from "react";
+import { useTranslation } from "react-i18next";
 import { Navigate, useLocation, useNavigate } from "react-router-dom";
 
-import { ApiError } from "../api";
 import { useAuth } from "../auth";
 import { LoadingScreen } from "../components/LoadingScreen";
+import { translateApiError } from "../errors";
 
 interface LoginLocationState {
   from?: string;
 }
 
 export function LoginPage() {
+  const { t } = useTranslation();
   const { status, login } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
@@ -19,7 +21,7 @@ export function LoginPage() {
   const [submitting, setSubmitting] = useState(false);
 
   if (status === "loading") {
-    return <LoadingScreen label="Chargement de la session…" />;
+    return <LoadingScreen label={t("common.loadingSession")} />;
   }
 
   if (status === "authenticated" && !submitting) {
@@ -35,11 +37,7 @@ export function LoginPage() {
       const state = location.state as LoginLocationState | null;
       navigate(state?.from ?? "/", { replace: true });
     } catch (caught) {
-      setError(
-        caught instanceof ApiError
-          ? caught.message
-          : "Connexion impossible. Vérifiez la pile ATLAS.",
-      );
+      setError(translateApiError(caught, t, "login.failed"));
       setSubmitting(false);
     }
   }
@@ -50,15 +48,13 @@ export function LoginPage() {
         <div className="brand-mark" aria-hidden="true">
           A
         </div>
-        <p className="eyebrow">Système d'étude local</p>
+        <p className="eyebrow">{t("login.eyebrow")}</p>
         <h1 id="login-title">ATLAS</h1>
-        <p className="muted">
-          Connectez-vous avec le compte local pour ouvrir votre espace d'étude.
-        </p>
+        <p className="muted">{t("login.lead")}</p>
 
         <form onSubmit={handleSubmit} className="stack">
           <label>
-            Nom d'utilisateur
+            {t("login.username")}
             <input
               name="username"
               autoComplete="username"
@@ -68,7 +64,7 @@ export function LoginPage() {
             />
           </label>
           <label>
-            Mot de passe
+            {t("login.password")}
             <input
               name="password"
               type="password"
@@ -84,14 +80,11 @@ export function LoginPage() {
             </p>
           ) : null}
           <button type="submit" className="primary" disabled={submitting}>
-            {submitting ? "Connexion…" : "Se connecter"}
+            {submitting ? t("login.submitting") : t("login.submit")}
           </button>
         </form>
 
-        <p className="hint">
-          Les données restent sur cette machine. Cette interface n'est accessible
-          que depuis localhost.
-        </p>
+        <p className="hint">{t("login.hint")}</p>
       </section>
     </main>
   );

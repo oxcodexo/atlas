@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, Field
@@ -36,6 +36,11 @@ class LoginRequest(BaseModel):
 class UserResponse(BaseModel):
     id: int
     username: str
+    language: str
+
+
+class LanguageUpdate(BaseModel):
+    language: Literal["en", "fr"]
 
 
 class SessionResponse(BaseModel):
@@ -81,7 +86,7 @@ async def login(
     auth_session = await auth_service.get_active_session(db, session_token)
     assert auth_session is not None
     return SessionResponse(
-        user=UserResponse(id=user.id, username=user.username),
+        user=UserResponse(id=user.id, username=user.username, language=user.language),
         csrf_token=csrf_token,
         expires_at=auth_session.expires_at,
     )
@@ -106,10 +111,24 @@ async def read_session(
         _set_csrf_cookie(response, settings, csrf_token)
 
     return SessionResponse(
-        user=UserResponse(id=session.user.id, username=session.user.username),
+        user=UserResponse(
+            id=session.user.id,
+            username=session.user.username,
+            language=session.user.language,
+        ),
         csrf_token=csrf_token,
         expires_at=session.expires_at,
     )
+
+
+@router.patch("/me", response_model=UserResponse)
+async def update_me(
+    payload: LanguageUpdate,
+    db: Db,
+    session: Annotated[AuthSession, Depends(require_session_csrf)],
+) -> UserResponse:
+    user = await auth_service.update_user_language(db, session.user, payload.language)
+    return UserResponse(id=user.id, username=user.username, language=user.language)
 
 
 @router.post("/logout", status_code=204)

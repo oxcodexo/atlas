@@ -22,10 +22,10 @@ from atlas.security import Security
 
 DOCTOR_CHECK_LABELS = {
     "chat": "Chat",
-    "tool_call": "Appel d'outil",
-    "json": "JSON strict",
+    "tool_call": "Tool call",
+    "json": "Strict JSON",
     "embedding": "Embeddings",
-    "dimension": "Dimension et modèle épinglés",
+    "dimension": "Pinned dimension and model",
 }
 
 
@@ -73,9 +73,9 @@ async def _reset_password(settings: Settings, username: str | None, password: st
     try:
         async with db.session() as session:
             await set_user_password(session, Security(settings), username, password)
-        print(f"Mot de passe de {username!r} mis à jour ; sessions révoquées.")
+        print(f"Password for {username!r} updated; sessions revoked.")
     except Exception as exc:
-        print(f"Impossible de modifier le mot de passe : {exc}", file=sys.stderr)
+        print(f"Could not change the password: {exc}", file=sys.stderr)
         raise SystemExit(1) from exc
     finally:
         await db.dispose()
@@ -130,30 +130,30 @@ async def run_doctor_cli(
 
 def _print_doctor_result(result: dict[str, Any]) -> None:
     run = result["run"]
-    print("Diagnostic des modèles ATLAS")
-    print("============================")
+    print("ATLAS model doctor")
+    print("==================")
     for check in run["checks"]:
         label = DOCTOR_CHECK_LABELS.get(check["key"], check["key"])
-        status = "RÉUSSI" if check["status"] == "pass" else "ÉCHEC"
+        status = "PASS" if check["status"] == "pass" else "FAIL"
         print(f"[{status}] {label} ({check['model']}) — {check['latency_ms']} ms")
         print(f"         {check['message']}")
 
     pinned = result.get("pinned")
     if pinned is None:
-        print("Aucune configuration épinglée : le diagnostic a échoué.")
+        print("No pinned configuration: the doctor failed.")
     else:
-        print(f"Dimension épinglée : {pinned['embedding_dimension']}")
-        print(f"Modèles épinglés : {pinned['chat_model']} / {pinned['embedding_model']}")
-    print(f"Résultat : {'réussi' if run['status'] == 'passed' else 'échec'}")
+        print(f"Pinned dimension: {pinned['embedding_dimension']}")
+        print(f"Pinned models: {pinned['chat_model']} / {pinned['embedding_model']}")
+    print(f"Result: {'passed' if run['status'] == 'passed' else 'failed'}")
 
 
 def _prompt_password() -> str:
-    password = getpass.getpass("Mot de passe : ")
-    confirm = getpass.getpass("Confirmer le mot de passe : ")
+    password = getpass.getpass("Password: ")
+    confirm = getpass.getpass("Confirm password: ")
     if password != confirm:
-        raise SystemExit("Les mots de passe ne correspondent pas.")
+        raise SystemExit("The passwords do not match.")
     if len(password) < 12:
-        raise SystemExit("Le mot de passe doit contenir au moins 12 caractères.")
+        raise SystemExit("The password must contain at least 12 characters.")
     return password
 
 

@@ -69,12 +69,21 @@ const source = {
   ],
 };
 
-test("a citation link opens its page and draws the cited box", async ({ page }) => {
+test("a citation link opens its page and source content survives a language switch", async ({
+  page,
+}) => {
   await page.goto("/login");
-  await page.getByLabel("Nom d'utilisateur").fill("student");
-  await page.getByLabel("Mot de passe").fill(password);
-  await page.getByRole("button", { name: "Se connecter" }).click();
-  await expect(page.getByRole("heading", { name: "Tableau de bord" })).toBeVisible();
+  await page.getByLabel("Username").fill("student");
+  await page.getByLabel("Password").fill(password);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page).toHaveURL("http://127.0.0.1:8010/");
+
+  await page.goto("/settings");
+  const english = page.locator('input[name="language"][value="en"]');
+  if (!(await english.isChecked())) {
+    await english.click();
+    await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
+  }
 
   await page.route(new RegExp(`/api/sources/${sourceId}(\\?.*)?$`), async (route) => {
     if (route.request().method() === "GET") {
@@ -84,7 +93,8 @@ test("a citation link opens its page and draws the cited box", async ({ page }) 
     await route.continue();
   });
 
-  await page.goto(`/sources/${sourceId}?page=2&bbox=0.1,0.2,0.6,0.3`);
+  const citationUrl = `/sources/${sourceId}?page=2&bbox=0.1,0.2,0.6,0.3`;
+  await page.goto(citationUrl);
 
   await expect(page.getByRole("heading", { name: "Page 2" })).toBeVisible();
   const highlight = page.getByTestId("bbox-highlight");
@@ -107,4 +117,35 @@ test("a citation link opens its page and draws the cited box", async ({ page }) 
   await page.getByRole("button", { name: /Page 1/ }).click();
   await expect(page.getByRole("heading", { name: "Page 1" })).toBeVisible();
   await expect(page.getByTestId("bbox-highlight")).toHaveCount(0);
+
+  const quote = "La contrainte principale est le temps.";
+  const fidelityUrl = `/sources/${sourceId}?page=2&quote=${encodeURIComponent(quote)}`;
+  await page.goto(fidelityUrl);
+  await expect(page.getByTestId("source-quote-text")).toHaveText(quote);
+  const markdown = await page.locator("pre.extracted").textContent();
+  const sourceText = await page
+    .locator(".block-list button > span:last-child")
+    .textContent();
+
+  await page.getByRole("link", { name: "Settings" }).click();
+  await page.getByRole("radio", { name: "French" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Paramètres" }),
+  ).toBeVisible();
+
+  await page.goto(fidelityUrl);
+  await expect(page.getByRole("heading", { name: source.title })).toBeVisible();
+  await expect(page.getByText(source.filename, { exact: false })).toBeVisible();
+  await expect(page.getByTestId("source-quote-text")).toHaveText(quote);
+  await expect(page.locator("pre.extracted")).toHaveText(markdown ?? "");
+  await expect(
+    page.locator(".block-list button > span:last-child"),
+  ).toHaveText(sourceText ?? "");
+  await expect(
+    page.getByRole("heading", { name: "Texte extrait" }),
+  ).toBeVisible();
+
+  await page.getByRole("link", { name: "Paramètres" }).click();
+  await page.locator('input[name="language"][value="en"]').click();
+  await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
 });

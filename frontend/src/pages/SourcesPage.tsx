@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 
 import {
-  ApiError,
   archiveSource,
   listSources,
   reingestSource,
@@ -12,30 +12,25 @@ import {
   type SourceKind,
   type SourceSensitivity,
 } from "../api";
+import { translateApiError } from "../errors";
+import { formatBytes } from "../format";
 import {
-  COURSES,
-  JOB_STATUS_LABELS,
+  COURSE_CODES,
   KINDS,
   SENSITIVITIES,
   SOURCE_STATUS_CLASS,
-  SOURCE_STATUS_LABELS,
+  courseDescription,
   isSourceInFlight,
+  jobStatusLabel,
   kindLabel,
   sensitivityLabel,
+  stageLabel,
+  statusLabel,
 } from "../sources";
 import { usePolling } from "../usePolling";
 
-function formatBytes(size: number): string {
-  if (size < 1024) {
-    return `${size} o`;
-  }
-  if (size < 1024 * 1024) {
-    return `${(size / 1024).toFixed(1)} Ko`;
-  }
-  return `${(size / (1024 * 1024)).toFixed(1)} Mo`;
-}
-
 export function SourcesPage() {
+  const { t } = useTranslation();
   const [sources, setSources] = useState<Source[]>([]);
   const [includeArchived, setIncludeArchived] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -56,15 +51,11 @@ export function SourcesPage() {
       setSources(body.items);
       setError(null);
     } catch (caught) {
-      setError(
-        caught instanceof ApiError
-          ? caught.message
-          : "Impossible de charger les sources.",
-      );
+      setError(translateApiError(caught, t, "sources.loadFailed"));
     } finally {
       setLoading(false);
     }
-  }, [includeArchived]);
+  }, [includeArchived, t]);
 
   useEffect(() => {
     void load();
@@ -79,7 +70,7 @@ export function SourcesPage() {
     event.preventDefault();
     const form = event.currentTarget;
     if (file === null) {
-      setFormError("Choisissez un fichier PDF, DOCX, PPTX ou image.");
+      setFormError(t("sources.fileRequired"));
       return;
     }
     setUploading(true);
@@ -100,11 +91,7 @@ export function SourcesPage() {
       }
       await load();
     } catch (caught) {
-      setFormError(
-        caught instanceof ApiError
-          ? caught.message
-          : "L'import du fichier a échoué.",
-      );
+      setFormError(translateApiError(caught, t, "sources.uploadFailed"));
     } finally {
       setUploading(false);
     }
@@ -116,18 +103,14 @@ export function SourcesPage() {
       await reingestSource(source.id);
       await load();
     } catch (caught) {
-      setError(
-        caught instanceof ApiError
-          ? caught.message
-          : "La réingestion a échoué.",
-      );
+      setError(translateApiError(caught, t, "sources.reingestFailed"));
     } finally {
       setBusyId(null);
     }
   }
 
   async function handleArchive(source: Source) {
-    if (!window.confirm(`Archiver « ${source.title} » ?`)) {
+    if (!window.confirm(t("sources.archiveConfirm", { title: source.title }))) {
       return;
     }
     setBusyId(source.id);
@@ -135,11 +118,7 @@ export function SourcesPage() {
       await archiveSource(source.id);
       await load();
     } catch (caught) {
-      setError(
-        caught instanceof ApiError
-          ? caught.message
-          : "L'archivage a échoué.",
-      );
+      setError(translateApiError(caught, t, "sources.archiveFailed"));
     } finally {
       setBusyId(null);
     }
@@ -149,22 +128,17 @@ export function SourcesPage() {
     <section className="page-section">
       <header className="page-heading">
         <div>
-          <p className="eyebrow">Ingestion</p>
-          <h1>Sources</h1>
-          <p className="muted">
-            Importez un PDF, un DOCX, un PPTX ou une image. Docling extrait le
-            texte, les tableaux et les formules page par page ; LlamaParse ne
-            reçoit que les pages du cours qui échouent au contrôle de qualité,
-            et seulement si une clé est configurée.
-          </p>
+          <p className="eyebrow">{t("sources.eyebrow")}</p>
+          <h1>{t("sources.title")}</h1>
+          <p className="muted">{t("sources.lead")}</p>
         </div>
       </header>
 
       <article className="panel">
-        <h2>Importer un document</h2>
+        <h2>{t("sources.uploadTitle")}</h2>
         <form className="source-form" onSubmit={(event) => void handleUpload(event)}>
           <label>
-            Fichier
+            {t("sources.file")}
             <input
               type="file"
               accept=".pdf,.docx,.pptx,.png,.jpg,.jpeg,.webp,.tif,.tiff,.bmp"
@@ -172,44 +146,47 @@ export function SourcesPage() {
             />
           </label>
           <label>
-            Titre
+            {t("sources.titleLabel")}
             <input
               type="text"
               value={title}
               maxLength={300}
-              placeholder="ADA — jeu de diapositives"
+              placeholder={t("sources.titlePlaceholder")}
               onChange={(event) => setTitle(event.target.value)}
             />
           </label>
           <label>
-            Cours
-            <select value={course} onChange={(event) => setCourse(event.target.value as SourceCourse)}>
-              {COURSES.map((item) => (
-                <option key={item.value} value={item.value}>
-                  {item.label} — {item.title}
+            {t("sources.course")}
+            <select
+              value={course}
+              onChange={(event) => setCourse(event.target.value as SourceCourse)}
+            >
+              {COURSE_CODES.map((item) => (
+                <option key={item} value={item}>
+                  {courseDescription(t, item)}
                 </option>
               ))}
             </select>
           </label>
           <label>
-            Type
+            {t("sources.kind")}
             <select value={kind} onChange={(event) => setKind(event.target.value as SourceKind)}>
               {KINDS.map((item) => (
-                <option key={item.value} value={item.value}>
-                  {item.label}
+                <option key={item} value={item}>
+                  {kindLabel(t, item)}
                 </option>
               ))}
             </select>
           </label>
           <label className="form-span">
-            Sensibilité
+            {t("sources.sensitivity")}
             <select
               value={sensitivity}
               onChange={(event) => setSensitivity(event.target.value as SourceSensitivity)}
             >
               {SENSITIVITIES.map((item) => (
-                <option key={item.value} value={item.value}>
-                  {item.label}
+                <option key={item} value={item}>
+                  {sensitivityLabel(t, item)}
                 </option>
               ))}
             </select>
@@ -221,28 +198,26 @@ export function SourcesPage() {
           ) : null}
           <div className="form-span form-actions">
             <button type="submit" className="primary" disabled={uploading}>
-              {uploading ? "Import en cours…" : "Importer et ingérer"}
+              {uploading ? t("sources.uploading") : t("sources.upload")}
             </button>
-            <span className="muted">
-              PDF, DOCX, PPTX, PNG, JPEG, WebP, TIFF ou BMP.
-            </span>
+            <span className="muted">{t("sources.supported")}</span>
           </div>
         </form>
       </article>
 
       <div className="list-heading">
-        <h2>Documents importés</h2>
+        <h2>{t("sources.listTitle")}</h2>
         <label className="inline-check">
           <input
             type="checkbox"
             checked={includeArchived}
             onChange={(event) => setIncludeArchived(event.target.checked)}
           />
-          Afficher les sources archivées
+          {t("sources.showArchived")}
         </label>
       </div>
 
-      {loading ? <p className="muted">Chargement des sources…</p> : null}
+      {loading ? <p className="muted">{t("sources.loading")}</p> : null}
       {error ? (
         <p className="form-error" role="alert">
           {error}
@@ -251,10 +226,7 @@ export function SourcesPage() {
 
       {!loading && sources.length === 0 ? (
         <article className="panel note">
-          <p className="muted">
-            Aucune source pour l'instant. Importez un premier document ADA pour
-            lancer la chaîne d'ingestion.
-          </p>
+          <p className="muted">{t("sources.empty")}</p>
         </article>
       ) : null}
 
@@ -284,10 +256,9 @@ function SourceCard({
   onReingest: () => void;
   onArchive: () => void;
 }) {
+  const { t, i18n } = useTranslation();
   const job = source.job;
   const inFlight = isSourceInFlight(source.status);
-  const course = COURSES.find((item) => item.value === source.course);
-  const courseLabel = course ? `${course.label} — ${course.title}` : source.course;
 
   return (
     <article className="panel source-card" data-testid={`source-${source.id}`}>
@@ -298,35 +269,38 @@ function SourceCard({
               {source.title}
             </Link>
             <span className={`badge ${SOURCE_STATUS_CLASS[source.status]}`}>
-              {SOURCE_STATUS_LABELS[source.status]}
+              {statusLabel(t, source.status)}
             </span>
             {source.version > 1 ? (
               <span className="badge neutral">v{source.version}</span>
             ) : null}
           </div>
           <p className="muted source-meta">
-            {courseLabel} · {kindLabel(source.kind)}
+            {courseDescription(t, source.course)} · {kindLabel(t, source.kind)}
             {" · "}
-            {sensitivityLabel(source.sensitivity)}
+            {sensitivityLabel(t, source.sensitivity)}
             {" · "}
-            {formatBytes(source.size_bytes)}
-            {source.page_count !== null ? ` · ${source.page_count} page(s)` : ""}
+            {formatBytes(source.size_bytes, i18n.language, t)}
+            {source.page_count !== null
+              ? ` · ${t("sources.pageCount", { count: source.page_count })}`
+              : ""}
           </p>
           <p className="muted source-file">
-            <code>{source.filename}</code> · SHA-256 <code>{source.sha256.slice(0, 12)}…</code>
+            <code>{source.filename}</code> · SHA-256{" "}
+            <code>{source.sha256.slice(0, 12)}…</code>
           </p>
         </div>
 
         <div className="source-actions">
           <Link className="ghost" to={`/sources/${source.id}`}>
-            Ouvrir
+            {t("sources.open")}
           </Link>
           <button type="button" className="ghost" onClick={onReingest} disabled={busy || inFlight}>
-            {busy ? "…" : "Réingérer"}
+            {busy ? "…" : t("sources.reingest")}
           </button>
           {source.status !== "archived" ? (
             <button type="button" className="ghost danger" onClick={onArchive} disabled={busy}>
-              Archiver
+              {t("sources.archive")}
             </button>
           ) : null}
         </div>
@@ -338,14 +312,22 @@ function SourceCard({
             <span style={{ width: `${job.progress}%` }} />
           </div>
           <span className="muted job-caption">
-            Tâche {JOB_STATUS_LABELS[job.status] ?? job.status} · {job.progress}%
-            {job.stage ? ` · ${job.stage}` : ""}
-            {job.status === "queued" && job.last_error ? " · nouvel essai programmé" : ""}
+            {t("sources.job", {
+              status: jobStatusLabel(t, job.status),
+              progress: job.progress,
+            })}
+            {job.stage ? ` · ${stageLabel(t, job.stage)}` : ""}
+            {job.status === "queued" && job.last_error
+              ? t("sources.retryScheduled")
+              : ""}
           </span>
           {job.last_error ? (
-            <p className="job-error" role="status">
-              {job.last_error}
-            </p>
+            <details className="technical-details">
+              <summary>{t("sources.technicalDetails")}</summary>
+              <p className="job-error" role="status">
+                {job.last_error}
+              </p>
+            </details>
           ) : null}
         </div>
       ) : null}

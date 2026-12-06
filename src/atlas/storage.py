@@ -53,7 +53,7 @@ def media_type_for(filename: str) -> str:
     media_type = SUPPORTED_MEDIA_TYPES.get(suffix)
     if media_type is None:
         supported = ", ".join(sorted(SUPPORTED_MEDIA_TYPES))
-        raise UnsupportedFileType(f"Type de fichier non pris en charge ({supported}).")
+        raise UnsupportedFileType(f"Unsupported file type ({supported}).")
     return media_type
 
 
@@ -84,7 +84,7 @@ class SourceStorage:
                     size += len(chunk)
                     if size > max_bytes:
                         raise UploadTooLarge(
-                            f"Le fichier dépasse la limite de {max_bytes // (1024 * 1024)} Mo."
+                            f"The file exceeds the {max_bytes // (1024 * 1024)} MB limit."
                         )
                     digest.update(chunk)
                     destination.write(chunk)
@@ -93,7 +93,7 @@ class SourceStorage:
             raise
         if size == 0:
             path.unlink(missing_ok=True)
-            raise EmptyUpload("Le fichier est vide.")
+            raise EmptyUpload("The file is empty.")
         return digest.hexdigest(), size
 
     def commit(self, temp_path: Path, sha256: str, filename: str) -> str:
@@ -114,7 +114,7 @@ class SourceStorage:
         root = self.root.resolve()
         candidate = (self.root / relative_path).resolve()
         if not candidate.is_relative_to(root):
-            raise SourceFileMissing("Le chemin du fichier source est invalide.")
+            raise SourceFileMissing("The source file path is invalid.")
         if not candidate.is_file():
-            raise SourceFileMissing("Le fichier source est introuvable sur le disque.")
+            raise SourceFileMissing("The source file is missing from disk.")
         return candidate

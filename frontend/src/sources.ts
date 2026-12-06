@@ -1,3 +1,7 @@
+import type { TFunction } from "i18next";
+import { useTranslation } from "react-i18next";
+
+import { hasTranslation } from "./i18n";
 import type {
   SourceCourse,
   SourceKind,
@@ -5,61 +9,22 @@ import type {
   SourceStatus,
 } from "./api";
 
-export const COURSES: { value: SourceCourse; label: string; title: string }[] = [
-  {
-    value: "ada",
-    label: "ADA",
-    title: "Programmation Python & Structures de Données",
-  },
-  {
-    value: "euler",
-    label: "EULER",
-    title: "Mathématiques Appliquées à l'IA",
-  },
-  {
-    value: "turing",
-    label: "TURING",
-    title: "Fondements de l'IA et du Machine Learning",
-  },
-  {
-    value: "codd",
-    label: "CODD",
-    title: "Bases de Données SQL & NoSQL",
-  },
-  {
-    value: "shannon",
-    label: "SHANNON",
-    title: "Compétence Numérique & Culture IA",
-  },
-  {
-    value: "berners",
-    label: "BERNERS",
-    title: "Développement Web & API REST Hybride",
-  },
+export const COURSE_CODES: SourceCourse[] = [
+  "ada",
+  "euler",
+  "turing",
+  "codd",
+  "shannon",
+  "berners",
 ];
 
-export const KINDS: { value: SourceKind; label: string }[] = [
-  { value: "slides", label: "Diapositives" },
-  { value: "td", label: "TD / exercices" },
-  { value: "exam", label: "Examen" },
-  { value: "external", label: "Référence externe" },
-  { value: "notes", label: "Notes personnelles" },
-];
+export const KINDS: SourceKind[] = ["slides", "td", "exam", "external", "notes"];
 
-export const SENSITIVITIES: { value: SourceSensitivity; label: string }[] = [
-  { value: "course", label: "Cours — envoi cloud et LlamaParse autorisés" },
-  { value: "personal", label: "Personnel — conversion locale uniquement" },
-  { value: "restricted", label: "Restreint — conversion locale uniquement" },
+export const SENSITIVITIES: SourceSensitivity[] = [
+  "course",
+  "personal",
+  "restricted",
 ];
-
-export const SOURCE_STATUS_LABELS: Record<SourceStatus, string> = {
-  queued: "En attente",
-  processing: "Ingestion…",
-  ready: "Prêt",
-  failed: "Échec",
-  superseded: "Remplacé",
-  archived: "Archivé",
-};
 
 export const SOURCE_STATUS_CLASS: Record<SourceStatus, string> = {
   queued: "pending",
@@ -70,32 +35,82 @@ export const SOURCE_STATUS_CLASS: Record<SourceStatus, string> = {
   archived: "neutral",
 };
 
-export const JOB_STATUS_LABELS: Record<string, string> = {
-  queued: "en file",
-  running: "en cours",
-  succeeded: "réussie",
-  failed: "échouée",
-  dead: "abandonnée",
-  cancelled: "annulée",
-};
-
-export const ENGINE_LABELS: Record<string, string> = {
-  docling: "Docling",
-  llamaparse: "LlamaParse",
-};
-
 export function isSourceInFlight(status: SourceStatus): boolean {
   return status === "queued" || status === "processing";
 }
 
-export function kindLabel(kind: SourceKind): string {
-  return KINDS.find((item) => item.value === kind)?.label ?? kind;
+export function courseLabel(course: SourceCourse): string {
+  return course.toUpperCase();
 }
 
-export function sensitivityLabel(sensitivity: SourceSensitivity): string {
-  return sensitivity === "course"
-    ? "Cours"
-    : sensitivity === "personal"
-      ? "Personnel"
-      : "Restreint";
+export function courseTitle(t: TFunction, course: SourceCourse): string {
+  return t(`courses.${course}.title`);
+}
+
+export function courseDescription(t: TFunction, course: SourceCourse): string {
+  return `${courseLabel(course)} — ${courseTitle(t, course)}`;
+}
+
+export function kindLabel(t: TFunction, kind: SourceKind): string {
+  return t(`source.kind.${kind}`);
+}
+
+export function sensitivityLabel(
+  t: TFunction,
+  sensitivity: SourceSensitivity,
+): string {
+  return t(`source.sensitivity.${sensitivity}`);
+}
+
+export function sensitivityDescription(
+  t: TFunction,
+  sensitivity: SourceSensitivity,
+): string {
+  return t(`source.sensitivity.description.${sensitivity}`);
+}
+
+export function statusLabel(t: TFunction, status: SourceStatus): string {
+  return t(`source.status.${status}`);
+}
+
+export function jobStatusLabel(t: TFunction, status: string): string {
+  const key = `job.status.${status}`;
+  return hasTranslation(key) ? t(key) : status;
+}
+
+export function stageLabel(t: TFunction, stage: string | null): string {
+  if (!stage) {
+    return "";
+  }
+  const key = `source.stage.${stage}`;
+  return hasTranslation(key) ? t(key) : stage;
+}
+
+export function engineLabel(t: TFunction, engine: string): string {
+  const key = `source.engine.${engine}`;
+  return hasTranslation(key) ? t(key) : engine;
+}
+
+export function blockKindLabel(t: TFunction, kind: string): string {
+  const key = `viewer.blockKind.${kind}`;
+  return hasTranslation(key) ? t(key) : kind;
+}
+
+export function useSourceLabels() {
+  const { t } = useTranslation();
+  return {
+    courseLabel,
+    courseTitle: (course: SourceCourse) => courseTitle(t, course),
+    courseDescription: (course: SourceCourse) => courseDescription(t, course),
+    kindLabel: (kind: SourceKind) => kindLabel(t, kind),
+    sensitivityLabel: (sensitivity: SourceSensitivity) =>
+      sensitivityLabel(t, sensitivity),
+    sensitivityDescription: (sensitivity: SourceSensitivity) =>
+      sensitivityDescription(t, sensitivity),
+    statusLabel: (status: SourceStatus) => statusLabel(t, status),
+    jobStatusLabel: (status: string) => jobStatusLabel(t, status),
+    stageLabel: (stage: string | null) => stageLabel(t, stage),
+    engineLabel: (engine: string) => engineLabel(t, engine),
+    blockKindLabel: (kind: string) => blockKindLabel(t, kind),
+  };
 }

@@ -28,7 +28,7 @@ class IngestionError(Exception):
 @dataclass
 class _ProgressState:
     percent: int = 10
-    stage: str = "Conversion Docling"
+    stage: str = "converting"
     revision: int = 0
 
 
@@ -50,12 +50,12 @@ class IngestionService:
 
     async def process(self, job: Job) -> None:
         source_id = self._source_id(job)
-        await self._set_job(job.id, 5, "Préparation")
+        await self._set_job(job.id, 5, "preparing")
         source = await self._load_source(source_id)
         if source is None:
-            raise IngestionError("La source associée à la tâche est introuvable.")
+            raise IngestionError("The source attached to this job could not be found.")
         if source.status == "archived":
-            await self._set_job(job.id, 100, "Source archivée")
+            await self._set_job(job.id, 100, "archived")
             return
 
         await self._mark_processing(source_id)
@@ -63,15 +63,15 @@ class IngestionService:
         try:
             document = await self._convert_with_progress(job, path)
             if not document.pages:
-                raise IngestionError("Docling n'a extrait aucune page du document.")
+                raise IngestionError("Docling did not extract any page from the document.")
             self._assess(document)
             await self._apply_fallback(job, source, document)
-            await self._set_job(job.id, 90, "Enregistrement des pages")
+            await self._set_job(job.id, 90, "saving_pages")
             await self._persist(source, document)
         except Exception:
             await self._mark_failed(source_id)
             raise
-        await self._set_job(job.id, 100, "Terminé")
+        await self._set_job(job.id, 100, "done")
 
     @staticmethod
     def _source_id(job: Job) -> uuid.UUID:
@@ -79,7 +79,7 @@ class IngestionService:
         try:
             return uuid.UUID(str(raw))
         except (TypeError, ValueError) as exc:
-            raise IngestionError("La tâche d'ingestion n'a pas d'identifiant de source.") from exc
+            raise IngestionError("The ingestion job has no source identifier.") from exc
 
     async def _load_source(self, source_id: uuid.UUID) -> Source | None:
         async with self.db.session() as session:
@@ -117,7 +117,7 @@ class IngestionService:
             if task in done:
                 break
         document = await task
-        await self._set_job(job.id, 65, "Conversion Docling")
+        await self._set_job(job.id, 65, "converting")
         return document
 
     def _assess(self, document: ConvertedDocument) -> None:
@@ -135,17 +135,11 @@ class IngestionService:
         page.quality_status = status
         page.language = language
 
-    async def _apply_fallback(
-        self, job: Job, source: Source, document: ConvertedDocument
-    ) -> None:
+    async def _apply_fallback(self, job: Job, source: Source, document: ConvertedDocument) -> None:
         failed = [page.page_number for page in document.pages if page.quality_status == "failed"]
-        if (
-            not failed
-            or source.sensitivity != "course"
-            or not self.llamaparse.configured
-        ):
+        if not failed or source.sensitivity != "course" or not self.llamaparse.configured:
             return
-        await self._set_job(job.id, 70, "Repli LlamaParse")
+        await self._set_job(job.id, 70, "fallback")
         try:
             recovered = await self.llamaparse.parse_pages(
                 self.storage.path_for(source.storage_path),
@@ -171,7 +165,7 @@ class IngestionService:
         async with self.db.session() as session:
             stored = await session.get(Source, source.id)
             if stored is None:
-                raise IngestionError("La source a disparu pendant l'ingestion.")
+                raise IngestionError("The source disappeared during ingestion.")
             await session.execute(delete(SourcePage).where(SourcePage.source_id == source.id))
             for page in document.pages:
                 session.add(

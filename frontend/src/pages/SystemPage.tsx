@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
 
 import {
-  ApiError,
   getDoctor,
   getHealth,
   runDoctor,
@@ -10,37 +10,16 @@ import {
   type HealthSnapshot,
   type ServiceHealth,
 } from "../api";
-
-const SERVICE_LABELS: Record<string, string> = {
-  api: "API d'étude",
-  database: "Base de données PostgreSQL",
-  worker: "Worker",
-  gateway: "Passerelle OpenClaw",
-  router: "Routeur 9Router",
-};
+import { translateApiError, translateCode } from "../errors";
+import { formatDate } from "../format";
+import { hasTranslation } from "../i18n";
 
 const SERVICE_ORDER = ["api", "database", "worker", "gateway", "router"];
 
-const STATUS_LABELS: Record<string, string> = {
-  ok: "Fonctionnel",
-  degraded: "Dégradé",
-  down: "Indisponible",
-};
-
-const DOCTOR_CHECK_LABELS: Record<string, string> = {
-  chat: "Chat",
-  tool_call: "Appel d'outil",
-  json: "JSON strict",
-  embedding: "Embeddings",
-  dimension: "Dimension et modèle épinglés",
-};
-
-const dateFormatter = new Intl.DateTimeFormat("fr-FR", {
-  dateStyle: "long",
-  timeStyle: "medium",
-});
+const DOCTOR_CHECK_KEYS = ["chat", "tool_call", "json", "embedding", "dimension"];
 
 export function SystemPage() {
+  const { t, i18n } = useTranslation();
   const [health, setHealth] = useState<HealthSnapshot | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -55,15 +34,11 @@ export function SystemPage() {
       setHealth(snapshot);
       setError(null);
     } catch (caught) {
-      setError(
-        caught instanceof ApiError
-          ? caught.message
-          : "Impossible de lire l'état du système.",
-      );
+      setError(translateApiError(caught, t, "system.loadFailed"));
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [t]);
 
   const loadDoctor = useCallback(async () => {
     try {
@@ -71,13 +46,9 @@ export function SystemPage() {
       setDoctor(snapshot);
       setDoctorError(null);
     } catch (caught) {
-      setDoctorError(
-        caught instanceof ApiError
-          ? caught.message
-          : "Impossible de lire le diagnostic des modèles.",
-      );
+      setDoctorError(translateApiError(caught, t, "system.doctorLoadFailed"));
     }
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     void load();
@@ -95,11 +66,7 @@ export function SystemPage() {
       setDoctor(snapshot);
       setDoctorError(null);
     } catch (caught) {
-      setDoctorError(
-        caught instanceof ApiError
-          ? caught.message
-          : "Le diagnostic des modèles n'a pas pu être exécuté.",
-      );
+      setDoctorError(translateApiError(caught, t, "system.doctorRunFailed"));
     } finally {
       setRunningDoctor(false);
     }
@@ -109,19 +76,18 @@ export function SystemPage() {
     <section className="page-section">
       <header className="page-heading">
         <div>
-          <p className="eyebrow">Exploitation</p>
-          <h1>Système</h1>
-          <p className="muted">
-            État des services locaux, vérifié automatiquement toutes les quinze
-            secondes.
-          </p>
+          <p className="eyebrow">{t("system.eyebrow")}</p>
+          <h1>{t("system.title")}</h1>
+          <p className="muted">{t("system.lead")}</p>
         </div>
         <button type="button" className="ghost" onClick={() => void load()}>
-          Vérifier maintenant
+          {t("system.checkNow")}
         </button>
       </header>
 
-      {loading && health === null ? <p className="muted">Vérification…</p> : null}
+      {loading && health === null ? (
+        <p className="muted">{t("system.checking")}</p>
+      ) : null}
       {error ? (
         <p className="form-error" role="alert">
           {error}
@@ -133,11 +99,16 @@ export function SystemPage() {
           <div className={`overall-banner ${health.overall_status}`}>
             <div>
               <span className="status-dot" aria-hidden="true" />
-              <strong>État global : {STATUS_LABELS[health.overall_status]}</strong>
+              <strong>
+                {t("system.overall", {
+                  status: t(`system.status.${health.overall_status}`),
+                })}
+              </strong>
             </div>
             <span data-testid="health-timestamp">
-              Vérifié le{" "}
-              {dateFormatter.format(new Date(health.checked_at))}
+              {t("system.checkedAt", {
+                date: formatDate(health.checked_at, i18n.language),
+              })}
             </span>
           </div>
 
@@ -152,13 +123,9 @@ export function SystemPage() {
       <section className="doctor-section" data-testid="doctor-panel">
         <header className="page-heading">
           <div>
-            <p className="eyebrow">Modèles</p>
-            <h2>Diagnostic des modèles</h2>
-            <p className="muted">
-              Vérifie le chat, le tool calling, le JSON strict, les embeddings et
-              la dimension auprès du 9Router configuré. Aucun autre routeur n'est
-              essayé.
-            </p>
+            <p className="eyebrow">{t("system.modelsEyebrow")}</p>
+            <h2>{t("system.doctorTitle")}</h2>
+            <p className="muted">{t("system.doctorLead")}</p>
           </div>
           <button
             type="button"
@@ -166,7 +133,7 @@ export function SystemPage() {
             onClick={() => void handleRunDoctor()}
             disabled={runningDoctor}
           >
-            {runningDoctor ? "Diagnostic en cours…" : "Lancer le diagnostic"}
+            {runningDoctor ? t("system.doctorRunning") : t("system.runDoctor")}
           </button>
         </header>
 
@@ -177,16 +144,12 @@ export function SystemPage() {
         ) : null}
 
         {doctor === null ? (
-          <p className="muted">Chargement du diagnostic…</p>
+          <p className="muted">{t("system.doctorLoading")}</p>
         ) : null}
 
         {doctor !== null && doctor.run === null ? (
           <article className="panel note">
-            <p className="muted">
-              Aucun diagnostic exécuté. Lancez-le après avoir configuré un
-              fournisseur et une clé API dans 9Router, avant d'ingérer des
-              documents.
-            </p>
+            <p className="muted">{t("system.doctorNone")}</p>
           </article>
         ) : null}
 
@@ -200,64 +163,58 @@ export function SystemPage() {
               <div>
                 <span className="status-dot" aria-hidden="true" />
                 <strong data-testid="doctor-run-status">
-                  Dernier diagnostic :{" "}
-                  {doctor.run.status === "passed" ? "réussi" : "échec"}
+                  {t("system.lastDoctor", {
+                    status:
+                      doctor.run.status === "passed"
+                        ? t("system.doctorPassed")
+                        : t("system.doctorFailed"),
+                  })}
                 </strong>
               </div>
               <span data-testid="doctor-run-timestamp">
-                Exécuté le{" "}
-                {dateFormatter.format(new Date(doctor.run.finished_at))}
+                {t("system.runAt", {
+                  date: formatDate(doctor.run.finished_at, i18n.language),
+                })}
               </span>
             </div>
 
             <div className="grid two">
               <article className="panel">
-                <h2>Configuration épinglée</h2>
+                <h2>{t("system.pinnedConfig")}</h2>
                 {doctor.pinned ? (
                   <dl className="service-meta pinned-meta">
-                    <dt>Modèle de chat</dt>
+                    <dt>{t("system.chatModel")}</dt>
                     <dd>{doctor.pinned.chat_model}</dd>
-                    <dt>Modèle d'embeddings</dt>
+                    <dt>{t("system.embeddingModel")}</dt>
                     <dd>{doctor.pinned.embedding_model}</dd>
-                    <dt>Dimension épinglée</dt>
+                    <dt>{t("system.pinnedDimension")}</dt>
                     <dd data-testid="pinned-dimension">
                       {doctor.pinned.embedding_dimension}
                     </dd>
-                    <dt>Épinglée le</dt>
+                    <dt>{t("system.pinnedAt")}</dt>
                     <dd>
-                      {dateFormatter.format(
-                        new Date(doctor.pinned.checked_at),
-                      )}
+                      {formatDate(doctor.pinned.checked_at, i18n.language)}
                     </dd>
                   </dl>
                 ) : (
-                  <p className="muted">
-                    Aucune configuration épinglée tant que le diagnostic n'a pas
-                    réussi. Les modèles et la dimension précédents restent
-                    utilisés.
-                  </p>
+                  <p className="muted">{t("system.noPinned")}</p>
                 )}
               </article>
 
               <article className="panel">
-                <h2>Résumé</h2>
+                <h2>{t("system.summary")}</h2>
                 <p className="muted">
-                  {
-                    doctor.run.checks.filter((check) => check.status === "pass")
-                      .length
-                  }{" "}
-                  / {doctor.run.checks.length} vérifications réussies.
+                  {t("system.checksPassed", {
+                    passed: doctor.run.checks.filter(
+                      (check) => check.status === "pass",
+                    ).length,
+                    total: doctor.run.checks.length,
+                  })}
                 </p>
                 {doctor.run.checks.some((check) => check.status === "fail") ? (
-                  <p className="muted">
-                    Corrigez les échecs ci-dessous puis relancez le diagnostic.
-                    Aucun repli vers un autre modèle ou routeur n'est effectué.
-                  </p>
+                  <p className="muted">{t("system.fixFailures")}</p>
                 ) : (
-                  <p className="muted">
-                    Le chat, le tool calling, le JSON strict, les embeddings et
-                    la dimension sont utilisables.
-                  </p>
+                  <p className="muted">{t("system.allUsable")}</p>
                 )}
               </article>
             </div>
@@ -281,43 +238,53 @@ function ServiceCard({
   name: string;
   service: ServiceHealth | undefined;
 }) {
+  const { t, i18n } = useTranslation();
   const status = service?.status ?? "down";
+  const detail = service
+    ? translateCode(service.code, service.params, service.detail, t)
+    : t("system.noHealthData");
+
   return (
-    <article className={`panel service-card ${status}`} data-testid={`service-${name}`}>
+    <article
+      className={`panel service-card ${status}`}
+      data-testid={`service-${name}`}
+    >
       <div className="service-heading">
-        <h2>{SERVICE_LABELS[name] ?? name}</h2>
-        <span className={`badge ${status}`}>{STATUS_LABELS[status]}</span>
+        <h2>{t(`system.service.${name}`)}</h2>
+        <span className={`badge ${status}`}>
+          {t(`system.status.${status}`)}
+        </span>
       </div>
-      <p>{service?.detail ?? "Aucune donnée de santé."}</p>
+      <p>{detail}</p>
       <dl className="service-meta">
         {service?.latency_ms !== undefined ? (
           <>
-            <dt>Latence</dt>
+            <dt>{t("system.latency")}</dt>
             <dd>{service.latency_ms} ms</dd>
           </>
         ) : null}
         {service?.http_status !== undefined ? (
           <>
-            <dt>HTTP</dt>
+            <dt>{t("system.http")}</dt>
             <dd>{service.http_status}</dd>
           </>
         ) : null}
         {service?.migration !== undefined ? (
           <>
-            <dt>Migration</dt>
-            <dd>{service.migration ?? "inconnue"}</dd>
+            <dt>{t("system.migration")}</dt>
+            <dd>{service.migration ?? t("system.migrationUnknown")}</dd>
           </>
         ) : null}
         {service?.worker_id ? (
           <>
-            <dt>Worker</dt>
+            <dt>{t("system.worker")}</dt>
             <dd>{service.worker_id}</dd>
           </>
         ) : null}
         {service?.last_seen_at ? (
           <>
-            <dt>Dernier signal</dt>
-            <dd>{dateFormatter.format(new Date(service.last_seen_at))}</dd>
+            <dt>{t("system.lastSignal")}</dt>
+            <dd>{formatDate(service.last_seen_at, i18n.language)}</dd>
           </>
         ) : null}
       </dl>
@@ -326,37 +293,51 @@ function ServiceCard({
 }
 
 function DoctorCheckCard({ check }: { check: DoctorCheck }) {
+  const { t } = useTranslation();
   const statusClass = check.status === "pass" ? "pass" : "fail";
+  const message = check.blocked
+    ? check.code && hasTranslation(check.code)
+      ? t("doctor.blocked", {
+          reason: translateCode(check.code, check.params, check.message, t),
+        })
+      : check.message
+    : translateCode(check.code, check.params, check.message, t);
+  const label = DOCTOR_CHECK_KEYS.includes(check.key)
+    ? t(`system.check.${check.key}`)
+    : check.key;
+
   return (
     <article
       className={`panel doctor-check ${statusClass}`}
       data-testid={`doctor-check-${check.key}`}
     >
       <div className="service-heading">
-        <h3>{DOCTOR_CHECK_LABELS[check.key] ?? check.key}</h3>
+        <h3>{label}</h3>
         <span className={`badge ${statusClass}`}>
-          {check.status === "pass" ? "Réussi" : "Échec"}
+          {check.status === "pass"
+            ? t("system.check.pass")
+            : t("system.check.fail")}
         </span>
       </div>
-      <p>{check.message}</p>
+      <p>{message}</p>
       <dl className="service-meta">
         {check.model ? (
           <>
-            <dt>Modèle</dt>
+            <dt>{t("system.model")}</dt>
             <dd>{check.model}</dd>
           </>
         ) : null}
-        <dt>Latence</dt>
+        <dt>{t("system.latency")}</dt>
         <dd>{check.latency_ms} ms</dd>
         {check.dimension !== null ? (
           <>
-            <dt>Dimension</dt>
+            <dt>{t("system.dimension")}</dt>
             <dd>{check.dimension}</dd>
           </>
         ) : null}
         {check.code ? (
           <>
-            <dt>Code</dt>
+            <dt>{t("system.code")}</dt>
             <dd>
               <code>{check.code}</code>
             </dd>

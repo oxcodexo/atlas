@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next";
 import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 
 import { useAuth } from "./auth";
@@ -5,16 +6,18 @@ import { LoadingScreen } from "./components/LoadingScreen";
 import { AppLayout } from "./pages/AppLayout";
 import { DashboardPage } from "./pages/DashboardPage";
 import { LoginPage } from "./pages/LoginPage";
+import { SettingsPage } from "./pages/SettingsPage";
 import { SourcesPage } from "./pages/SourcesPage";
 import { SourceViewerPage } from "./pages/SourceViewerPage";
 import { SystemPage } from "./pages/SystemPage";
 
 function ProtectedRoutes() {
+  const { t } = useTranslation();
   const { status } = useAuth();
   const location = useLocation();
 
   if (status === "loading") {
-    return <LoadingScreen label="Chargement de la session…" />;
+    return <LoadingScreen label={t("common.loadingSession")} />;
   }
 
   if (status === "anonymous") {
@@ -39,6 +42,7 @@ export function App() {
         <Route path="/sources" element={<SourcesPage />} />
         <Route path="/sources/:sourceId" element={<SourceViewerPage />} />
         <Route path="/system" element={<SystemPage />} />
+        <Route path="/settings" element={<SettingsPage />} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

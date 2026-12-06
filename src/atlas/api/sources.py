@@ -17,6 +17,7 @@ from atlas.errors import ApiError
 from atlas.models import AuthSession, Job, Source, SourcePage, utcnow
 from atlas.serialization import page_dict, source_dict
 from atlas.storage import (
+    SUPPORTED_MEDIA_TYPES,
     EmptyUpload,
     SourceStorage,
     UnsupportedFileType,
@@ -37,18 +38,19 @@ def _storage(request: Request) -> SourceStorage:
     return SourceStorage(settings.source_dir)
 
 
-def _source_not_found() -> ApiError:
+def _source_not_found(source_id: uuid.UUID) -> ApiError:
     return ApiError(
         "source.not_found",
-        "La source demandée est introuvable.",
+        "The requested source was not found.",
         status_code=404,
+        details={"source_id": str(source_id)},
     )
 
 
 async def _load_source(session: AsyncSession, source_id: uuid.UUID) -> Source:
     source = await session.get(Source, source_id)
     if source is None:
-        raise _source_not_found()
+        raise _source_not_found(source_id)
     return source
 
 
@@ -60,9 +62,7 @@ async def _load_job(session: AsyncSession, source: Source) -> Job | None:
 
 async def _load_pages(session: AsyncSession, source_id: uuid.UUID) -> list[SourcePage]:
     result = await session.scalars(
-        select(SourcePage)
-        .where(SourcePage.source_id == source_id)
-        .order_by(SourcePage.page_number)
+        select(SourcePage).where(SourcePage.source_id == source_id).order_by(SourcePage.page_number)
     )
     return list(result)
 
@@ -74,7 +74,7 @@ async def _find_by_hash(session: AsyncSession, sha256: str) -> Source | None:
 def _duplicate(source: Source) -> ApiError:
     return ApiError(
         "source.duplicate",
-        "Ce fichier a déjà été importé.",
+        "This file has already been imported.",
         status_code=409,
         details={"existing_source_id": str(source.id)},
     )
@@ -103,6 +103,10 @@ async def _receive_upload(
             "source.unsupported_type",
             str(exc),
             status_code=415,
+            details={
+                "filename": filename,
+                "supported_extensions": sorted(SUPPORTED_MEDIA_TYPES),
+            },
         ) from exc
 
     temp_path = storage.new_temp_path()
@@ -111,9 +115,22 @@ async def _receive_upload(
             file.file, temp_path, settings.ingestion_max_upload_bytes
         )
     except EmptyUpload as exc:
-        raise ApiError("source.empty", str(exc), status_code=400) from exc
+        raise ApiError(
+            "source.empty",
+            str(exc),
+            status_code=400,
+            details={"filename": filename},
+        ) from exc
     except UploadTooLarge as exc:
-        raise ApiError("source.too_large", str(exc), status_code=413) from exc
+        raise ApiError(
+            "source.too_large",
+            str(exc),
+            status_code=413,
+            details={
+                "max_bytes": settings.ingestion_max_upload_bytes,
+                "filename": filename,
+            },
+        ) from exc
     except Exception:
         storage.discard(temp_path)
         raise
@@ -172,7 +189,7 @@ def _queue_ingestion(source: Source, settings: Settings) -> Job:
         status="queued",
         max_attempts=settings.ingestion_max_attempts,
         progress=0,
-        stage="En attente",
+        stage="queued",
     )
     source.ingest_job_id = job.id
     source.status = "queued"
@@ -285,8 +302,9 @@ async def get_page(
     if page is None:
         raise ApiError(
             "source.page_not_found",
-            "La page demandée est introuvable pour cette source.",
+            "The requested page was not found for this source.",
             status_code=404,
+            details={"source_id": str(source_id), "page_number": page_number},
         )
     return page_dict(page)
 
@@ -335,8 +353,9 @@ async def reingest_source(
     if source.status == "archived":
         raise ApiError(
             "source.archived",
-            "Une source archivée ne peut pas être réingérée.",
+            "An archived source cannot be reingested.",
             status_code=409,
+            details={"source_id": str(source_id)},
         )
 
     if source.ingest_job_id is not None:

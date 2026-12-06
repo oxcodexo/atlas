@@ -105,7 +105,7 @@ def _register_error_handlers(app: FastAPI) -> None:
             {
                 "error": {
                     "code": "validation_error",
-                    "message": "La requête est invalide.",
+                    "message": "The request is invalid.",
                     "details": {"errors": jsonable_encoder(errors)},
                 }
             },
@@ -121,9 +121,10 @@ def _register_error_handlers(app: FastAPI) -> None:
                 {
                     "error": {
                         "code": "http.not_found" if exc.status_code == 404 else "http.error",
-                        "message": "Ressource introuvable."
+                        "message": "The requested resource was not found."
                         if exc.status_code == 404
-                        else str(exc.detail),
+                        else "The request failed.",
+                        "details": {"status_code": exc.status_code},
                     }
                 },
                 status_code=exc.status_code,
@@ -154,5 +155,5 @@ def _mount_frontend(app: FastAPI, settings: Settings) -> None:
     async def api_root() -> dict[str, str]:
         return {
             "service": "atlas-study",
-            "message": "Frontend non construit. Utilisez /docs pour l'API.",
+            "message": "Frontend not built. Use /docs for the API.",
         }

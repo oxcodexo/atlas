@@ -45,7 +45,7 @@ class CsrfMiddleware(BaseHTTPMiddleware):
 
         origin = request.headers.get("origin")
         if origin and not self._origin_allowed(request, origin):
-            return CsrfError("L'origine de la requête n'est pas autorisée.")
+            return CsrfError("The request origin is not allowed.")
         return None
 
     def _origin_allowed(self, request: Request, origin: str) -> bool:

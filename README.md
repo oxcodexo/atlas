@@ -51,8 +51,11 @@ cat secrets/admin_password.txt
 ```
 
 Open <http://127.0.0.1:8000>, log in as `student` with that password, then open
-**Système** to see database, API, worker, gateway, and router health and to run
-the model doctor.
+**System** to see database, API, worker, gateway, and router health and to run
+the model doctor. The interface defaults to English; choose French under
+**Settings → Language**. The preference is stored with the account, applies
+without a reload, and never translates source text, citations, or document
+titles.
 
 The first start builds the React bundle and runs `alembic upgrade head` in the
 one-shot `migrate` service before `study` and `worker` start. Re-running
@@ -89,7 +92,7 @@ docker compose run --rm study atlas doctor
 docker compose run --rm study atlas doctor --json   # machine-readable
 ```
 
-From the study app: **Système → Lancer le diagnostic**.
+From the study app: **System → Run doctor**.
 
 ### Sources and ingestion
 
@@ -103,7 +106,7 @@ Markdown, text, tables, formulas, page numbers, and normalized bounding boxes.
 Formula enrichment is enabled by default; set
 `ATLAS_DOCLING_FORMULA_ENRICHMENT=false` on a low-power host. The job card shows
 progress, the current stage, attempts, and the error message;
-**Réingérer** retries from the stored file without a new upload. Replacing a
+**Reingest** retries from the stored file without a new upload. Replacing a
 source with different bytes creates the next version and keeps the previous
 version readable for old citations. Archiving hides a source from the list.
 
@@ -121,7 +124,9 @@ Docling downloads OCR models on the first image ingestion and caches them in the
 The doctor makes five checks against the configured 9Router endpoint only: chat,
 tool calling, strict JSON output, embeddings, and embedding dimension. Every
 check reports pass or fail with the model used, latency, the observed dimension
-where relevant, and an actionable French message. There is no fallback endpoint.
+where relevant, a stable code with interpolation parameters, and an actionable
+English fallback message that the interface translates into the active language.
+There is no fallback endpoint.
 
 A successful run pins the chat model, embedding model, and embedding dimension
 in `system_config`; `/system` shows the last run, its timestamp, each check, and

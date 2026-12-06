@@ -159,7 +159,7 @@ class Worker:
                 stored.status = "queued"
                 stored.run_after = _now() + timedelta(seconds=2**stored.attempts)
                 stored.progress = 0
-                stored.stage = "Nouvel essai programmé"
+                stored.stage = "retry_scheduled"
             await session.commit()
         logger.error(
             "job failed",

@@ -30,6 +30,9 @@ async def test_doctor_passes_every_check_and_pins_models_and_dimension(
     for check in checks.values():
         assert check["status"] == "pass", check
         assert check["message"]
+        assert check["code"].startswith("doctor.")
+        assert check["params"] == {} or isinstance(check["params"], dict)
+        assert check["blocked"] is False
         assert check["model"]
         assert check["latency_ms"] >= 0
 
@@ -105,6 +108,9 @@ async def test_doctor_reports_authentication_failure_and_does_not_pin(
     checks = _checks(body)
     assert {check["status"] for check in checks.values()} == {"fail"}
     assert {check["code"] for check in checks.values()} == {"router_auth_failed"}
+    assert {check["params"]["http_status"] for check in checks.values()} == {401}
+    assert checks["chat"]["blocked"] is False
+    assert all(check["blocked"] is True for key, check in checks.items() if key != "chat")
     assert "ATLAS_ROUTER_API_KEY" in checks["chat"]["message"]
     assert body["pinned"] is None
 
@@ -119,7 +125,12 @@ async def test_doctor_reports_unreachable_router_and_does_not_pin(
     checks = _checks(body)
     assert {check["status"] for check in checks.values()} == {"fail"}
     assert {check["code"] for check in checks.values()} == {"router_unreachable"}
-    assert "injoignable" in checks["chat"]["message"]
+    assert {check["params"]["router_url"] for check in checks.values()} == {
+        "http://router:20128/v1"
+    }
+    assert checks["chat"]["blocked"] is False
+    assert all(check["blocked"] is True for key, check in checks.items() if key != "chat")
+    assert "unreachable" in checks["chat"]["message"]
     assert body["pinned"] is None
 
 
@@ -133,7 +144,10 @@ async def test_doctor_reports_a_router_timeout_and_does_not_pin(
     checks = _checks(body)
     assert {check["status"] for check in checks.values()} == {"fail"}
     assert {check["code"] for check in checks.values()} == {"router_timeout"}
-    assert "délai" in checks["chat"]["message"]
+    assert all(check["params"]["timeout_seconds"] > 0 for check in checks.values())
+    assert checks["chat"]["blocked"] is False
+    assert all(check["blocked"] is True for key, check in checks.items() if key != "chat")
+    assert "did not respond" in checks["chat"]["message"]
     assert body["pinned"] is None
 
 
@@ -146,8 +160,10 @@ async def test_doctor_reports_a_chat_http_failure(
     checks = _checks(body)
     assert checks["chat"]["status"] == "fail"
     assert checks["chat"]["code"] == "chat_failed"
+    assert checks["chat"]["params"]["http_status"] == 500
     assert "HTTP 500" in checks["chat"]["message"]
     assert "erreur simulée" in checks["chat"]["message"]
+    assert checks["chat"]["blocked"] is False
     assert checks["tool_call"]["status"] == "pass"
     assert checks["json"]["status"] == "pass"
     assert checks["embedding"]["status"] == "pass"
@@ -164,6 +180,7 @@ async def test_doctor_reports_a_tool_call_http_failure(
     checks = _checks(body)
     assert checks["tool_call"]["status"] == "fail"
     assert checks["tool_call"]["code"] == "tool_failed"
+    assert checks["tool_call"]["params"]["http_status"] == 503
     assert "HTTP 503" in checks["tool_call"]["message"]
     assert checks["json"]["status"] == "pass"
     assert body["pinned"] is None
@@ -178,6 +195,7 @@ async def test_doctor_reports_a_json_http_failure(
     checks = _checks(body)
     assert checks["json"]["status"] == "fail"
     assert checks["json"]["code"] == "json_failed"
+    assert checks["json"]["params"]["http_status"] == 500
     assert "HTTP 500" in checks["json"]["message"]
     assert checks["embedding"]["status"] == "pass"
     assert body["pinned"] is None
@@ -192,6 +210,7 @@ async def test_doctor_reports_an_embedding_http_failure(
     checks = _checks(body)
     assert checks["embedding"]["status"] == "fail"
     assert checks["embedding"]["code"] == "embedding_failed"
+    assert checks["embedding"]["params"]["http_status"] == 502
     assert "HTTP 502" in checks["embedding"]["message"]
     assert checks["dimension"]["status"] == "fail"
     assert checks["dimension"]["code"] == "dimension_unverified"
@@ -255,7 +274,7 @@ async def test_doctor_reports_invalid_json(
     assert checks["tool_call"]["status"] == "pass"
     assert checks["json"]["status"] == "fail"
     assert checks["json"]["code"] == "json_invalid"
-    assert "JSON valide" in checks["json"]["message"]
+    assert "valid JSON" in checks["json"]["message"]
     assert checks["embedding"]["status"] == "pass"
     assert checks["dimension"]["status"] == "pass"
     assert body["pinned"] is None
@@ -270,6 +289,7 @@ async def test_doctor_reports_unsupported_strict_json(
     checks = _checks(body)
     assert checks["json"]["status"] == "fail"
     assert checks["json"]["code"] == "json_unsupported"
+    assert checks["json"]["params"]["http_status"] == 400
     assert "HTTP 400" in checks["json"]["message"]
     assert "json_schema" in checks["json"]["message"]
     assert body["pinned"] is None
@@ -307,6 +327,10 @@ async def test_doctor_reports_dimension_mismatch_and_keeps_the_pinned_dimension(
     assert checks["embedding"]["dimension"] == 4
     assert checks["dimension"]["status"] == "fail"
     assert checks["dimension"]["code"] == "dimension_mismatch"
+    assert checks["dimension"]["params"] == {
+        "observed_dimension": 4,
+        "expected_dimension": 3,
+    }
     assert "3" in checks["dimension"]["message"]
     assert "4" in checks["dimension"]["message"]
     assert second["run"]["status"] == "failed"
@@ -328,6 +352,10 @@ async def test_doctor_enforces_an_explicit_embedding_dimension(
     assert checks["embedding"]["dimension"] == 3
     assert checks["dimension"]["status"] == "fail"
     assert checks["dimension"]["code"] == "dimension_mismatch"
+    assert checks["dimension"]["params"] == {
+        "observed_dimension": 3,
+        "expected_dimension": 4,
+    }
     assert "3" in checks["dimension"]["message"]
     assert "4" in checks["dimension"]["message"]
     assert body["pinned"] is None
@@ -357,6 +385,10 @@ async def test_doctor_reports_an_embedding_model_change_without_repinning(
     assert checks["embedding"]["status"] == "pass"
     assert checks["dimension"]["status"] == "fail"
     assert checks["dimension"]["code"] == "embedding_model_changed"
+    assert checks["dimension"]["params"] == {
+        "configured_model": "openai/text-embedding-3-large",
+        "pinned_model": "openai/text-embedding-3-small",
+    }
     assert "openai/text-embedding-3-large" in checks["dimension"]["message"]
     assert "openai/text-embedding-3-small" in checks["dimension"]["message"]
     assert second["run"]["status"] == "failed"

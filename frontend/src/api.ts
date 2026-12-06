@@ -2,6 +2,8 @@ export type ServiceStatus = "ok" | "degraded" | "down";
 
 export interface ServiceHealth {
   status: ServiceStatus;
+  code: string;
+  params: Record<string, unknown>;
   detail: string;
   latency_ms?: number;
   http_status?: number;
@@ -29,6 +31,8 @@ export interface DoctorCheck {
   latency_ms: number;
   dimension: number | null;
   code: string | null;
+  params: Record<string, unknown>;
+  blocked: boolean;
 }
 
 export interface DoctorRun {
@@ -58,6 +62,7 @@ export interface DoctorSnapshot {
 export interface User {
   id: number;
   username: string;
+  language: "en" | "fr";
 }
 
 export interface Session {
@@ -73,12 +78,19 @@ let csrfToken: string | null = null;
 export class ApiError extends Error {
   readonly code: string;
   readonly status: number;
+  readonly details: Record<string, unknown>;
 
-  constructor(message: string, code: string, status: number) {
+  constructor(
+    message: string,
+    code: string,
+    status: number,
+    details: Record<string, unknown> = {},
+  ) {
     super(message);
     this.name = "ApiError";
     this.code = code;
     this.status = status;
+    this.details = details;
   }
 }
 
@@ -96,7 +108,11 @@ export function readCookie(name: string): string | null {
 async function fetchCsrfToken(): Promise<string> {
   const response = await fetch("/api/auth/csrf", { credentials: "same-origin" });
   if (!response.ok) {
-    throw new ApiError("Impossible d'initialiser la protection CSRF.", "auth.csrf_unavailable", response.status);
+    throw new ApiError(
+      "Unable to initialize CSRF protection.",
+      "auth.csrf_unavailable",
+      response.status,
+    );
   }
   const body = (await response.json()) as { csrf_token: string };
   csrfToken = body.csrf_token;
@@ -135,14 +151,21 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   }
 
   const body = (await response.json().catch(() => null)) as
-    | { error?: { code?: string; message?: string } }
+    | {
+        error?: {
+          code?: string;
+          message?: string;
+          details?: Record<string, unknown>;
+        };
+      }
     | null;
 
   if (!response.ok) {
     throw new ApiError(
-      body?.error?.message ?? "La requête a échoué.",
+      body?.error?.message ?? "The request failed.",
       body?.error?.code ?? "http.error",
       response.status,
+      body?.error?.details ?? {},
     );
   }
 
@@ -163,6 +186,15 @@ export async function getSession(): Promise<Session> {
   const session = await request<Session>("/api/auth/session");
   csrfToken = session.csrf_token;
   return session;
+}
+
+export async function updateLanguage(
+  language: User["language"],
+): Promise<User> {
+  return request<User>("/api/auth/me", {
+    method: "PATCH",
+    body: JSON.stringify({ language }),
+  });
 }
 
 export async function logout(): Promise<void> {

@@ -104,9 +104,7 @@ def make_image() -> None:
     image = Image.new("RGB", (1400, 800), "white")
     draw = ImageDraw.Draw(image)
     try:
-        title_font = ImageFont.truetype(
-            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 54
-        )
+        title_font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 54)
         body_font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 36)
     except OSError:
         title_font = body_font = ImageFont.load_default()

@@ -1,4 +1,9 @@
-"""Health checks for every service shown on the system page."""
+"""Health checks for every service shown on the system page.
+
+Each check carries a stable ``code``, interpolation ``params``, and an English
+``detail`` fallback. The frontend translates the code and falls back to the
+detail when a catalog entry is missing.
+"""
 
 from __future__ import annotations
 
@@ -61,7 +66,9 @@ class HealthChecker:
         return {
             "service": "api",
             "status": OK,
-            "detail": "API disponible.",
+            "code": "health.api.ok",
+            "params": {},
+            "detail": "The API is available.",
             "version": self.settings.version,
         }
 
@@ -75,13 +82,17 @@ class HealthChecker:
             return {
                 "service": "database",
                 "status": DOWN,
-                "detail": f"Base de données injoignable : {type(exc).__name__}.",
+                "code": "health.database.unreachable",
+                "params": {"error_type": type(exc).__name__},
+                "detail": "The database is unreachable.",
                 "latency_ms": _elapsed_ms(started),
             }
         return {
             "service": "database",
             "status": OK,
-            "detail": "Connexion PostgreSQL établie.",
+            "code": "health.database.ok",
+            "params": {},
+            "detail": "The PostgreSQL connection is established.",
             "migration": revision,
             "latency_ms": _elapsed_ms(started),
         }
@@ -96,30 +107,39 @@ class HealthChecker:
             return {
                 "service": "worker",
                 "status": DOWN,
-                "detail": f"État du worker illisible : {type(exc).__name__}.",
+                "code": "health.worker.unreadable",
+                "params": {"error_type": type(exc).__name__},
+                "detail": "The worker state could not be read.",
             }
 
         if heartbeat is None:
             return {
                 "service": "worker",
                 "status": DOWN,
-                "detail": "Aucun battement de cœur du worker enregistré.",
+                "code": "health.worker.missing",
+                "params": {},
+                "detail": "No worker heartbeat has been recorded.",
                 "last_seen_at": None,
             }
 
         age = max(0.0, (datetime.now(UTC) - heartbeat.last_seen_at).total_seconds())
         if age <= self.settings.worker_stale_seconds:
             status = OK
-            detail = "Le worker traite la file de tâches."
+            code = "health.worker.ok"
+            detail = "The worker is processing the job queue."
         elif age <= self.settings.worker_stale_seconds * 2:
             status = DEGRADED
-            detail = "Le worker est en retard sur son battement de cœur."
+            code = "health.worker.delayed"
+            detail = "The worker heartbeat is late."
         else:
             status = DOWN
-            detail = "Le worker ne répond plus."
+            code = "health.worker.down"
+            detail = "The worker is not responding."
         return {
             "service": "worker",
             "status": status,
+            "code": code,
+            "params": {"age_seconds": round(age, 1)},
             "detail": detail,
             "worker_id": heartbeat.worker_id,
             "last_seen_at": _iso(heartbeat.last_seen_at),
@@ -135,9 +155,11 @@ class HealthChecker:
             service="gateway",
             url=self.settings.gateway_health_url,
             headers=headers,
-            ok_detail="Passerelle OpenClaw joignable.",
-            auth_required_detail="Passerelle OpenClaw joignable, authentification refusée.",
-            down_detail="Passerelle OpenClaw injoignable.",
+            ok_detail="The OpenClaw gateway is reachable.",
+            auth_required_detail=(
+                "The OpenClaw gateway is reachable but authentication was refused."
+            ),
+            down_detail="The OpenClaw gateway is unreachable.",
         )
 
     async def _check_router(self) -> Check:
@@ -148,9 +170,9 @@ class HealthChecker:
             service="router",
             url=self.settings.router_health_url,
             headers=headers,
-            ok_detail="Routeur 9Router joignable.",
-            auth_required_detail="Routeur 9Router joignable, clé API refusée.",
-            down_detail="Routeur 9Router injoignable.",
+            ok_detail="The 9Router router is reachable.",
+            auth_required_detail="The 9Router router is reachable but the API key was refused.",
+            down_detail="The 9Router router is unreachable.",
         )
 
     async def _http_check(
@@ -175,6 +197,8 @@ class HealthChecker:
             return {
                 "service": service,
                 "status": DOWN,
+                "code": f"health.{service}.unreachable",
+                "params": {"error_type": type(exc).__name__},
                 "detail": down_detail,
                 "error": type(exc).__name__,
                 "latency_ms": _elapsed_ms(started),
@@ -182,16 +206,21 @@ class HealthChecker:
 
         if response.status_code < 400:
             status = OK
+            state = "ok"
             detail = ok_detail
         elif response.status_code in {401, 403}:
             status = DEGRADED
+            state = "auth_required"
             detail = auth_required_detail
         else:
             status = DOWN
+            state = "down"
             detail = down_detail
         return {
             "service": service,
             "status": status,
+            "code": f"health.{service}.{state}",
+            "params": {"http_status": response.status_code},
             "detail": detail,
             "http_status": response.status_code,
             "latency_ms": _elapsed_ms(started),

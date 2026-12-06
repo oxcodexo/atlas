@@ -129,7 +129,8 @@ async def test_unknown_user_gets_the_same_public_error(client: httpx.AsyncClient
     assert response.status_code == 401
     assert response.json()["error"] == {
         "code": "auth.invalid_credentials",
-        "message": "Nom d'utilisateur ou mot de passe incorrect.",
+        "message": "Incorrect username or password.",
+        "details": {},
     }
 
 

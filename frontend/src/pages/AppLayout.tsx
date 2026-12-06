@@ -1,8 +1,10 @@
+import { useTranslation } from "react-i18next";
 import { NavLink, Outlet, useNavigate } from "react-router-dom";
 
 import { useAuth } from "../auth";
 
 export function AppLayout() {
+  const { t } = useTranslation();
   const { user, logout } = useAuth();
   const navigate = useNavigate();
 
@@ -20,20 +22,21 @@ export function AppLayout() {
           </span>
           <div>
             <strong>ATLAS</strong>
-            <span className="brand-subtitle">Étude locale</span>
+            <span className="brand-subtitle">{t("app.subtitle")}</span>
           </div>
         </div>
-        <nav aria-label="Navigation principale">
+        <nav aria-label={t("nav.label")}>
           <NavLink to="/" end>
-            Tableau de bord
+            {t("nav.dashboard")}
           </NavLink>
-          <NavLink to="/sources">Sources</NavLink>
-          <NavLink to="/system">Système</NavLink>
+          <NavLink to="/sources">{t("nav.sources")}</NavLink>
+          <NavLink to="/system">{t("nav.system")}</NavLink>
+          <NavLink to="/settings">{t("nav.settings")}</NavLink>
         </nav>
         <div className="account">
           <span>{user?.username}</span>
           <button type="button" className="ghost" onClick={handleLogout}>
-            Se déconnecter
+            {t("nav.logout")}
           </button>
         </div>
       </header>
@@ -41,8 +44,8 @@ export function AppLayout() {
         <Outlet />
       </main>
       <footer className="footer">
-        <span>ATLAS · Phase 0</span>
-        <span>localhost uniquement</span>
+        <span>{t("app.phase")}</span>
+        <span>{t("app.localOnly")}</span>
       </footer>
     </div>
   );

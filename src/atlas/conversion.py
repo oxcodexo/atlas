@@ -45,9 +45,7 @@ class ConvertedPage:
         self.markdown = markdown
         self.text = text
         self.scan_confidence = None
-        self.blocks = [
-            ConvertedBlock(kind="text", text=text, markdown=markdown, bbox=None)
-        ]
+        self.blocks = [ConvertedBlock(kind="text", text=text, markdown=markdown, bbox=None)]
 
 
 @dataclass
@@ -91,25 +89,23 @@ class DoclingConverter:
         )
         return self._converter
 
-    def _convert_sync(
-        self, path: Path, progress: ProgressCallback | None
-    ) -> ConvertedDocument:
+    def _convert_sync(self, path: Path, progress: ProgressCallback | None) -> ConvertedDocument:
         from docling.datamodel.progress import PageCompletedProgress, PhaseStartedProgress
 
         def on_progress(event: object) -> None:
             if progress is None:
                 return
             if isinstance(event, PhaseStartedProgress):
-                progress(10, "Conversion Docling")
+                progress(10, "converting")
             elif isinstance(event, PageCompletedProgress):
                 total = max(1, event.total_pages)
                 percent = 10 + int(55 * event.completed_pages / total)
-                progress(min(percent, 65), "Conversion Docling")
+                progress(min(percent, 65), "converting")
 
         result = self._build_converter().convert(path, progress_callback=on_progress)
         document = result.document
         if progress is not None:
-            progress(65, "Conversion Docling")
+            progress(65, "converting")
 
         page_items = dict(document.pages)
         page_numbers = sorted(page_items)

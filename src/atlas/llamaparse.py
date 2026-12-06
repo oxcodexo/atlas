@@ -58,7 +58,7 @@ class LlamaParseClient:
         media_type: str | None = None,
     ) -> dict[int, FallbackPage]:
         if not self.configured:
-            raise LlamaParseNotConfigured("La clé LlamaParse n'est pas configurée.")
+            raise LlamaParseNotConfigured("LlamaParse is not configured.")
         if not page_numbers:
             return {}
 
@@ -88,7 +88,7 @@ class LlamaParseClient:
             body = _json_body(created)
             job_id = body.get("id") or (body.get("job") or {}).get("id")
             if not job_id:
-                raise LlamaParseError("LlamaParse n'a pas renvoyé d'identifiant de tâche.")
+                raise LlamaParseError("LlamaParse did not return a job identifier.")
 
             deadline = time.monotonic() + self.settings.llamaparse_timeout_seconds
             result: dict[str, Any] = body
@@ -98,10 +98,10 @@ class LlamaParseClient:
                     break
                 if status in {"FAILED", "CANCELLED"}:
                     detail = _job_error(result) or status
-                    raise LlamaParseError(f"LlamaParse a échoué : {detail}")
+                    raise LlamaParseError(f"LlamaParse failed: {detail}")
                 if time.monotonic() >= deadline:
                     raise LlamaParseError(
-                        "LlamaParse n'a pas terminé avant la fin du délai configuré."
+                        "LlamaParse did not finish before the configured timeout."
                     )
                 await asyncio.sleep(self.settings.llamaparse_poll_seconds)
                 polled = await client.get(
@@ -129,16 +129,16 @@ def _json_body(response: httpx.Response) -> dict[str, Any]:
         except ValueError:
             body = {}
         detail = body.get("error") or body.get("detail") or body.get("message")
-        message = f"LlamaParse a refusé la requête (HTTP {response.status_code})."
+        message = f"LlamaParse rejected the request (HTTP {response.status_code})."
         if detail:
             message = f"{message} {str(detail)[:300]}"
         raise LlamaParseError(message)
     try:
         body = response.json()
     except ValueError as exc:
-        raise LlamaParseError("LlamaParse a renvoyé une réponse illisible.") from exc
+        raise LlamaParseError("LlamaParse returned an unreadable response.") from exc
     if not isinstance(body, dict):
-        raise LlamaParseError("LlamaParse a renvoyé une réponse inattendue.")
+        raise LlamaParseError("LlamaParse returned an unexpected response.")
     return body
 
 
@@ -160,9 +160,7 @@ def _has_result_content(body: dict[str, Any]) -> bool:
     return isinstance(markdown, dict) and isinstance(markdown.get("pages"), list)
 
 
-def _fallback_pages(
-    body: dict[str, Any], page_numbers: list[int]
-) -> dict[int, FallbackPage]:
+def _fallback_pages(body: dict[str, Any], page_numbers: list[int]) -> dict[int, FallbackPage]:
     markdown_pages = {
         int(page["page_number"]): page
         for page in ((body.get("markdown") or {}).get("pages") or [])

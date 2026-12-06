@@ -48,15 +48,15 @@ async def test_cli_doctor_prints_each_check_and_the_pinned_dimension(
 
     assert code == 0
     output = capsys.readouterr().out
-    assert "Diagnostic des modèles ATLAS" in output
+    assert "ATLAS model doctor" in output
     assert "Chat" in output
-    assert "Appel d'outil" in output
-    assert "JSON strict" in output
+    assert "Tool call" in output
+    assert "Strict JSON" in output
     assert "Embeddings" in output
     assert "Dimension" in output
-    assert "RÉUSSI" in output
-    assert "Dimension épinglée : 3" in output
-    assert "Résultat : réussi" in output
+    assert "PASS" in output
+    assert "Pinned dimension: 3" in output
+    assert "Result: passed" in output
 
 
 async def test_cli_doctor_exits_non_zero_and_explains_a_failure(
@@ -75,10 +75,10 @@ async def test_cli_doctor_exits_non_zero_and_explains_a_failure(
 
     assert code == 1
     output = capsys.readouterr().out
-    assert "ÉCHEC" in output
+    assert "FAIL" in output
     assert "tool calling" in output
-    assert "Aucune configuration épinglée" in output
-    assert "Résultat : échec" in output
+    assert "No pinned configuration" in output
+    assert "Result: failed" in output
 
 
 async def test_cli_doctor_can_emit_json_for_scripts(

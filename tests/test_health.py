@@ -23,12 +23,19 @@ async def test_system_health_reports_every_service_with_timestamp(
     assert body["checked_at"].endswith("Z")
     datetime.fromisoformat(body["checked_at"].replace("Z", "+00:00"))
     assert body["services"]["api"]["status"] == "ok"
+    assert body["services"]["api"]["code"] == "health.api.ok"
+    assert body["services"]["api"]["params"] == {}
+    assert body["services"]["api"]["detail"] == "The API is available."
     assert body["services"]["database"]["status"] == "ok"
-    assert body["services"]["database"]["migration"] == "0003_sources_ingestion"
+    assert body["services"]["database"]["code"] == "health.database.ok"
+    assert body["services"]["database"]["migration"] == "0004_language_stage_codes"
     assert body["services"]["worker"]["status"] == "ok"
+    assert body["services"]["worker"]["code"] == "health.worker.ok"
     assert body["services"]["worker"]["worker_id"] == "test-worker"
     assert body["services"]["gateway"]["status"] == "ok"
+    assert body["services"]["gateway"]["code"] == "health.gateway.ok"
     assert body["services"]["router"]["status"] == "ok"
+    assert body["services"]["router"]["code"] == "health.router.ok"
 
 
 async def test_health_reports_missing_and_stale_worker(
@@ -38,6 +45,7 @@ async def test_health_reports_missing_and_stale_worker(
 
     missing = (await client.get("/api/system/health")).json()
     assert missing["services"]["worker"]["status"] == "down"
+    assert missing["services"]["worker"]["code"] == "health.worker.missing"
     assert missing["overall_status"] == "down"
 
     async with database.session() as session:
@@ -65,7 +73,11 @@ async def test_health_reports_degraded_and_down_upstreams(
     fake_upstream.router_status = 503
     body = (await client.get("/api/system/health")).json()
     assert body["services"]["gateway"]["status"] == "degraded"
+    assert body["services"]["gateway"]["code"] == "health.gateway.auth_required"
+    assert body["services"]["gateway"]["params"] == {"http_status": 401}
     assert body["services"]["router"]["status"] == "down"
+    assert body["services"]["router"]["code"] == "health.router.down"
+    assert body["services"]["router"]["params"] == {"http_status": 503}
     assert body["overall_status"] == "down"
 
     fake_upstream.gateway_status = 200
@@ -91,7 +103,10 @@ async def test_health_reports_unreachable_upstreams(
     fake_upstream.raise_connection = True
     body = (await client.get("/api/system/health")).json()
     assert body["services"]["gateway"]["status"] == "down"
+    assert body["services"]["gateway"]["code"] == "health.gateway.unreachable"
+    assert body["services"]["gateway"]["params"] == {"error_type": "ConnectError"}
     assert body["services"]["router"]["status"] == "down"
+    assert body["services"]["router"]["code"] == "health.router.unreachable"
     assert body["overall_status"] == "down"
 
 
