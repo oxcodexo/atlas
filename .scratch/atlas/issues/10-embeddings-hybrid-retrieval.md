@@ -1,8 +1,8 @@
-# 07: Embeddings and hybrid retrieval
+# 10: Embeddings and hybrid retrieval
 
 **What to build:** Course chunks and approved wiki pages become semantically searchable alongside full-text search. Results are fused, trustworthy pages rank higher, and the system clearly falls back to full-text when embeddings are unavailable.
 
-**Blocked by:** 02 (Model doctor), 04 (Chunking and full-text source search), 05 (Wiki foundation).
+**Blocked by:** 02 (Model doctor), 07 (Chunking and full-text source search), 08 (Wiki foundation).
 
 **Status:** ready-for-agent
 

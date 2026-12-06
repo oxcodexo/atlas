@@ -1,8 +1,8 @@
-# 11: Sensitivity boundary
+# 14: Sensitivity boundary
 
 **What to build:** A single, testable boundary that keeps `personal` and `restricted` material on the machine. The student can still store and read that material locally, but it never reaches 9Router, LlamaParse, embeddings, or MCP; the first agent ticket verifies the same rule through chat retrieval.
 
-**Blocked by:** 03 (ADA ingestion and page viewer), 07 (Embeddings and hybrid retrieval), 10 (MCP read surface and scoped tokens).
+**Blocked by:** 03 (ADA ingestion and page viewer), 10 (Embeddings and hybrid retrieval), 13 (MCP read surface and scoped tokens).
 
 **Status:** ready-for-agent
 

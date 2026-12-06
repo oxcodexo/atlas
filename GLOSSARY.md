@@ -16,7 +16,8 @@ access.
 
 **Study app** — The React application served by the study service at
 `http://127.0.0.1:8000`. Primary surface for ingestion, the wiki, review,
-quizzes, progress, and `/system`.
+quizzes, progress, `/system`, and `/settings`. English by default, with a
+per-account French option.
 
 **Control UI** — The OpenClaw Control UI at `http://127.0.0.1:18789`. The chat
 and agent-delegation surface. Not reimplemented inside the study app.
@@ -25,17 +26,18 @@ and agent-delegation surface. Not reimplemented inside the study app.
 OpenClaw Control UI (chat). Citations move from chat into the study app; chat is
 not duplicated.
 
-**Course** — One of six curriculum areas, identified by a stable code and a
-display title. The code is used for scopes, wiki namespaces, and citations.
+**Course** — One of six curriculum areas, identified by a stable code and
+localized display titles. The code is used for scopes, wiki namespaces, and
+citations; titles are presentation only.
 
-| Code | Display title | Tutor |
-|---|---|---|
-| `ada` | Programmation Python & Structures de Données | ADA |
-| `euler` | Mathématiques Appliquées à l'IA | EULER |
-| `turing` | Fondements de l'IA et du Machine Learning | TURING |
-| `codd` | Bases de Données SQL & NoSQL | CODD |
-| `shannon` | Compétence Numérique & Culture IA | SHANNON |
-| `berners` | Développement Web & API REST Hybride | BERNERS |
+| Code | French title | English title | Tutor |
+|---|---|---|---|
+| `ada` | Programmation Python & Structures de Données | Python Programming & Data Structures | ADA |
+| `euler` | Mathématiques Appliquées à l'IA | Applied Mathematics for AI | EULER |
+| `turing` | Fondements de l'IA et du Machine Learning | Foundations of AI and Machine Learning | TURING |
+| `codd` | Bases de Données SQL & NoSQL | SQL & NoSQL Databases | CODD |
+| `shannon` | Compétence Numérique & Culture IA | Digital Literacy & AI Culture | SHANNON |
+| `berners` | Développement Web & API REST Hybride | Web Development & Hybrid REST APIs | BERNERS |
 
 **Tutor** — One of six course agents (ADA, EULER, TURING, CODD, SHANNON,
 BERNERS). Reads all courses, writes only its own course, and owns that course's
@@ -47,9 +49,16 @@ codes. Each scope has its own MCP bearer token and write rules.
 ## Knowledge and provenance
 
 **Source** — An immutable uploaded artifact (slides, TD, exam, external
-reference, or student note) with course, kind, sensitivity, SHA-256 content hash,
-and version. A changed file creates a new version; old versions remain readable
-for citations.
+reference, or student note) with course, pedagogical kind, sensitivity, media
+type, SHA-256 content hash, derived format, and version. A changed file creates a
+new version; old versions remain readable for citations.
+
+**Pedagogical kind** — The document's role: `slides`, `td`, `exam`, `external`,
+or `notes`. The upload form labels it “Document type.” It is not the file format.
+
+**Format** — The presentation format derived from a source's media type: `pdf`,
+`docx`, `pptx`, `image`, or `other`. It is shown as a badge and used as a filter;
+it is never a user-editable upload field and is not stored as a column.
 
 **Source page** — One page of a source after conversion, with engine, extracted
 text/Markdown, quality score, page number, and bounding boxes.
@@ -96,6 +105,23 @@ least one official or external evidence record.
 `personal` and `restricted` stay local and never enter embeddings, agent
 prompts, or MCP retrieval.
 
+## Language and diagnostics
+
+**UI language** — The account's interface language: `en` by default, `fr`
+optional. Stored in `users.language` and switched on `/settings`. It controls
+chrome, dates, course titles, status and stage labels, and diagnostics, but never
+source text, quotes, filenames, user-entered source titles, or citation snippets.
+
+**Request language** — The language of the student's latest message. Generated
+content and agent replies follow it, falling back to the UI language when the
+request is ambiguous; quoted evidence and technical terms keep their original
+language.
+
+**Diagnostic code** — A stable backend code plus parameters and an English
+fallback message used for API errors, health details, and doctor summaries. The
+frontend translates the code from its catalogs and falls back to the message. Job
+stages are stored as diagnostic-style codes; raw exception text stays technical.
+
 ## Retrieval and models
 
 **Hybrid retrieval** — The combination of PostgreSQL full-text search (`french`
@@ -135,8 +161,9 @@ feedback, duration, item, and concept IDs.
 confidence and a `weak` (< 0.4), `developing` (0.4–0.7), or `strong` (> 0.7)
 band. Decays toward the prior with a 30-day half-life.
 
-**Feature flag** — A configuration switch for an unfinished capability. FSRS
-scheduling is prepared behind a flag but has no v1 UI.
+**Feature flag** — A code-level configuration switch for an unfinished
+capability. FSRS scheduling is prepared behind a flag but has no v1 UI. It is not
+a user-editable runtime setting.
 
 **FSRS** — Free Spaced Repetition Scheduler. Deferred; only its schema hooks are
 prepared in v1.
@@ -153,11 +180,24 @@ prepared in v1.
 dead-letter status. Publishes a heartbeat for health checks.
 
 **Job** — A durable unit of background work (`kind`, `payload`, `status`,
-`attempts`, `error`, timestamps). Ingestion and re-embedding run as jobs.
+`attempts`, `error`, `progress`, stage code, timestamps). Ingestion and
+re-embedding run as jobs. The stage code is translated by the UI; error text
+remains raw technical detail.
+
+**Runtime setting** — A non-secret, allowlisted ingestion option stored in
+`system_config` under `settings.ingestion.*`. Resolution is database override >
+environment value > code default. Edited on `/settings` with explicit Save and
+Reset, and applied to the next ingestion job. Running and retried jobs keep their
+captured snapshot.
+
+**Environment-only configuration** — Credentials, keys, database passwords,
+provider URLs, ports, and image digests supplied through the environment or
+Docker secrets. Never stored in `system_config` or exposed by the settings API.
 
 **Health snapshot** — The authenticated `/api/system/health` response: status
 for API, database (including migration revision), worker, gateway, and router,
-plus `checked_at` and an overall status.
+plus `checked_at`, an overall status, and coded details with an English fallback.
+The frontend translates the codes.
 
 **Local-first** — All domain state, secrets, and sources stay on the host.
 Cloud models receive `course` content only through 9Router; personal and

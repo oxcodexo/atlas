@@ -1,8 +1,8 @@
-# 08: Review queue and approval
+# 11: Review queue and approval
 
 **What to build:** A human review queue for AI-written pages, proposed changes, and exam-critical material. The student sees a diff, approves or rejects it, and the decision becomes a Git commit and an audit record; approved pages cannot be silently overwritten.
 
-**Blocked by:** 05 (Wiki foundation), 06 (Source pages and evidence).
+**Blocked by:** 08 (Wiki foundation), 09 (Source pages and evidence).
 
 **Status:** ready-for-agent
 

@@ -1,8 +1,8 @@
-# 16: Quiz runner and deterministic grading
+# 19: Quiz runner and deterministic grading
 
 **What to build:** The student can take a generated quiz in the study app, submit answers, and receive a deterministic score with feedback and citations. Every attempt is stored with the evidence needed for mastery.
 
-**Blocked by:** 15 (Quiz generation and validation).
+**Blocked by:** 18 (Quiz generation and validation).
 
 **Status:** ready-for-agent
 

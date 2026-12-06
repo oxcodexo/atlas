@@ -1,8 +1,8 @@
-# 17: Mastery and progress dashboard
+# 20: Mastery and progress dashboard
 
 **What to build:** Quiz evidence becomes a per-concept mastery estimate with confidence and a weak/developing/strong band. The student sees a heatmap, weak concepts, recent attempts, and a suggested next step, with stale knowledge fading over time.
 
-**Blocked by:** 16 (Quiz runner and deterministic grading).
+**Blocked by:** 19 (Quiz runner and deterministic grading).
 
 **Status:** ready-for-agent
 

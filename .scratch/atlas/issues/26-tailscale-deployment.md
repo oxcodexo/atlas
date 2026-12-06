@@ -1,8 +1,8 @@
-# 23: Tailscale deployment
+# 26: Tailscale deployment
 
 **What to build:** The student can reach the study app and OpenClaw Control UI from another device on the tailnet without opening a public port. Local loopback behavior remains the default.
 
-**Blocked by:** 13 (OpenClaw and ADA tutor cited answer), 22 (Backups, restore, audit, usage).
+**Blocked by:** 16 (OpenClaw and ADA tutor cited answer), 25 (Backups, restore, audit, usage).
 
 **Status:** ready-for-agent
 

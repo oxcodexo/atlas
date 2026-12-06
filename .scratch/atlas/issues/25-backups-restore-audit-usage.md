@@ -1,8 +1,8 @@
-# 22: Backups, restore, audit, usage
+# 25: Backups, restore, audit, usage
 
 **What to build:** The student can recover the database, wiki, sources, and configuration after a failure, and can see who changed what and what the models cost. Backups run on a schedule, restore is tested, and failures are visible on the system page.
 
-**Blocked by:** 01 (Walking skeleton: Compose, login, health), 03 (ADA ingestion and page viewer), 05 (Wiki foundation), 16 (Quiz runner and deterministic grading).
+**Blocked by:** 01 (Walking skeleton: Compose, login, health), 03 (ADA ingestion and page viewer), 08 (Wiki foundation), 19 (Quiz runner and deterministic grading).
 
 **Status:** ready-for-agent
 

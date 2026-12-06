@@ -1,6 +1,6 @@
 # ADR-0008: Two-surface UI — study app plus OpenClaw Control UI
 
-- Status: Accepted
+- Status: Accepted; amended 2026-12-06 by ADR-0010 (English default with a per-user French option)
 - Date: 2026-12-05
 
 ## Context
@@ -18,7 +18,8 @@ Keep two surfaces with one boundary:
 
 - **Study app** (React, served by the study service at `127.0.0.1:8000`) —
   primary surface for sources, source viewer, wiki, review, quizzes, progress,
-  and `/system`. French-first, preserving English technical terms.
+  `/system`, and `/settings`. English by default with a per-user French option
+  (ADR-0010), preserving source-language technical terms.
 - **OpenClaw Control UI** (`127.0.0.1:18789`) — chat and delegation. ATLAS and
   the six tutors live here.
 
@@ -35,6 +36,8 @@ plugin UI is built in v1, and chat is not reimplemented in React.
   and resolution must be stable and tested.
 - The study app can ship domain features without waiting on OpenClaw plugin
   APIs.
+- The study app's language is a per-account preference; source content and
+  citation evidence remain in their original language.
 - The student uses two loopback URLs; the dashboard makes both discoverable.
 - A future unified shell would be a new decision, not an assumption hidden in
   this one.

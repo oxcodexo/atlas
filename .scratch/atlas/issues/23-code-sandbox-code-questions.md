@@ -1,8 +1,8 @@
-# 20: Code sandbox and code questions
+# 23: Code sandbox and code questions
 
 **What to build:** The student can answer code exercises in a sandbox that runs hidden tests without network or host access. Code questions become part of the quiz flow, with deterministic results and clear failure messages.
 
-**Blocked by:** 16 (Quiz runner and deterministic grading), 18 (Quiz/progress MCP and exam-critical review).
+**Blocked by:** 19 (Quiz runner and deterministic grading), 21 (Quiz/progress MCP and exam-critical review).
 
 **Status:** ready-for-agent
 

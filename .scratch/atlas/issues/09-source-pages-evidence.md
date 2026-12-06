@@ -1,8 +1,8 @@
-# 06: Source pages and evidence
+# 09: Source pages and evidence
 
 **What to build:** Every ingested course source gets a wiki source page that is automatically approved, with page-level evidence linking quotes back to the exact source page and bounding box. The student can open a source page, follow evidence into the viewer, and trust that the page is a near-verbatim extract rather than an AI summary.
 
-**Blocked by:** 03 (ADA ingestion and page viewer), 05 (Wiki foundation).
+**Blocked by:** 03 (ADA ingestion and page viewer), 08 (Wiki foundation).
 
 **Status:** ready-for-agent
 

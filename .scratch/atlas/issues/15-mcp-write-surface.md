@@ -1,8 +1,8 @@
-# 12: MCP write surface
+# 15: MCP write surface
 
 **What to build:** Agents can file drafts, propose changes to approved pages, and request review through MCP, but only inside their own course scope. ATLAS can write cross-course syntheses; no agent can overwrite an approved page directly.
 
-**Blocked by:** 08 (Review queue and approval), 10 (MCP read surface and scoped tokens).
+**Blocked by:** 11 (Review queue and approval), 13 (MCP read surface and scoped tokens).
 
 **Status:** ready-for-agent
 

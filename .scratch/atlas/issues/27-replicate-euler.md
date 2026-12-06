@@ -1,8 +1,8 @@
-# 24: Replicate to EULER
+# 27: Replicate to EULER
 
 **What to build:** The ADA pipeline is reused for a second course. EULER's Mathématiques Appliquées à l'IA gets its own sources, tutor prompt, MCP scope, quizzes, and starter golden set without schema changes, proving the architecture is genuinely multi-course.
 
-**Blocked by:** 14 (ATLAS delegation and six-agent topology), 18 (Quiz/progress MCP and exam-critical review), 21 (Golden set evaluation harness).
+**Blocked by:** 17 (ATLAS delegation and six-agent topology), 21 (Quiz/progress MCP and exam-critical review), 24 (Golden set evaluation harness).
 
 **Status:** ready-for-agent
 

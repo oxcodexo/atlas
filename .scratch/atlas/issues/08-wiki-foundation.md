@@ -1,4 +1,4 @@
-# 05: Wiki foundation
+# 08: Wiki foundation
 
 **What to build:** A browsable, editable Markdown wiki with typed pages, provenance frontmatter, Git history, generated indexes, and lint. The student can create a note, read a page, search the wiki, and see who wrote what and whether it is approved.
 

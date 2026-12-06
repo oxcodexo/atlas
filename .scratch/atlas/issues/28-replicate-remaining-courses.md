@@ -1,8 +1,8 @@
-# 25: Replicate to remaining four courses
+# 28: Replicate to remaining four courses
 
 **What to build:** TURING's Fondements de l'IA et du Machine Learning, CODD's Bases de Données SQL & NoSQL, SHANNON's Compétence Numérique & Culture IA, and BERNERS's Développement Web & API REST Hybride each get the same end-to-end treatment as ADA and EULER. All six tutors coexist with isolated scopes, and the replication checklist becomes the repeatable procedure for any future course.
 
-**Blocked by:** 24 (Replicate to EULER).
+**Blocked by:** 27 (Replicate to EULER).
 
 **Status:** ready-for-agent
 

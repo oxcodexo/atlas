@@ -1,8 +1,8 @@
-# 21: Golden set evaluation harness
+# 24: Golden set evaluation harness
 
 **What to build:** A repeatable evaluation of ADA quality using twenty reference questions with answers and citations. After a model or prompt change, the student can run the set and compare answer accuracy, citation validity, tool use, and latency instead of guessing whether the change helped.
 
-**Blocked by:** 13 (OpenClaw and ADA tutor cited answer), 16 (Quiz runner and deterministic grading), 18 (Quiz/progress MCP and exam-critical review).
+**Blocked by:** 16 (OpenClaw and ADA tutor cited answer), 19 (Quiz runner and deterministic grading), 21 (Quiz/progress MCP and exam-critical review).
 
 **Status:** ready-for-agent
 
