@@ -42,7 +42,8 @@ API, database, worker, gateway, and router as `ok` with a timestamp. The
 interface starts in English. Operators who prefer French can switch under
 **Settings → Language**; the choice is stored on the account and survives reload
 and new sessions. Source text, Markdown, citations, filenames, and user-entered
-titles are never translated.
+titles are never translated. **Settings → Ingestion** edits the three runtime
+ingestion options described below.
 
 To change the password after first login:
 
@@ -141,15 +142,54 @@ media type, version, and per-page extraction state.
 - Archiving sets `archived_at` and hides the source from `GET /api/sources`,
   while `GET /api/sources/{id}` and page endpoints still resolve old citations.
 - Personal and restricted sources are converted locally only. LlamaParse is
-  called only for failed pages of `course` sources and only when
-  `LLAMA_CLOUD_API_KEY` is set in `.env`.
+  called only for failed pages of `course` sources, and only when
+  `LLAMA_CLOUD_API_KEY` is set in `.env` and the runtime fallback flag is
+  enabled.
 - The quality gate combines text length, alphanumeric content, language
-  detection, and Docling's per-page confidence. Pages whose fallback text still
-  fails the gate stay `failed`; confidence alone never marks a page ready.
+  detection, and Docling's per-page confidence. The threshold comes from the
+  ingestion job snapshot. Pages whose fallback text still fails the gate stay
+  `failed`; confidence alone never marks a page ready.
 
 Docling model files live in the `docling-cache` volume. Deleting that volume
 forces a fresh download on the next ingestion; the `sources` volume must be kept
 with the database because the two are backed up and restored together.
+
+## Runtime ingestion settings
+
+Open **Settings → Ingestion** to edit three non-secret ingestion options without
+touching `.env` or restarting the stack:
+
+| Setting | `system_config` key | Default | Constraint |
+|---|---|---|---|
+| Formula enrichment | `settings.ingestion.formula_enrichment` | `true` | boolean |
+| LlamaParse fallback enabled | `settings.ingestion.llamaparse_fallback_enabled` | `true` | boolean |
+| Quality threshold | `settings.ingestion.quality_threshold` | `0.5` | `0.0`–`1.0` |
+
+The page shows the effective, code-default, and reset values plus the source:
+`Database override`, `Environment`, or `Code default`. **Save** validates and
+writes all three values atomically. **Reset** deletes the database overrides and
+restores the environment value, or the code default when the environment does
+not define one. API writes require a session and CSRF; invalid input changes
+nothing and returns `settings.invalid` with per-field codes. An invalid stored
+override is ignored with a warning and falls back to the next source.
+
+The worker resolves the effective values when an ingestion job starts, snapshots
+them into `jobs.payload.settings_snapshot`, and passes them to the converter,
+the quality gate, and the LlamaParse client. A saved change applies to the next
+job without a restart; an in-flight or retried job keeps its captured snapshot.
+
+Compose forwards the environment defaults to both `study` and `worker` so the
+API's reported reset values and the worker's behavior cannot diverge:
+
+```text
+ATLAS_DOCLING_FORMULA_ENRICHMENT=true
+ATLAS_INGESTION_QUALITY_THRESHOLD=0.5
+ATLAS_LLAMAPARSE_FALLBACK_ENABLED=true
+```
+
+Secrets, database credentials, API keys, provider URLs, ports, image digests,
+and model assignments are never exposed or edited by this API or page. Model
+assignments remain doctor-owned.
 
 ## Secrets and permissions
 
@@ -310,8 +350,9 @@ The Playwright smoke test starts `scripts/e2e_server.py`, which launches a
 disposable PostgreSQL container, applies the real migrations, starts the real
 worker, and serves the built SPA on `127.0.0.1:8010`. Gateway and router point at
 a closed port on purpose; the smoke test asserts API, database, and worker
-health, login, session persistence, `/system`, and logout. It uses the password
-`atlas-e2e-password` unless `ATLAS_E2E_PASSWORD` is set.
+health, login, session persistence, `/system`, ingestion-settings save/reload/
+reset, source citation fidelity across a language switch, and logout. It uses
+the password `atlas-e2e-password` unless `ATLAS_E2E_PASSWORD` is set.
 
 ## Pinning and updates
 

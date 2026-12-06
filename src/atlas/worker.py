@@ -24,6 +24,10 @@ from atlas.ingestion import IngestionService
 from atlas.llamaparse import LlamaParseClient
 from atlas.logging import configure_logging
 from atlas.models import Job, WorkerHeartbeat
+from atlas.runtime_settings import (
+    IngestionRuntimeSettings,
+    resolve_ingestion_settings,
+)
 
 logger = logging.getLogger("atlas.worker")
 
@@ -177,13 +181,45 @@ class Worker:
         await asyncio.sleep(0)
 
     async def _handle_source_ingest(self, job: Job) -> None:
+        runtime = await self._runtime_settings_for(job)
+        converter = self.converter or DoclingConverter(
+            self.settings,
+            formula_enrichment=runtime.formula_enrichment,
+        )
+        llamaparse = self.llamaparse or LlamaParseClient(
+            self.settings,
+            fallback_enabled=runtime.llamaparse_fallback_enabled,
+        )
         service = IngestionService(
             self.settings,
             self.db,
-            converter=self.converter,
-            llamaparse=self.llamaparse,
+            converter=converter,
+            llamaparse=llamaparse,
+            runtime_settings=runtime,
         )
         await service.process(job)
+
+    async def _runtime_settings_for(self, job: Job) -> IngestionRuntimeSettings:
+        captured = IngestionRuntimeSettings.from_snapshot(
+            (job.payload or {}).get("settings_snapshot")
+        )
+        if captured is not None:
+            return captured
+
+        async with self.db.session() as session:
+            resolved = await resolve_ingestion_settings(session, self.settings)
+            runtime = resolved.runtime
+            stored = await session.get(Job, job.id)
+            if stored is not None:
+                payload = dict(stored.payload or {})
+                payload["settings_snapshot"] = runtime.as_snapshot()
+                stored.payload = payload
+                await session.commit()
+        job.payload = {
+            **(job.payload or {}),
+            "settings_snapshot": runtime.as_snapshot(),
+        }
+        return runtime
 
 
 def _default_worker_id() -> str:

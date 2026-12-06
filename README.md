@@ -103,18 +103,36 @@ duplicate.
 
 A durable `source.ingest` job converts the file with Docling into page-level
 Markdown, text, tables, formulas, page numbers, and normalized bounding boxes.
-Formula enrichment is enabled by default; set
-`ATLAS_DOCLING_FORMULA_ENRICHMENT=false` on a low-power host. The job card shows
-progress, the current stage, attempts, and the error message;
+The job card shows progress, the current stage, attempts, and the error message;
 **Reingest** retries from the stored file without a new upload. Replacing a
 source with different bytes creates the next version and keeps the previous
 version readable for old citations. Archiving hides a source from the list.
 
+Open **Settings → Ingestion** to change formula enrichment, the LlamaParse
+fallback flag, and the quality threshold without editing `.env` or restarting
+the stack. Each setting shows its effective value, code default, reset value,
+and source (`Database override`, `Environment`, or `Code default`). **Save**
+writes all three values atomically; **Reset** deletes the database overrides and
+restores the environment value, or the code default when no environment value
+is set. A saved change applies to the next ingestion job, while a running or
+retried job keeps the snapshot captured when it started. Secrets, credentials,
+provider URLs, ports, API keys, image digests, and model assignments are never
+shown or edited here.
+
+The three environment defaults are forwarded to both `study` and `worker`:
+
+```text
+ATLAS_DOCLING_FORMULA_ENRICHMENT=true
+ATLAS_INGESTION_QUALITY_THRESHOLD=0.5
+ATLAS_LLAMAPARSE_FALLBACK_ENABLED=true
+```
+
 Each page passes a local quality gate using text length, language detection,
-and Docling's page confidence. When a page fails and
-`LLAMA_CLOUD_API_KEY` is set, **course** pages are retried through LlamaParse and
-the engine is stored per page. `personal` and `restricted` pages always stay
-local. The viewer highlights a citation box; links such as
+and Docling's page confidence. The threshold comes from the job snapshot. When a
+page fails and `LLAMA_CLOUD_API_KEY` is set and the fallback flag is enabled,
+**course** pages are retried through LlamaParse and the engine is stored per
+page. `personal` and `restricted` pages always stay local. The viewer highlights
+a citation box; links such as
 `/sources/<id>?page=2&bbox=0.1,0.2,0.6,0.3` open the exact page and box, and a
 `quote` parameter locates the matching block when no box is supplied.
 
@@ -252,8 +270,9 @@ make e2e           # build SPA + Playwright login smoke test
 `pgvector/pgvector:pg17` through testcontainers and applies the same Alembic
 migrations used in production. The Playwright smoke test starts its own
 disposable PostgreSQL container and the real FastAPI app, then verifies login,
-the protected shell, `/system` health cards, session persistence on reload, and
-logout.
+the protected shell, `/system` health cards, session persistence on reload,
+ingestion-settings save/reload/reset, source citation fidelity across a language
+switch, and logout.
 
 ## API and security
 
@@ -266,6 +285,9 @@ logout.
 - `GET /api/system/doctor` — last model doctor run and pinned configuration.
 - `POST /api/system/doctor` — run the model doctor (CSRF required).
 - `GET /api/system/jobs` — recent jobs with progress, stage, attempts, and errors.
+- `GET /api/settings` — allowlisted ingestion settings with effective, code default, reset value, source, and constraints.
+- `PUT /api/settings/ingestion` — save all three ingestion values atomically (CSRF required).
+- `DELETE /api/settings/ingestion` — remove the database overrides and restore environment or code values (CSRF required).
 - `GET /api/sources` — latest source version per document; `include_archived=true` also shows archived sources.
 - `POST /api/sources` — multipart upload with `file`, `title`, `course`, `kind`, and `sensitivity`.
 - `GET /api/sources/{id}` — source metadata, job state, and pages.

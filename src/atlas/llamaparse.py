@@ -40,14 +40,24 @@ class LlamaParseClient:
         settings: Settings,
         *,
         transport: httpx.AsyncBaseTransport | None = None,
+        fallback_enabled: bool | None = None,
     ) -> None:
         self.settings = settings
         self.transport = transport
+        self.fallback_enabled = (
+            settings.llamaparse_fallback_enabled if fallback_enabled is None else fallback_enabled
+        )
+
+    @property
+    def key_configured(self) -> bool:
+        key = self.settings.llama_cloud_api_key
+        return key is not None and bool(key.get_secret_value().strip())
 
     @property
     def configured(self) -> bool:
-        key = self.settings.llama_cloud_api_key
-        return key is not None and bool(key.get_secret_value().strip())
+        """Fallback needs both an API key and the runtime enable flag."""
+
+        return self.key_configured and self.fallback_enabled
 
     async def parse_pages(
         self,
@@ -58,7 +68,7 @@ class LlamaParseClient:
         media_type: str | None = None,
     ) -> dict[int, FallbackPage]:
         if not self.configured:
-            raise LlamaParseNotConfigured("LlamaParse is not configured.")
+            raise LlamaParseNotConfigured("LlamaParse fallback is disabled or not configured.")
         if not page_numbers:
             return {}
 

@@ -16,6 +16,7 @@ from atlas.db import Database
 from atlas.llamaparse import FallbackPage, LlamaParseClient
 from atlas.models import Job, Source, SourcePage, utcnow
 from atlas.quality import assess_page
+from atlas.runtime_settings import IngestionRuntimeSettings
 from atlas.storage import SourceStorage
 
 logger = logging.getLogger("atlas.ingestion")
@@ -41,12 +42,14 @@ class IngestionService:
         converter: DoclingConverter | None = None,
         llamaparse: LlamaParseClient | None = None,
         storage: SourceStorage | None = None,
+        runtime_settings: IngestionRuntimeSettings | None = None,
     ) -> None:
         self.settings = settings
         self.db = db
         self.converter = converter or DoclingConverter(settings)
         self.llamaparse = llamaparse or LlamaParseClient(settings)
         self.storage = storage or SourceStorage(settings.source_dir)
+        self.runtime_settings = runtime_settings or IngestionRuntimeSettings.from_settings(settings)
 
     async def process(self, job: Job) -> None:
         source_id = self._source_id(job)
@@ -128,7 +131,7 @@ class IngestionService:
         score, status, language = assess_page(
             page.text,
             min_chars=self.settings.ingestion_min_page_chars,
-            threshold=self.settings.ingestion_quality_threshold,
+            threshold=self.runtime_settings.quality_threshold,
             scan_confidence=page.scan_confidence,
         )
         page.quality_score = score
@@ -137,7 +140,12 @@ class IngestionService:
 
     async def _apply_fallback(self, job: Job, source: Source, document: ConvertedDocument) -> None:
         failed = [page.page_number for page in document.pages if page.quality_status == "failed"]
-        if not failed or source.sensitivity != "course" or not self.llamaparse.configured:
+        if (
+            not failed
+            or source.sensitivity != "course"
+            or not self.runtime_settings.llamaparse_fallback_enabled
+            or not self.llamaparse.configured
+        ):
             return
         await self._set_job(job.id, 70, "fallback")
         try:

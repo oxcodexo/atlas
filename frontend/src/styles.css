@@ -696,6 +696,32 @@ select:focus {
   font-size: 0.9rem;
 }
 
+.ingestion-form {
+  display: grid;
+  gap: 1rem;
+}
+
+.setting-row {
+  display: grid;
+  gap: 0.55rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--line);
+}
+
+.setting-row .muted {
+  margin-bottom: 0;
+  font-size: 0.82rem;
+}
+
+.settings-meta {
+  max-width: 34rem;
+  margin-top: 0.25rem;
+}
+
+.settings-meta dd {
+  text-align: left;
+}
+
 .job-heading {
   display: flex;
   align-items: center;

@@ -86,6 +86,7 @@ class Settings(BaseSettings):
     ingestion_max_attempts: int = 3
 
     docling_formula_enrichment: bool = True
+    llamaparse_fallback_enabled: bool = True
 
     llama_cloud_api_key: SecretStr | None = Field(
         default=None,

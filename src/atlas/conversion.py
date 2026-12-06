@@ -60,8 +60,18 @@ class ConvertedDocument:
 class DoclingConverter:
     """Converts PDF, DOCX, PPTX, and image files locally with Docling."""
 
-    def __init__(self, settings: Settings) -> None:
+    def __init__(
+        self,
+        settings: Settings,
+        *,
+        formula_enrichment: bool | None = None,
+    ) -> None:
         self.settings = settings
+        self.formula_enrichment = (
+            settings.docling_formula_enrichment
+            if formula_enrichment is None
+            else formula_enrichment
+        )
         self._converter: Any | None = None
 
     async def convert(
@@ -80,7 +90,7 @@ class DoclingConverter:
         pipeline_options = PdfPipelineOptions()
         pipeline_options.do_ocr = True
         pipeline_options.do_table_structure = True
-        pipeline_options.do_formula_enrichment = self.settings.docling_formula_enrichment
+        pipeline_options.do_formula_enrichment = self.formula_enrichment
         pipeline_options.generate_page_images = False
         self._converter = DocumentConverter(
             format_options={

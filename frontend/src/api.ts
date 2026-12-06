@@ -347,3 +347,51 @@ export async function archiveSource(sourceId: string): Promise<Source> {
     method: "POST",
   });
 }
+
+export type SettingSource = "database" | "environment" | "default";
+export type SettingConstraints =
+  | { type: "boolean" }
+  | { type: "number"; minimum: number; maximum: number };
+
+export interface RuntimeSetting<T extends boolean | number> {
+  effective: T;
+  default: T;
+  reset_value: T;
+  source: SettingSource;
+  constraints: SettingConstraints;
+}
+
+export interface IngestionSettings {
+  formula_enrichment: RuntimeSetting<boolean>;
+  llamaparse_fallback_enabled: RuntimeSetting<boolean>;
+  quality_threshold: RuntimeSetting<number>;
+}
+
+export interface SettingsSnapshot {
+  ingestion: IngestionSettings;
+}
+
+export interface IngestionSettingsUpdate {
+  formula_enrichment: boolean;
+  llamaparse_fallback_enabled: boolean;
+  quality_threshold: number;
+}
+
+export async function getSettings(): Promise<SettingsSnapshot> {
+  return request<SettingsSnapshot>("/api/settings");
+}
+
+export async function saveIngestionSettings(
+  values: IngestionSettingsUpdate,
+): Promise<SettingsSnapshot> {
+  return request<SettingsSnapshot>("/api/settings/ingestion", {
+    method: "PUT",
+    body: JSON.stringify(values),
+  });
+}
+
+export async function resetIngestionSettings(): Promise<SettingsSnapshot> {
+  return request<SettingsSnapshot>("/api/settings/ingestion", {
+    method: "DELETE",
+  });
+}
