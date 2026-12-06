@@ -10,8 +10,9 @@ import {
   type HealthSnapshot,
   type ServiceHealth,
 } from "../api";
+import { TechnicalDetails } from "../components/TechnicalDetails";
 import { translateApiError, translateCode } from "../errors";
-import { formatDate } from "../format";
+import { formatDate, formatNumber } from "../format";
 import { hasTranslation } from "../i18n";
 
 const SERVICE_ORDER = ["api", "database", "worker", "gateway", "router"];
@@ -189,7 +190,10 @@ export function SystemPage() {
                     <dd>{doctor.pinned.embedding_model}</dd>
                     <dt>{t("system.pinnedDimension")}</dt>
                     <dd data-testid="pinned-dimension">
-                      {doctor.pinned.embedding_dimension}
+                      {formatNumber(
+                        doctor.pinned.embedding_dimension,
+                        i18n.language,
+                      )}
                     </dd>
                     <dt>{t("system.pinnedAt")}</dt>
                     <dd>
@@ -205,10 +209,16 @@ export function SystemPage() {
                 <h2>{t("system.summary")}</h2>
                 <p className="muted">
                   {t("system.checksPassed", {
-                    passed: doctor.run.checks.filter(
-                      (check) => check.status === "pass",
-                    ).length,
-                    total: doctor.run.checks.length,
+                    passed: formatNumber(
+                      doctor.run.checks.filter(
+                        (check) => check.status === "pass",
+                      ).length,
+                      i18n.language,
+                    ),
+                    total: formatNumber(
+                      doctor.run.checks.length,
+                      i18n.language,
+                    ),
                   })}
                 </p>
                 {doctor.run.checks.some((check) => check.status === "fail") ? (
@@ -260,13 +270,13 @@ function ServiceCard({
         {service?.latency_ms !== undefined ? (
           <>
             <dt>{t("system.latency")}</dt>
-            <dd>{service.latency_ms} ms</dd>
+            <dd>{formatNumber(service.latency_ms, i18n.language)} ms</dd>
           </>
         ) : null}
         {service?.http_status !== undefined ? (
           <>
             <dt>{t("system.http")}</dt>
-            <dd>{service.http_status}</dd>
+            <dd>{formatNumber(service.http_status, i18n.language)}</dd>
           </>
         ) : null}
         {service?.migration !== undefined ? (
@@ -293,7 +303,7 @@ function ServiceCard({
 }
 
 function DoctorCheckCard({ check }: { check: DoctorCheck }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const statusClass = check.status === "pass" ? "pass" : "fail";
   const message = check.blocked
     ? check.code && hasTranslation(check.code)
@@ -320,6 +330,9 @@ function DoctorCheckCard({ check }: { check: DoctorCheck }) {
         </span>
       </div>
       <p>{message}</p>
+      {check.technical_detail ? (
+        <TechnicalDetails>{check.technical_detail}</TechnicalDetails>
+      ) : null}
       <dl className="service-meta">
         {check.model ? (
           <>
@@ -328,11 +341,11 @@ function DoctorCheckCard({ check }: { check: DoctorCheck }) {
           </>
         ) : null}
         <dt>{t("system.latency")}</dt>
-        <dd>{check.latency_ms} ms</dd>
-        {check.dimension !== null ? (
+        <dd>{formatNumber(check.latency_ms, i18n.language)} ms</dd>
+        {check.dimension !== null && check.dimension !== undefined ? (
           <>
             <dt>{t("system.dimension")}</dt>
-            <dd>{check.dimension}</dd>
+            <dd>{formatNumber(check.dimension, i18n.language)}</dd>
           </>
         ) : null}
         {check.code ? (

@@ -52,6 +52,7 @@ class CheckResult:
     code: str | None = None
     params: dict[str, Any] = field(default_factory=dict)
     blocked: bool = False
+    technical_detail: str | None = None
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -64,6 +65,7 @@ class CheckResult:
             "code": self.code,
             "params": self.params,
             "blocked": self.blocked,
+            "technical_detail": self.technical_detail,
         }
 
 
@@ -177,12 +179,10 @@ class ModelDoctor:
                 "chat_failed",
                 "The chat call failed "
                 f"(HTTP {response.status_code}). Check ATLAS_CHAT_MODEL and the "
-                f"providers configured in 9Router. Detail: {self._error_detail(response)}",
+                "providers configured in 9Router.",
                 started,
-                params={
-                    "http_status": response.status_code,
-                    "detail": self._error_detail(response),
-                },
+                params={"http_status": response.status_code},
+                technical_detail=self._error_detail(response),
             )
 
         message = self._first_message(body)
@@ -256,12 +256,10 @@ class ModelDoctor:
                 "tool_failed",
                 "The tool call failed "
                 f"(HTTP {response.status_code}). Check ATLAS_CHAT_MODEL and the "
-                f"provider in 9Router. Detail: {self._error_detail(response)}",
+                "provider in 9Router.",
                 started,
-                params={
-                    "http_status": response.status_code,
-                    "detail": self._error_detail(response),
-                },
+                params={"http_status": response.status_code},
+                technical_detail=self._error_detail(response),
             )
 
         message = self._first_message(body)
@@ -365,26 +363,20 @@ class ModelDoctor:
                 "json_unsupported",
                 "9Router or the model rejected the strict JSON format "
                 f"(HTTP {response.status_code}). Choose a model compatible with "
-                "`response_format` json_schema. Detail: "
-                f"{self._error_detail(response)}",
+                "`response_format` json_schema.",
                 started,
-                params={
-                    "http_status": response.status_code,
-                    "detail": self._error_detail(response),
-                },
+                params={"http_status": response.status_code},
+                technical_detail=self._error_detail(response),
             )
         if response.status_code >= 400:
             return self._failure(
                 "json",
                 model,
                 "json_failed",
-                f"The JSON call failed (HTTP {response.status_code}). Detail: "
-                f"{self._error_detail(response)}",
+                f"The JSON call failed (HTTP {response.status_code}).",
                 started,
-                params={
-                    "http_status": response.status_code,
-                    "detail": self._error_detail(response),
-                },
+                params={"http_status": response.status_code},
+                technical_detail=self._error_detail(response),
             )
 
         message = self._first_message(body)
@@ -453,13 +445,10 @@ class ModelDoctor:
                 "embedding_failed",
                 "The embeddings call failed "
                 f"(HTTP {response.status_code}). Check ATLAS_EMBEDDING_MODEL and the "
-                f"embedding provider in 9Router. Detail: "
-                f"{self._error_detail(response)}",
+                "embedding provider in 9Router.",
                 started,
-                params={
-                    "http_status": response.status_code,
-                    "detail": self._error_detail(response),
-                },
+                params={"http_status": response.status_code},
+                technical_detail=self._error_detail(response),
             )
 
         data = body.get("data") if body is not None else None
@@ -654,6 +643,7 @@ class ModelDoctor:
         *,
         dimension: int | None = None,
         params: dict[str, Any] | None = None,
+        technical_detail: str | None = None,
     ) -> CheckResult:
         return CheckResult(
             key=key,
@@ -664,6 +654,7 @@ class ModelDoctor:
             dimension=dimension,
             code=code,
             params=params or {},
+            technical_detail=technical_detail,
         )
 
     def _failure(
@@ -676,6 +667,7 @@ class ModelDoctor:
         *,
         dimension: int | None = None,
         params: dict[str, Any] | None = None,
+        technical_detail: str | None = None,
     ) -> CheckResult:
         return CheckResult(
             key=key,
@@ -686,6 +678,7 @@ class ModelDoctor:
             dimension=dimension,
             code=code,
             params=params or {},
+            technical_detail=technical_detail,
         )
 
     def _blocked(

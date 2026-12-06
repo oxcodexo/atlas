@@ -33,6 +33,7 @@ async def test_doctor_passes_every_check_and_pins_models_and_dimension(
         assert check["code"].startswith("doctor.")
         assert check["params"] == {} or isinstance(check["params"], dict)
         assert check["blocked"] is False
+        assert check["technical_detail"] is None
         assert check["model"]
         assert check["latency_ms"] >= 0
 
@@ -160,9 +161,10 @@ async def test_doctor_reports_a_chat_http_failure(
     checks = _checks(body)
     assert checks["chat"]["status"] == "fail"
     assert checks["chat"]["code"] == "chat_failed"
-    assert checks["chat"]["params"]["http_status"] == 500
+    assert checks["chat"]["params"] == {"http_status": 500}
     assert "HTTP 500" in checks["chat"]["message"]
-    assert "erreur simulée" in checks["chat"]["message"]
+    assert "erreur simulée" not in checks["chat"]["message"]
+    assert "erreur simulée" in checks["chat"]["technical_detail"]
     assert checks["chat"]["blocked"] is False
     assert checks["tool_call"]["status"] == "pass"
     assert checks["json"]["status"] == "pass"
@@ -180,8 +182,9 @@ async def test_doctor_reports_a_tool_call_http_failure(
     checks = _checks(body)
     assert checks["tool_call"]["status"] == "fail"
     assert checks["tool_call"]["code"] == "tool_failed"
-    assert checks["tool_call"]["params"]["http_status"] == 503
+    assert checks["tool_call"]["params"] == {"http_status": 503}
     assert "HTTP 503" in checks["tool_call"]["message"]
+    assert checks["tool_call"]["technical_detail"]
     assert checks["json"]["status"] == "pass"
     assert body["pinned"] is None
 
@@ -195,8 +198,9 @@ async def test_doctor_reports_a_json_http_failure(
     checks = _checks(body)
     assert checks["json"]["status"] == "fail"
     assert checks["json"]["code"] == "json_failed"
-    assert checks["json"]["params"]["http_status"] == 500
+    assert checks["json"]["params"] == {"http_status": 500}
     assert "HTTP 500" in checks["json"]["message"]
+    assert checks["json"]["technical_detail"]
     assert checks["embedding"]["status"] == "pass"
     assert body["pinned"] is None
 
@@ -210,8 +214,9 @@ async def test_doctor_reports_an_embedding_http_failure(
     checks = _checks(body)
     assert checks["embedding"]["status"] == "fail"
     assert checks["embedding"]["code"] == "embedding_failed"
-    assert checks["embedding"]["params"]["http_status"] == 502
+    assert checks["embedding"]["params"] == {"http_status": 502}
     assert "HTTP 502" in checks["embedding"]["message"]
+    assert checks["embedding"]["technical_detail"]
     assert checks["dimension"]["status"] == "fail"
     assert checks["dimension"]["code"] == "dimension_unverified"
     assert body["pinned"] is None
@@ -289,9 +294,10 @@ async def test_doctor_reports_unsupported_strict_json(
     checks = _checks(body)
     assert checks["json"]["status"] == "fail"
     assert checks["json"]["code"] == "json_unsupported"
-    assert checks["json"]["params"]["http_status"] == 400
+    assert checks["json"]["params"] == {"http_status": 400}
     assert "HTTP 400" in checks["json"]["message"]
     assert "json_schema" in checks["json"]["message"]
+    assert checks["json"]["technical_detail"]
     assert body["pinned"] is None
 
 

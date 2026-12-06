@@ -31,8 +31,9 @@ export interface DoctorCheck {
   latency_ms: number;
   dimension: number | null;
   code: string | null;
-  params: Record<string, unknown>;
-  blocked: boolean;
+  params?: Record<string, unknown>;
+  blocked?: boolean;
+  technical_detail?: string | null;
 }
 
 export interface DoctorRun {

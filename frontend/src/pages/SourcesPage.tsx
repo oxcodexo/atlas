@@ -12,8 +12,9 @@ import {
   type SourceKind,
   type SourceSensitivity,
 } from "../api";
+import { TechnicalDetails } from "../components/TechnicalDetails";
 import { translateApiError } from "../errors";
-import { formatBytes } from "../format";
+import { formatBytes, formatNumber } from "../format";
 import {
   COURSE_CODES,
   KINDS,
@@ -272,7 +273,9 @@ function SourceCard({
               {statusLabel(t, source.status)}
             </span>
             {source.version > 1 ? (
-              <span className="badge neutral">v{source.version}</span>
+              <span className="badge neutral">
+                v{formatNumber(source.version, i18n.language)}
+              </span>
             ) : null}
           </div>
           <p className="muted source-meta">
@@ -282,7 +285,10 @@ function SourceCard({
             {" · "}
             {formatBytes(source.size_bytes, i18n.language, t)}
             {source.page_count !== null
-              ? ` · ${t("sources.pageCount", { count: source.page_count })}`
+              ? ` · ${t("sources.pageCount", {
+                  count: source.page_count,
+                  formatted: formatNumber(source.page_count, i18n.language),
+                })}`
               : ""}
           </p>
           <p className="muted source-file">
@@ -314,7 +320,7 @@ function SourceCard({
           <span className="muted job-caption">
             {t("sources.job", {
               status: jobStatusLabel(t, job.status),
-              progress: job.progress,
+              progress: formatNumber(job.progress, i18n.language),
             })}
             {job.stage ? ` · ${stageLabel(t, job.stage)}` : ""}
             {job.status === "queued" && job.last_error
@@ -322,12 +328,7 @@ function SourceCard({
               : ""}
           </span>
           {job.last_error ? (
-            <details className="technical-details">
-              <summary>{t("sources.technicalDetails")}</summary>
-              <p className="job-error" role="status">
-                {job.last_error}
-              </p>
-            </details>
+            <TechnicalDetails>{job.last_error}</TechnicalDetails>
           ) : null}
         </div>
       ) : null}

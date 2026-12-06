@@ -137,6 +137,8 @@ def _print_doctor_result(result: dict[str, Any]) -> None:
         status = "PASS" if check["status"] == "pass" else "FAIL"
         print(f"[{status}] {label} ({check['model']}) — {check['latency_ms']} ms")
         print(f"         {check['message']}")
+        if check.get("technical_detail"):
+            print(f"         Detail: {check['technical_detail']}")
 
     pinned = result.get("pinned")
     if pinned is None:

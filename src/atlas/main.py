@@ -117,6 +117,9 @@ def _register_error_handlers(app: FastAPI) -> None:
         request: Request, exc: StarletteHTTPException
     ) -> JSONResponse | FileResponse:
         if request.url.path.startswith("/api/"):
+            details: dict[str, Any] = {"status_code": exc.status_code}
+            if exc.detail is not None:
+                details["detail"] = jsonable_encoder(exc.detail)
             return JSONResponse(
                 {
                     "error": {
@@ -124,7 +127,7 @@ def _register_error_handlers(app: FastAPI) -> None:
                         "message": "The requested resource was not found."
                         if exc.status_code == 404
                         else "The request failed.",
-                        "details": {"status_code": exc.status_code},
+                        "details": details,
                     }
                 },
                 status_code=exc.status_code,

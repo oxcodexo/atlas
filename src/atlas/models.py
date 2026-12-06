@@ -24,6 +24,8 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
+from atlas.language import DEFAULT_LANGUAGE
+
 
 def utcnow() -> datetime:
     return datetime.now(UTC)
@@ -41,7 +43,10 @@ class User(Base):
     username: Mapped[str] = mapped_column(String(64), unique=True, index=True)
     password_hash: Mapped[str] = mapped_column(String(255))
     language: Mapped[str] = mapped_column(
-        String(2), default="en", server_default="en", nullable=False
+        String(2),
+        default=DEFAULT_LANGUAGE,
+        server_default=DEFAULT_LANGUAGE,
+        nullable=False,
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, server_default=func.now()

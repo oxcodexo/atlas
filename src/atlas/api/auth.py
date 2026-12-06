@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from typing import Annotated, Literal
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, Field
@@ -18,6 +18,7 @@ from atlas.api.deps import (
     require_session_csrf,
 )
 from atlas.config import Settings
+from atlas.language import UserLanguage
 from atlas.models import AuthSession
 from atlas.security import Security
 
@@ -36,11 +37,11 @@ class LoginRequest(BaseModel):
 class UserResponse(BaseModel):
     id: int
     username: str
-    language: str
+    language: UserLanguage
 
 
 class LanguageUpdate(BaseModel):
-    language: Literal["en", "fr"]
+    language: UserLanguage
 
 
 class SessionResponse(BaseModel):

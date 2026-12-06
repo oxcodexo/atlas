@@ -11,6 +11,7 @@ from sqlalchemy.orm import selectinload
 
 from atlas.config import Settings
 from atlas.errors import InvalidCredentialsError, RateLimitedError
+from atlas.language import UserLanguage
 from atlas.models import AuthSession, LoginAttempt, User
 from atlas.security import Security
 
@@ -48,7 +49,7 @@ async def ensure_admin_user(
     return user
 
 
-async def update_user_language(db: AsyncSession, user: User, language: str) -> User:
+async def update_user_language(db: AsyncSession, user: User, language: UserLanguage) -> User:
     user.language = language
     await db.commit()
     await db.refresh(user)

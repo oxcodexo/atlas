@@ -1,7 +1,10 @@
 import type { TFunction } from "i18next";
 
 import { ApiError } from "./api";
-import { hasTranslation } from "./i18n";
+import { formatNumber } from "./format";
+import i18n, { hasTranslation } from "./i18n";
+
+const UNRESOLVED_INTERPOLATION = /\{\{\s*[\w.-]+\s*\}\}/;
 
 function interpolationParams(details: Record<string, unknown>): Record<string, unknown> {
   const params = { ...details };
@@ -14,17 +17,40 @@ function interpolationParams(details: Record<string, unknown>): Record<string, u
   return params;
 }
 
+function localeParams(params: Record<string, unknown>): Record<string, unknown> {
+  const localized: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(params)) {
+    localized[key] =
+      typeof value === "number" ? formatNumber(value, i18n.language) : value;
+  }
+  return localized;
+}
+
+function renderCode(
+  code: string,
+  params: Record<string, unknown>,
+  t: TFunction,
+): string | null {
+  if (!hasTranslation(code)) {
+    return null;
+  }
+  const translated = t(code, localeParams(params));
+  if (typeof translated !== "string" || UNRESOLVED_INTERPOLATION.test(translated)) {
+    return null;
+  }
+  return translated;
+}
+
 export function translateCode(
   code: string | null | undefined,
-  params: Record<string, unknown>,
+  params: Record<string, unknown> | null | undefined,
   fallback: string,
   t: TFunction,
 ): string {
-  if (!code || !hasTranslation(code)) {
+  if (!code) {
     return fallback;
   }
-  const translated = t(code, params);
-  return typeof translated === "string" ? translated : fallback;
+  return renderCode(code, params ?? {}, t) ?? fallback;
 }
 
 export function translateApiError(
@@ -35,11 +61,13 @@ export function translateApiError(
   if (!(error instanceof ApiError)) {
     return t(fallbackKey);
   }
-  if (hasTranslation(error.code)) {
-    const translated = t(error.code, interpolationParams(error.details));
-    if (typeof translated === "string") {
-      return translated;
-    }
+  const translated = renderCode(
+    error.code,
+    interpolationParams(error.details),
+    t,
+  );
+  if (translated !== null) {
+    return translated;
   }
   return error.message || t("errors.requestFailed");
 }

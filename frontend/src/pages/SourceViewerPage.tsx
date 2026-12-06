@@ -11,11 +11,13 @@ import {
   type SourceBlock,
   type SourcePage,
 } from "../api";
+import { TechnicalDetails } from "../components/TechnicalDetails";
 import { translateApiError } from "../errors";
-import { formatDate } from "../format";
+import { formatDate, formatNumber } from "../format";
 import {
   SOURCE_STATUS_CLASS,
   blockKindLabel,
+  courseDescription,
   engineLabel,
   isSourceInFlight,
   jobStatusLabel,
@@ -247,13 +249,17 @@ export function SourceViewerPage() {
         <div>
           <p className="eyebrow">
             <Link to="/sources">{t("sources.title")}</Link> /{" "}
-            {source.course.toUpperCase()}
+            {courseDescription(t, source.course)}
           </p>
           <h1>{source.title}</h1>
           <p className="muted">
-            {source.filename} · v{source.version} ·{" "}
+            {source.filename} · v
+            {formatNumber(source.version, i18n.language)} ·{" "}
             {source.page_count !== null
-              ? t("sources.pageCount", { count: source.page_count })
+              ? t("sources.pageCount", {
+                  count: source.page_count,
+                  formatted: formatNumber(source.page_count, i18n.language),
+                })
               : t("viewer.pagesUnknown")}{" "}
             ·{" "}
             <span className={`badge ${SOURCE_STATUS_CLASS[source.status]}`}>
@@ -310,7 +316,8 @@ export function SourceViewerPage() {
                     : "pending"
               }`}
             >
-              {jobStatusLabel(t, job.status)} · {job.progress}%
+              {jobStatusLabel(t, job.status)} ·{" "}
+              {formatNumber(job.progress, i18n.language)}%
             </span>
           </div>
           <div className="job-progress" aria-hidden="true">
@@ -318,8 +325,8 @@ export function SourceViewerPage() {
           </div>
           <p className="muted job-caption">
             {t("viewer.attempt", {
-              attempts: job.attempts,
-              max: job.max_attempts,
+              attempts: formatNumber(job.attempts, i18n.language),
+              max: formatNumber(job.max_attempts, i18n.language),
             })}
             {job.stage ? ` · ${stageLabel(t, job.stage)}` : ""}
             {job.finished_at
@@ -329,12 +336,7 @@ export function SourceViewerPage() {
               : ""}
           </p>
           {job.last_error ? (
-            <details className="technical-details">
-              <summary>{t("sources.technicalDetails")}</summary>
-              <p className="job-error" role="status">
-                {job.last_error}
-              </p>
-            </details>
+            <TechnicalDetails>{job.last_error}</TechnicalDetails>
           ) : null}
         </article>
       ) : null}
@@ -357,7 +359,11 @@ export function SourceViewerPage() {
                   }
                   onClick={() => selectPage(page.page_number)}
                 >
-                  <span>{t("viewer.pageButton", { number: page.page_number })}</span>
+                  <span>
+                    {t("viewer.pageButton", {
+                      number: formatNumber(page.page_number, i18n.language),
+                    })}
+                  </span>
                   <span className="badge neutral">
                     {engineLabel(t, page.engine)}
                   </span>
@@ -381,11 +387,21 @@ export function SourceViewerPage() {
             <>
               <article className="panel">
                 <div className="viewer-heading">
-                  <h2>{t("viewer.pageButton", { number: selectedPage.page_number })}</h2>
+                  <h2>
+                    {t("viewer.pageButton", {
+                      number: formatNumber(
+                        selectedPage.page_number,
+                        i18n.language,
+                      ),
+                    })}
+                  </h2>
                   <span className="muted">
                     {engineLabel(t, selectedPage.engine)} ·{" "}
                     {t("viewer.quality", {
-                      percent: Math.round(selectedPage.quality_score * 100),
+                      percent: formatNumber(
+                        Math.round(selectedPage.quality_score * 100),
+                        i18n.language,
+                      ),
                     })}
                     {selectedPage.language
                       ? ` · ${selectedPage.language.toUpperCase()}`

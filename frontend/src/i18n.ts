@@ -14,10 +14,6 @@ const LANGUAGE_STORAGE: Record<string, Language> = {
   "fr-FR": "fr",
 };
 
-export function isSupportedLanguage(value: string): value is Language {
-  return value === "en" || value === "fr";
-}
-
 export function hasTranslation(key: string): boolean {
   return i18n.exists(key);
 }
