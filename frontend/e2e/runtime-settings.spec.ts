@@ -1,6 +1,14 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Locator } from "@playwright/test";
 
 const password = process.env.ATLAS_E2E_PASSWORD ?? "atlas-e2e-password";
+
+async function expectChecked(locator: Locator, checked: boolean): Promise<void> {
+  if (checked) {
+    await expect(locator).toBeChecked();
+  } else {
+    await expect(locator).not.toBeChecked();
+  }
+}
 
 test("ingestion settings save, persist after reload, and reset", async ({ page }) => {
   await page.goto("/login");
@@ -17,54 +25,60 @@ test("ingestion settings save, persist after reload, and reset", async ({ page }
   const threshold = page.getByTestId("ingestion-quality-threshold");
   const formula = page.getByTestId("ingestion-formula-enrichment");
   const fallback = page.getByTestId("ingestion-llamaparse-fallback-enabled");
+  const source = page.getByTestId("ingestion-source-quality_threshold");
   const save = page.getByTestId("ingestion-save");
   const reset = page.getByTestId("ingestion-reset");
 
-  await expect(threshold).toHaveValue("0.5");
-  await expect(formula).toBeChecked();
-  await expect(fallback).toBeChecked();
-  await expect(page.getByTestId("ingestion-source-quality_threshold")).toHaveText(
-    "Code default",
-  );
+  // The e2e stack may inherit the three environment defaults, so capture the
+  // starting state instead of assuming code defaults.
+  await expect(threshold).not.toHaveValue("");
+  const initialThreshold = await threshold.inputValue();
+  const initialFormula = await formula.isChecked();
+  const initialFallback = await fallback.isChecked();
+  const initialSource = (await source.textContent())?.trim() ?? "";
+  expect(initialSource).not.toBe("");
+
+  const targetThreshold = initialThreshold === "0.9" ? "0.4" : "0.9";
+  const targetFormula = !initialFormula;
+  const targetFallback = !initialFallback;
+
   await expect(save).toBeDisabled();
 
-  await threshold.fill("0.9");
-  await formula.uncheck();
-  await fallback.uncheck();
+  await threshold.fill(targetThreshold);
+  if (targetFormula) {
+    await formula.check();
+  } else {
+    await formula.uncheck();
+  }
+  if (targetFallback) {
+    await fallback.check();
+  } else {
+    await fallback.uncheck();
+  }
   await expect(page.getByTestId("ingestion-dirty")).toBeVisible();
   await expect(save).toBeEnabled();
   await save.click();
 
   await expect(page.getByTestId("ingestion-saved")).toBeVisible();
-  await expect(page.getByTestId("ingestion-source-quality_threshold")).toHaveText(
-    "Database override",
-  );
+  await expect(source).toHaveText("Database override");
 
   await page.reload();
-  await expect(page.getByTestId("settings-ingestion")).toBeVisible();
-  await expect(page.getByTestId("ingestion-quality-threshold")).toHaveValue("0.9");
-  await expect(page.getByTestId("ingestion-formula-enrichment")).not.toBeChecked();
-  await expect(
-    page.getByTestId("ingestion-llamaparse-fallback-enabled"),
-  ).not.toBeChecked();
-  await expect(page.getByTestId("ingestion-source-quality_threshold")).toHaveText(
-    "Database override",
-  );
+  await expect(panel).toBeVisible();
+  await expect(threshold).toHaveValue(targetThreshold);
+  await expectChecked(formula, targetFormula);
+  await expectChecked(fallback, targetFallback);
+  await expect(source).toHaveText("Database override");
 
-  await page.getByTestId("ingestion-reset").click();
+  await reset.click();
   await expect(page.getByTestId("ingestion-reset-done")).toBeVisible();
-  await expect(page.getByTestId("ingestion-quality-threshold")).toHaveValue("0.5");
-  await expect(page.getByTestId("ingestion-formula-enrichment")).toBeChecked();
-  await expect(
-    page.getByTestId("ingestion-llamaparse-fallback-enabled"),
-  ).toBeChecked();
-  await expect(page.getByTestId("ingestion-source-quality_threshold")).toHaveText(
-    "Code default",
-  );
+  await expect(threshold).toHaveValue(initialThreshold);
+  await expectChecked(formula, initialFormula);
+  await expectChecked(fallback, initialFallback);
+  await expect(source).toHaveText(initialSource);
 
   await page.reload();
-  await expect(page.getByTestId("ingestion-quality-threshold")).toHaveValue("0.5");
-  await expect(page.getByTestId("ingestion-source-quality_threshold")).toHaveText(
-    "Code default",
-  );
+  await expect(threshold).toHaveValue(initialThreshold);
+  await expectChecked(formula, initialFormula);
+  await expectChecked(fallback, initialFallback);
+  await expect(source).toHaveText(initialSource);
 });

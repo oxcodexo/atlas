@@ -215,11 +215,14 @@ def validate_ingestion_update(payload: object) -> IngestionRuntimeSettings:
     if fields:
         raise IngestionSettingsValidationError(fields)
 
-    return IngestionRuntimeSettings(
-        formula_enrichment=bool(values["formula_enrichment"]),
-        llamaparse_fallback_enabled=bool(values["llamaparse_fallback_enabled"]),
-        quality_threshold=float(values["quality_threshold"]),
-    )
+    return _runtime_from_parsed(values)
+
+
+def _runtime_from_parsed(values: Mapping[str, SettingValue]) -> IngestionRuntimeSettings:
+    runtime = IngestionRuntimeSettings.from_snapshot(values)
+    if runtime is None:  # pragma: no cover - callers validate every field first
+        raise ValueError("validated ingestion settings could not be parsed")
+    return runtime
 
 
 def _invalid_field_error(definition: SettingDefinition) -> dict[str, Any]:
@@ -299,11 +302,7 @@ async def resolve_ingestion_settings(
     values = {setting.definition.name: setting.effective for setting in resolved}
     return IngestionSettingsView(
         settings=tuple(resolved),
-        runtime=IngestionRuntimeSettings(
-            formula_enrichment=bool(values["formula_enrichment"]),
-            llamaparse_fallback_enabled=bool(values["llamaparse_fallback_enabled"]),
-            quality_threshold=float(values["quality_threshold"]),
-        ),
+        runtime=_runtime_from_parsed(values),
     )
 
 

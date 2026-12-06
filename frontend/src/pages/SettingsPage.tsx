@@ -45,13 +45,27 @@ function draftFromSnapshot(snapshot: SettingsSnapshot): IngestionDraft {
   };
 }
 
-function parseDraft(draft: IngestionDraft): IngestionSettingsUpdate | null {
+function thresholdBounds(snapshot: SettingsSnapshot): {
+  minimum: number;
+  maximum: number;
+} {
+  const constraints = snapshot.ingestion.quality_threshold.constraints;
+  return constraints.type === "number"
+    ? { minimum: constraints.minimum, maximum: constraints.maximum }
+    : { minimum: 0, maximum: 1 };
+}
+
+function parseDraft(
+  snapshot: SettingsSnapshot,
+  draft: IngestionDraft,
+): IngestionSettingsUpdate | null {
   const raw = draft.quality_threshold.trim();
   if (raw === "") {
     return null;
   }
   const threshold = Number(raw);
-  if (!Number.isFinite(threshold) || threshold < 0 || threshold > 1) {
+  const { minimum, maximum } = thresholdBounds(snapshot);
+  if (!Number.isFinite(threshold) || threshold < minimum || threshold > maximum) {
     return null;
   }
   return {
@@ -62,7 +76,7 @@ function parseDraft(draft: IngestionDraft): IngestionSettingsUpdate | null {
 }
 
 function isDirty(snapshot: SettingsSnapshot, draft: IngestionDraft): boolean {
-  const parsed = parseDraft(draft);
+  const parsed = parseDraft(snapshot, draft);
   if (parsed === null) {
     return true;
   }
@@ -178,16 +192,17 @@ export function SettingsPage() {
 
   async function handleIngestionSave(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (draft === null) {
+    if (draft === null || snapshot === null) {
       return;
     }
-    const values = parseDraft(draft);
+    const values = parseDraft(snapshot, draft);
     if (values === null) {
+      const { minimum, maximum } = thresholdBounds(snapshot);
       setFieldErrors({
         quality_threshold: {
           code: "settings.field.number",
           message: "Expected a number between 0 and 1.",
-          params: { minimum: 0, maximum: 1 },
+          params: { minimum, maximum },
         },
       });
       return;
@@ -255,11 +270,8 @@ export function SettingsPage() {
 
   const dirty =
     snapshot !== null && draft !== null && isDirty(snapshot, draft);
-  const hasOverrides =
-    snapshot !== null &&
-    Object.values(snapshot.ingestion).some(
-      (setting) => setting.source === "database",
-    );
+  const bounds =
+    snapshot === null ? { minimum: 0, maximum: 1 } : thresholdBounds(snapshot);
   const ingestion = snapshot?.ingestion;
 
   return (
@@ -374,8 +386,8 @@ export function SettingsPage() {
               <input
                 id="ingestion-quality-threshold"
                 type="number"
-                min={0}
-                max={1}
+                min={bounds.minimum}
+                max={bounds.maximum}
                 step={0.01}
                 data-testid="ingestion-quality-threshold"
                 value={draft.quality_threshold}
@@ -423,11 +435,10 @@ export function SettingsPage() {
                 className="ghost"
                 data-testid="ingestion-reset"
                 onClick={() => void handleIngestionReset()}
-                disabled={
-                  (!dirty && !hasOverrides) ||
-                  savingIngestion ||
-                  resettingIngestion
-                }
+                // Invalid stored overrides are ignored by the resolver and are
+                // not visible as a database source, so Reset stays available to
+                // let the student remove rows they cannot otherwise see.
+                disabled={savingIngestion || resettingIngestion}
               >
                 {resettingIngestion
                   ? t("settings.ingestion.resetting")
