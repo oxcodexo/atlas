@@ -1,7 +1,8 @@
 SHELL := /bin/bash
 COMPOSE := docker compose
+COMPOSE_DEV := $(COMPOSE) -f compose.yaml -f compose.dev.yaml
 
-.PHONY: init up down logs ps migrate test e2e lint typecheck fmt compose-config
+.PHONY: init up down logs ps dev dev-migrate migrate test e2e lint typecheck fmt compose-config
 
 init:
 	./scripts/init-secrets.sh
@@ -20,6 +21,16 @@ logs:
 
 ps:
 	$(COMPOSE) ps
+
+dev: init
+	npm --prefix frontend run build
+	$(COMPOSE_DEV) up -d --no-build
+	@echo
+	@echo "Dev stack updated from the working tree: http://127.0.0.1:8000"
+	@echo "Rebuild the SPA with: npm --prefix frontend run build"
+
+dev-migrate:
+	$(COMPOSE_DEV) run --rm migrate
 
 migrate:
 	$(COMPOSE) run --rm migrate

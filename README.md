@@ -188,6 +188,44 @@ docker compose up --build -d
 docker compose logs -f study worker
 ```
 
+For day-to-day work, avoid rebuilding the production image. The development
+overlay mounts the working tree into the existing image and reloads uvicorn:
+
+```bash
+cd frontend && npm ci   # first time only
+cd ..
+make dev
+```
+
+`make dev` builds the SPA and recreates `study` and `worker` with `src/`
+bind-mounted at `/app/src`. Source edits reload the API automatically; no image
+rebuild is needed. Run `make dev-migrate` after adding or changing a migration.
+The overlay also mounts `frontend/dist/` read-only, so frontend changes need
+only:
+
+```bash
+npm --prefix frontend run build
+```
+
+Refresh the browser afterwards. For HMR instead, run the Vite dev server:
+
+```bash
+npm --prefix frontend run dev
+```
+
+Vite proxies `/api` to `http://127.0.0.1:8000`; open
+<http://127.0.0.1:5173>.
+
+The overlay uses the already-built image, so rebuild once after changing
+Python dependencies, the Dockerfile, or other image contents:
+
+```bash
+make up
+```
+
+The Dockerfile installs Python dependencies before copying `src/`, so
+source-only rebuilds reuse the large dependency layer.
+
 The `db` service is intentionally not published to the host, so Alembic and
 uvicorn are not run directly on the host against the Compose database. Use the
 one-shot `migrate` service for migrations, or point `ATLAS_DATABASE_URL` at a
@@ -200,16 +238,6 @@ container:
 uv sync
 uv run pytest
 ```
-
-For the React dev server, run the Compose API first, then:
-
-```bash
-cd frontend
-npm ci
-npm run dev
-```
-
-The Vite dev server proxies `/api` to `http://127.0.0.1:8000`.
 
 ### Checks
 

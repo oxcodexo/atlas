@@ -76,6 +76,37 @@ The second `migrate` invocation must succeed without applying a revision. The
 pytest suite also runs the real Alembic chain against a fresh testcontainer
 database.
 
+### Code changes without rebuilding
+
+The runtime image is large (Docling and PyTorch). For day-to-day changes, use
+the development overlay instead of rebuilding it. Run
+`cd frontend && npm ci` once on a fresh checkout:
+
+```bash
+make dev
+```
+
+`compose.dev.yaml` bind-mounts `src/` at `/app/src` with `PYTHONPATH=/app/src`,
+runs uvicorn with `--reload`, mounts `frontend/dist/` at `/app/static`, and
+mounts `migrations/` plus `alembic.ini` into the migrate service. Backend edits
+reload the API; frontend changes need only:
+
+```bash
+npm --prefix frontend run build
+```
+
+Refresh the browser afterwards, or run `npm --prefix frontend run dev` on port
+5173 for HMR. Apply new migrations with `make dev-migrate`, and restart the
+worker after worker code changes:
+
+```bash
+docker compose -f compose.yaml -f compose.dev.yaml restart worker
+```
+
+Rebuild with `make up` after changing Python dependencies, the Dockerfile, or
+other image contents. The Dockerfile installs dependencies before copying
+`src/`, so later source-only rebuilds reuse the dependency layer.
+
 ## Ports and networks
 
 | Service | Address | Network |
