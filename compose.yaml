@@ -133,7 +133,15 @@ services:
       <<: *database-env
       ATLAS_ENVIRONMENT: local
       ATLAS_SECRET_KEY_FILE: /run/secrets/secret_key
+      ATLAS_ROUTER_URL: http://router:20128/v1
+      ATLAS_ROUTER_API_KEY: ${ATLAS_ROUTER_API_KEY:-}
+      ATLAS_EMBEDDING_MODEL: ${ATLAS_EMBEDDING_MODEL:-openai/text-embedding-3-small}
+      ATLAS_EMBEDDING_DIMENSION: ${ATLAS_EMBEDDING_DIMENSION:-}
+      ATLAS_EMBEDDING_TIMEOUT_SECONDS: ${ATLAS_EMBEDDING_TIMEOUT_SECONDS:-30}
+      ATLAS_EMBEDDING_BATCH_SIZE: ${ATLAS_EMBEDDING_BATCH_SIZE:-32}
+      ATLAS_EMBEDDING_MAX_CHARS: ${ATLAS_EMBEDDING_MAX_CHARS:-6000}
       ATLAS_SOURCE_DIR: /data/sources
+      ATLAS_WIKI_DIR: /data/wiki
       ATLAS_INGESTION_MAX_UPLOAD_BYTES: ${ATLAS_INGESTION_MAX_UPLOAD_BYTES:-104857600}
       ATLAS_DOCLING_FORMULA_ENRICHMENT: ${ATLAS_DOCLING_FORMULA_ENRICHMENT:-true}
       ATLAS_INGESTION_QUALITY_THRESHOLD: ${ATLAS_INGESTION_QUALITY_THRESHOLD:-0.5}
@@ -143,6 +151,7 @@ services:
     secrets: *app-secrets
     volumes:
       - sources:/data/sources
+      - wiki:/data/wiki
       - docling-cache:/home/atlas/.cache
     networks:
       - data
