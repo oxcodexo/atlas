@@ -150,13 +150,19 @@ media type, version, and per-page extraction state.
   ingestion job snapshot. Pages whose fallback text still fails the gate stay
   `failed`; confidence alone never marks a page ready.
 - A successful ingestion publishes one near-verbatim wiki source page per
-  document under `<course>/sources/`. It is auto-approved with
-  `ai_generated: false`; `external` documents keep `origin: external`, all other
-  kinds use `origin: official`. Each extracted page contributes evidence with
-  the source version id, page number, quote, and bounding box.
+  `course`-sensitivity document under `<course>/sources/`. `personal` and
+  `restricted` sources are never copied into the agent-readable wiki. The page
+  is auto-approved with `ai_generated: false`; `external` documents keep
+  `origin: external`, all other kinds use `origin: official`. Each extracted
+  page contributes evidence with the source version id, page number, quote, and
+  bounding box.
+- Startup backfills a source page for any ready course source that predates the
+  wiki. A wiki or Git failure does not mark the converted source failed; it
+  stays searchable and is retried by the next backfill.
 - Re-ingesting the same version does not rewrite the page. A new document
   version reuses the same wiki page id and Git history, moves its evidence to
-  the new version, and leaves citations to older versions readable.
+  the new version, and leaves citations held by other pages readable against
+  the older version.
 
 Each source has two independent presentation labels:
 

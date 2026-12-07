@@ -584,7 +584,8 @@ export interface WikiEvidenceReport {
     total: number;
     resolved: number;
     broken: number;
-    missing: boolean;
+    missing_evidence: boolean;
+    requires_evidence: boolean;
     uncited_pages: number[];
   };
   checked_at: string;

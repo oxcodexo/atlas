@@ -8,7 +8,7 @@ import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, update
 
 from atlas.chunking import chunk_page
 from atlas.config import Settings
@@ -237,23 +237,17 @@ class IngestionService:
             await session.commit()
 
     async def _publish_source_page(self, source_id: uuid.UUID) -> None:
-        async with self.db.session() as session:
-            source = await session.get(Source, source_id)
-            if source is None or source.status != "ready":
-                return
-            latest_version = await session.scalar(
-                select(func.max(Source.version)).where(Source.document_id == source.document_id)
+        # Wiki publication needs Git and the wiki directory. A failure there must
+        # not turn a successfully converted source into a failed one; the next
+        # startup backfills any missing source page.
+        try:
+            async with self.db.session() as session:
+                await self.wiki.publish_source(session, source_id)
+        except Exception:
+            logger.exception(
+                "source page publication failed",
+                extra={"source_id": str(source_id)},
             )
-            if latest_version is not None and source.version < latest_version:
-                return
-            pages = list(
-                await session.scalars(
-                    select(SourcePage)
-                    .where(SourcePage.source_id == source.id)
-                    .order_by(SourcePage.page_number)
-                )
-            )
-            await self.wiki.upsert_source_page(session, source=source, pages=pages)
 
     async def _set_job(self, job_id: uuid.UUID, progress: int, stage: str) -> None:
         async with self.db.session() as session:

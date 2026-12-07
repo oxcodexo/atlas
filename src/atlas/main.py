@@ -56,6 +56,10 @@ def create_app(
                     raise RuntimeError(
                         "database schema is not ready; run `alembic upgrade head`"
                     ) from exc
+                try:
+                    await app.state.wiki.backfill_source_pages(session)
+                except Exception:
+                    logger.exception("source page backfill failed")
             logger.info("study service started", extra={"service": "study"})
             yield
         finally:

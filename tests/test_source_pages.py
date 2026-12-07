@@ -8,6 +8,8 @@ import yaml
 
 from atlas.conversion import ConvertedBlock, ConvertedDocument, ConvertedPage
 from atlas.db import Database
+from atlas.models import Job, Source
+from atlas.wiki import WikiService
 from atlas.worker import Worker
 from tests.fakes import FakeConverter
 from tests.test_sources import authenticate, fixture_bytes, upload_source
@@ -130,7 +132,8 @@ async def test_ingestion_publishes_an_auto_approved_source_page_with_paged_evide
         "total": 2,
         "resolved": 2,
         "broken": 0,
-        "missing": False,
+        "missing_evidence": False,
+        "requires_evidence": True,
         "uncited_pages": [],
     }
     first = report["items"][0]
@@ -149,9 +152,57 @@ async def test_ingestion_publishes_an_auto_approved_source_page_with_paged_evide
     assert viewed_page.status_code == 200
     assert viewed_page.json()["blocks"][0]["bbox"] == [0.1, 0.2, 0.7, 0.3]
 
+    lint = (await client.get("/api/wiki/lint")).json()
+    assert not any(
+        finding["code"] == "wiki.lint.orphan" and finding["page_id"] == page_id
+        for finding in lint["findings"]
+    )
+
     missing_page = await client.get("/api/wiki/pages/ada.concept.missing/evidence")
     assert missing_page.status_code == 404
     assert missing_page.json()["error"]["code"] == "wiki.page_not_found"
+
+
+async def test_evidence_api_reports_broken_quotes_and_pages(
+    client: httpx.AsyncClient, login, settings, database: Database
+) -> None:
+    headers = await authenticate(client, login)
+    await upload_source(client, headers, title="ADA structures")
+    await run_worker(settings, database, ingest())
+
+    page = (await list_source_pages(client, headers))[0]
+    path = settings.wiki_dir / page["path"]
+    frontmatter, body = read_page(path)
+    frontmatter["sources"] = [
+        {**frontmatter["sources"][0], "quote": "This sentence is absent."},
+        {**frontmatter["sources"][1], "page": 99},
+    ]
+    write_page(path, frontmatter, body)
+    assert (await client.post("/api/wiki/reindex", headers=headers)).status_code == 200
+
+    report = (await client.get(f"/api/wiki/pages/{page['id']}/evidence")).json()
+    assert report["summary"]["resolved"] == 1
+    assert report["summary"]["broken"] == 1
+    assert report["summary"]["missing_evidence"] is False
+    assert report["summary"]["requires_evidence"] is True
+    first, second = report["items"]
+    assert first["resolved"] is True
+    assert first["citation_anchor"] is not None
+    assert [issue["code"] for issue in first["issues"]] == ["evidence.quote_not_found"]
+    assert second["resolved"] is False
+    assert second["citation_anchor"] is None
+    assert [issue["code"] for issue in second["issues"]] == ["evidence.page_not_found"]
+
+    lint = (await client.get("/api/wiki/lint")).json()
+    broken = [
+        finding
+        for finding in lint["findings"]
+        if finding["code"] == "wiki.lint.broken_evidence" and finding["page_id"] == page["id"]
+    ]
+    assert {issue for finding in broken for issue in finding["details"]["issues"]} == {
+        "evidence.quote_not_found",
+        "evidence.page_not_found",
+    }
 
 
 async def test_external_sources_keep_external_origin(
@@ -172,6 +223,69 @@ async def test_external_sources_keep_external_origin(
     assert page["origin"] == "external"
     assert page["ai_generated"] is False
     assert page["status"] == "approved"
+
+
+async def test_personal_and_restricted_sources_are_not_published_to_the_wiki(
+    client: httpx.AsyncClient, login, settings, database: Database
+) -> None:
+    headers = await authenticate(client, login)
+    for sensitivity in ("personal", "restricted"):
+        response = await upload_source(
+            client,
+            headers,
+            title=f"{sensitivity.title()} source",
+            sensitivity=sensitivity,
+            data=fixture_bytes("ada_sample.pdf") + sensitivity.encode(),
+        )
+        assert response.status_code == 201, response.text
+        await run_worker(settings, database, ingest())
+
+    assert await list_source_pages(client, headers) == []
+
+
+async def test_backfill_publishes_ready_sources_without_a_wiki_page(
+    client: httpx.AsyncClient, login, settings, database: Database
+) -> None:
+    headers = await authenticate(client, login)
+    await upload_source(client, headers, title="ADA structures")
+    await run_worker(settings, database, ingest())
+
+    page = (await list_source_pages(client, headers))[0]
+    (settings.wiki_dir / page["path"]).unlink()
+    assert (await client.post("/api/wiki/reindex", headers=headers)).status_code == 200
+    assert await list_source_pages(client, headers) == []
+
+    async with database.session() as session:
+        assert await WikiService(settings).backfill_source_pages(session) == 1
+
+    backfilled = await list_source_pages(client, headers)
+    assert [item["id"] for item in backfilled] == [page["id"]]
+
+
+async def test_wiki_publication_failure_leaves_the_source_ready_and_backfillable(
+    client: httpx.AsyncClient, login, settings, database: Database, monkeypatch
+) -> None:
+    headers = await authenticate(client, login)
+    created = (await upload_source(client, headers, title="ADA structures")).json()
+
+    async def fail(*_args, **_kwargs):
+        raise RuntimeError("git unavailable")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(WikiService, "publish_source", fail)
+        await run_worker(settings, database, ingest())
+
+    async with database.session() as session:
+        source = await session.get(Source, uuid.UUID(created["id"]))
+        job = await session.get(Job, uuid.UUID(created["job"]["id"]))
+        assert source is not None and source.status == "ready"
+        assert job is not None and job.status == "succeeded"
+
+    assert await list_source_pages(client, headers) == []
+
+    async with database.session() as session:
+        assert await WikiService(settings).backfill_source_pages(session) == 1
+    assert len(await list_source_pages(client, headers)) == 1
 
 
 async def test_reingesting_the_same_version_does_not_duplicate_or_rewrite_the_page(
@@ -326,5 +440,5 @@ async def test_lint_flags_missing_broken_and_uncited_source_page_evidence(
     ]
     assert missing
     evidence = (await client.get(f"/api/wiki/pages/{page['id']}/evidence")).json()
-    assert evidence["summary"]["missing"] is True
+    assert evidence["summary"]["missing_evidence"] is True
     assert evidence["summary"]["uncited_pages"] == [1, 2]

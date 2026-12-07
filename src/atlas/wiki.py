@@ -9,11 +9,13 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import logging
 import os
 import posixpath
 import re
 import subprocess
 import unicodedata
+import uuid
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -23,9 +25,9 @@ import yaml
 from sqlalchemy import case, delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from atlas.chunking import WHOLE_PAGE_BBOX
 from atlas.config import Settings
 from atlas.evidence import (
-    WHOLE_PAGE_BBOX,
     EvidenceRecord,
     EvidenceResolver,
     expected_evidence_pages,
@@ -35,6 +37,8 @@ from atlas.evidence import (
 from atlas.formats import format_for_media_type
 from atlas.models import Source, SourcePage, WikiEvidence, WikiLink, utcnow
 from atlas.models import WikiPage as WikiPageRow
+
+logger = logging.getLogger("atlas.wiki")
 
 WIKI_SCHEMA = "atlas/wiki/v1"
 COURSE_CODES = ("ada", "euler", "turing", "codd", "shannon", "berners")
@@ -321,12 +325,7 @@ def validate_frontmatter(data: dict[str, Any]) -> list[str]:
             quote = evidence.get("quote")
             if not isinstance(quote, str) or not quote.strip():
                 errors.append(f"sources[{index}].quote must be a non-empty string")
-            bbox = evidence.get("bbox")
-            if (
-                not isinstance(bbox, list)
-                or len(bbox) != 4
-                or not all(isinstance(value, int | float) for value in bbox)
-            ):
+            if not has_valid_bbox(evidence.get("bbox")):
                 errors.append(f"sources[{index}].bbox must contain four numbers")
 
     for key in ("concepts", "tags"):
@@ -391,13 +390,20 @@ def _excerpt(text: str, *, limit: int = 400) -> str:
     return trimmed or normalized[:limit]
 
 
-def source_page_evidence(
-    source: Source, pages: list[SourcePage]
-) -> tuple[list[dict[str, Any]], list[int]]:
-    """Build one near-verbatim, position-anchored evidence record per page."""
+def extractable_pages(pages: list[SourcePage]) -> list[int]:
+    """Pages that contain text and therefore can carry evidence."""
+
+    return [
+        page.page_number
+        for page in sorted(pages, key=lambda item: item.page_number)
+        if normalize_text(page.text) or normalize_text(page.markdown)
+    ]
+
+
+def source_page_evidence(source: Source, pages: list[SourcePage]) -> list[dict[str, Any]]:
+    """Build one near-verbatim, position-anchored evidence record per cited page."""
 
     evidence: list[dict[str, Any]] = []
-    cited_pages: list[int] = []
     for page in sorted(pages, key=lambda item: item.page_number):
         text = normalize_text(page.text) or normalize_text(page.markdown)
         if not text:
@@ -430,8 +436,7 @@ def source_page_evidence(
                 "bbox": bbox,
             }
         )
-        cited_pages.append(page.page_number)
-    return evidence, sorted(cited_pages)
+    return evidence
 
 
 def source_page_body(source: Source, pages: list[SourcePage]) -> str:
@@ -564,6 +569,25 @@ def _origin_boost() -> Any:
         (WikiPageRow.origin == "student", 0.1),
         else_=0.0,
     )
+
+
+def lint_result(findings: list[dict[str, Any]], moment: datetime) -> dict[str, Any]:
+    findings.sort(
+        key=lambda item: (
+            0 if item["severity"] == "error" else 1,
+            str(item["code"]),
+            str(item["path"] or ""),
+            str(item["details"].get("target", "")),
+        )
+    )
+    return {
+        "findings": findings,
+        "counts": {
+            "error": sum(1 for item in findings if item["severity"] == "error"),
+            "warning": sum(1 for item in findings if item["severity"] == "warning"),
+        },
+        "checked_at": isoformat(moment),
+    }
 
 
 class WikiRepository:
@@ -989,7 +1013,9 @@ updated_at: 2026-12-07T10:00:00Z
                         "details": {"type": page.type},
                     }
                 )
-            if page.id not in incoming:
+            # Source pages are leaves reached from the Sources view, not from
+            # wiki links, so they would otherwise dirty lint on every ingest.
+            if page.type != "source" and page.id not in incoming:
                 findings.append(
                     {
                         "code": "wiki.lint.orphan",
@@ -1030,23 +1056,7 @@ updated_at: 2026-12-07T10:00:00Z
                     }
                 )
 
-        findings.sort(
-            key=lambda item: (
-                0 if item["severity"] == "error" else 1,
-                str(item["code"]),
-                str(item["path"] or ""),
-                str(item["details"].get("target", "")),
-            )
-        )
-        counts = {
-            "error": sum(1 for item in findings if item["severity"] == "error"),
-            "warning": sum(1 for item in findings if item["severity"] == "warning"),
-        }
-        return {
-            "findings": findings,
-            "counts": counts,
-            "checked_at": isoformat(moment),
-        }
+        return lint_result(findings, moment)
 
 
 def atomic_write(path: Path, content: str) -> None:
@@ -1235,7 +1245,8 @@ class WikiService:
                 ),
                 None,
             )
-            evidence, cited_pages = source_page_evidence(source, pages)
+            evidence = source_page_evidence(source, pages)
+            expected_pages = extractable_pages(pages)
             moment = utcnow()
             if existing is None:
                 slug = self._unique_slug(source.course, "source", source.title, all_pages)
@@ -1272,7 +1283,7 @@ class WikiService:
                     "source_format": source_format,
                     "source_filename": source.filename,
                     "source_page_count": len(pages),
-                    "source_pages": cited_pages,
+                    "source_pages": expected_pages,
                     "concepts": [],
                     "tags": list(dict.fromkeys(("source", source.kind, source_format))),
                     "created_at": isoformat(created_at),
@@ -1300,6 +1311,63 @@ class WikiService:
                 action=action,
             )
             return candidate, report, commit
+
+    async def publish_source(
+        self,
+        session: AsyncSession,
+        source_id: uuid.UUID,
+        *,
+        actor: str = "atlas",
+    ) -> WikiPageRecord | None:
+        """Publish the current version of one course source, if it is eligible."""
+
+        source = await session.get(Source, source_id)
+        if source is None or source.status != "ready" or source.sensitivity != "course":
+            return None
+        latest_version = await session.scalar(
+            select(func.max(Source.version)).where(Source.document_id == source.document_id)
+        )
+        if latest_version is not None and source.version < latest_version:
+            return None
+        pages = list(
+            await session.scalars(
+                select(SourcePage)
+                .where(SourcePage.source_id == source.id)
+                .order_by(SourcePage.page_number)
+            )
+        )
+        if not pages:
+            return None
+        page, _, _ = await self.upsert_source_page(
+            session,
+            source=source,
+            pages=pages,
+            actor=actor,
+        )
+        return page
+
+    async def backfill_source_pages(self, session: AsyncSession) -> int:
+        """Publish source pages for course sources that predate this feature."""
+
+        source_ids = list(
+            await session.scalars(
+                select(Source.id)
+                .where(Source.status == "ready", Source.sensitivity == "course")
+                .order_by(Source.created_at, Source.id)
+            )
+        )
+        published = 0
+        for source_id in source_ids:
+            try:
+                if await self.publish_source(session, source_id) is not None:
+                    published += 1
+            except Exception:
+                await session.rollback()
+                logger.exception(
+                    "source page backfill failed",
+                    extra={"source_id": str(source_id)},
+                )
+        return published
 
     async def update_page(
         self,
@@ -1444,7 +1512,8 @@ class WikiService:
                 "total": len(resolved),
                 "resolved": sum(1 for item in resolved if item.resolved),
                 "broken": sum(1 for item in resolved if not item.resolved),
-                "missing": not resolved,
+                "missing_evidence": not resolved,
+                "requires_evidence": page.type in EVIDENCE_TYPES,
                 "uncited_pages": uncited_pages,
             },
             "checked_at": isoformat(utcnow()),
@@ -1459,20 +1528,7 @@ class WikiService:
         pages, _ = self.repository.read_all()
         findings = list(report["findings"])
         await self._append_evidence_findings(session, pages, findings)
-        findings.sort(
-            key=lambda item: (
-                0 if item["severity"] == "error" else 1,
-                str(item["code"]),
-                str(item["path"] or ""),
-                str(item["details"].get("target", "")),
-            )
-        )
-        report["findings"] = findings
-        report["counts"] = {
-            "error": sum(1 for item in findings if item["severity"] == "error"),
-            "warning": sum(1 for item in findings if item["severity"] == "warning"),
-        }
-        return report
+        return lint_result(findings, utcnow())
 
     async def _append_evidence_findings(
         self,
@@ -1486,7 +1542,7 @@ class WikiService:
             if records:
                 resolved = await resolver.resolve_many(records)
                 for position, item in enumerate(resolved):
-                    if item.resolved:
+                    if not item.issues:
                         continue
                     findings.append(
                         {
@@ -1494,7 +1550,7 @@ class WikiService:
                             "severity": "error",
                             "page_id": page.id,
                             "path": page.path,
-                            "message": "An evidence record does not resolve to a source page.",
+                            "message": "An evidence record does not fully resolve to its source.",
                             "details": {
                                 "position": position,
                                 "source_id": item.source_id,

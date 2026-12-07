@@ -17,9 +17,8 @@ from urllib.parse import quote as url_quote
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from atlas.chunking import WHOLE_PAGE_BBOX
 from atlas.models import Source, SourcePage
-
-WHOLE_PAGE_BBOX = [0.0, 0.0, 1.0, 1.0]
 
 
 @dataclass(frozen=True)
@@ -83,13 +82,18 @@ def has_valid_bbox(bbox: object) -> bool:
 
 def expected_evidence_pages(frontmatter: dict[str, Any]) -> list[int]:
     raw = frontmatter.get("source_pages")
-    if not isinstance(raw, list):
-        return []
-    pages: list[int] = []
-    for value in raw:
-        if isinstance(value, int) and not isinstance(value, bool) and value > 0:
-            pages.append(value)
-    return sorted(set(pages))
+    if isinstance(raw, list):
+        return sorted(
+            {
+                value
+                for value in raw
+                if isinstance(value, int) and not isinstance(value, bool) and value > 0
+            }
+        )
+    count = frontmatter.get("source_page_count")
+    if isinstance(count, int) and not isinstance(count, bool) and count > 0:
+        return list(range(1, count + 1))
+    return []
 
 
 def quote_found(page: SourcePage, quote: str) -> bool:
@@ -187,7 +191,9 @@ class EvidenceResolver:
                     )
                 )
 
-        resolved = not issues
+        # A quote mismatch is a data warning, not a dead link: the source page
+        # and bbox are still enough for the viewer to open and highlight.
+        resolved = source is not None and record.page is not None and page is not None
         anchor: str | None = None
         absolute: str | None = None
         if resolved and record.page is not None:

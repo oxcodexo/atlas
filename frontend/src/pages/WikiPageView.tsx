@@ -17,7 +17,7 @@ import {
   type WikiPage,
   type WikiWriteResponse,
 } from "../api";
-import { translateApiError } from "../errors";
+import { translateApiError, translateCode } from "../errors";
 import { formatDate } from "../format";
 import {
   WIKI_ORIGIN_CLASS,
@@ -379,7 +379,7 @@ export function WikiPageView() {
                   <span className="badge neutral">
                     {t("wiki.page.sourcePage", { page: item.page ?? "?" })}
                   </span>
-                  {item.resolved && item.citation_anchor ? (
+                  {item.citation_anchor ? (
                     <Link to={item.citation_anchor}>
                       {t("wiki.page.openSource")}
                     </Link>
@@ -396,7 +396,16 @@ export function WikiPageView() {
                 </div>
                 {item.issues.length > 0 ? (
                   <p className="muted">
-                    {item.issues.map((issue) => issue.code).join(", ")}
+                    {item.issues
+                      .map((issue) =>
+                        translateCode(
+                          issue.code,
+                          issue.details,
+                          issue.message,
+                          t,
+                        ),
+                      )
+                      .join("; ")}
                   </p>
                 ) : null}
                 <blockquote>{item.quote}</blockquote>
@@ -404,7 +413,8 @@ export function WikiPageView() {
             ))}
           </ul>
         </article>
-      ) : evidence?.summary.missing && page.type !== "note" ? (
+      ) : evidence?.summary.missing_evidence &&
+        evidence.summary.requires_evidence ? (
         <article className="panel">
           <h2>{t("wiki.page.evidence")}</h2>
           <p className="form-error">{t("wiki.evidence.missing")}</p>
