@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
+from atlas.formats import format_for_media_type
 from atlas.models import Job, Source, SourcePage
 
 
@@ -65,6 +66,7 @@ def source_dict(
         "title": source.title,
         "filename": source.filename,
         "media_type": source.media_type,
+        "format": format_for_media_type(source.media_type),
         "sha256": source.sha256,
         "size_bytes": source.size_bytes,
         "version": source.version,

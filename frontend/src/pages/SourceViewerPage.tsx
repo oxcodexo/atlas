@@ -19,8 +19,10 @@ import {
   blockKindLabel,
   courseDescription,
   engineLabel,
+  formatLabel,
   isSourceInFlight,
   jobStatusLabel,
+  kindLabel,
   stageLabel,
   statusLabel,
 } from "../sources";
@@ -262,6 +264,12 @@ export function SourceViewerPage() {
                 })
               : t("viewer.pagesUnknown")}{" "}
             ·{" "}
+            <span className="badge neutral" data-testid="viewer-source-kind">
+              {kindLabel(t, source.kind)}
+            </span>{" "}
+            <span className="badge neutral" data-testid="viewer-source-format">
+              {formatLabel(t, source.format)}
+            </span>{" "}
             <span className={`badge ${SOURCE_STATUS_CLASS[source.status]}`}>
               {statusLabel(t, source.status)}
             </span>

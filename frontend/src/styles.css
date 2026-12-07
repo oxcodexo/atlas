@@ -570,6 +570,18 @@ select:focus {
   gap: 1rem;
 }
 
+.list-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1rem;
+}
+
+.list-filters select {
+  width: auto;
+  padding: 0.4rem 0.55rem;
+}
+
 .inline-check {
   display: flex;
   align-items: center;

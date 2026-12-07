@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import uuid
 from pathlib import Path
 
 import httpx
@@ -112,8 +113,14 @@ async def test_upload_rejects_bad_files_and_metadata(client: httpx.AsyncClient, 
 
 async def test_upload_accepts_pdf_docx_pptx_and_image(client: httpx.AsyncClient, login) -> None:
     headers = await authenticate(client, login)
+    expected_formats = {
+        "ada_sample.pdf": "pdf",
+        "ada_td.docx": "docx",
+        "ada_slides.pptx": "pptx",
+        "ada_scan.png": "image",
+    }
 
-    for filename in ("ada_sample.pdf", "ada_td.docx", "ada_slides.pptx", "ada_scan.png"):
+    for filename, expected_format in expected_formats.items():
         response = await upload_source(
             client,
             headers,
@@ -124,7 +131,47 @@ async def test_upload_accepts_pdf_docx_pptx_and_image(client: httpx.AsyncClient,
         body = response.json()
         assert body["filename"] == filename
         assert body["media_type"] == fixture_mime(filename)
+        assert body["format"] == expected_format
         assert body["sha256"] == hashlib.sha256(fixture_bytes(filename)).hexdigest()
+
+    listed = (await client.get("/api/sources")).json()["items"]
+    assert {item["format"] for item in listed} == {"pdf", "docx", "pptx", "image"}
+
+
+async def test_unknown_media_type_falls_back_to_other(
+    client: httpx.AsyncClient, login, database: Database
+) -> None:
+    from atlas.models import Source
+
+    await authenticate(client, login)
+    source_id = uuid.uuid4()
+    async with database.session() as session:
+        session.add(
+            Source(
+                id=source_id,
+                document_id=uuid.uuid4(),
+                course="ada",
+                kind="external",
+                sensitivity="course",
+                title="Unknown format",
+                filename="reference.bin",
+                media_type="application/octet-stream",
+                sha256="b" * 64,
+                size_bytes=12,
+                version=1,
+                status="ready",
+                storage_path="files/reference.bin",
+            )
+        )
+        await session.commit()
+
+    detail = await client.get(f"/api/sources/{source_id}")
+    assert detail.status_code == 200
+    assert detail.json()["format"] == "other"
+
+    listing = await client.get("/api/sources")
+    assert listing.status_code == 200
+    assert listing.json()["items"][0]["format"] == "other"
 
 
 async def test_worker_ingests_a_source_and_exposes_pages_for_citation(

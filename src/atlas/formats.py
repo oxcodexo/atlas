@@ -1,0 +1,30 @@
+"""Derive a stable presentation format from a source's recorded media type.
+
+``kind`` is the pedagogical role chosen at upload. ``format`` is the file
+presentation derived here, so the API, source list, and search cannot disagree
+about a source's format. Format is never stored as a database column.
+"""
+
+from __future__ import annotations
+
+from typing import Literal
+
+SourceFormat = Literal["pdf", "docx", "pptx", "image", "other"]
+
+FORMAT_BY_MEDIA_TYPE: dict[str, SourceFormat] = {
+    "application/pdf": "pdf",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation": "pptx",
+    "image/png": "image",
+    "image/jpeg": "image",
+    "image/webp": "image",
+    "image/tiff": "image",
+    "image/bmp": "image",
+}
+
+
+def format_for_media_type(media_type: str) -> SourceFormat:
+    """Return the display format, falling back to ``other`` for unknown types."""
+
+    normalized = media_type.split(";", 1)[0].strip().lower()
+    return FORMAT_BY_MEDIA_TYPE.get(normalized, "other")

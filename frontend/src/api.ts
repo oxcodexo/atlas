@@ -232,6 +232,7 @@ export type SourceCourse =
   | "berners";
 
 export type SourceKind = "slides" | "td" | "exam" | "external" | "notes";
+export type SourceFormat = "pdf" | "docx" | "pptx" | "image" | "other";
 export type SourceSensitivity = "course" | "personal" | "restricted";
 export type SourceEngine = "docling" | "llamaparse";
 
@@ -281,6 +282,7 @@ export interface Source {
   title: string;
   filename: string;
   media_type: string;
+  format: SourceFormat;
   sha256: string;
   size_bytes: number;
   version: number;

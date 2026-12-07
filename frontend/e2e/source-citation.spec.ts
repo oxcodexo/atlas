@@ -12,6 +12,7 @@ const source = {
   title: "Structures de données",
   filename: "ada.pdf",
   media_type: "application/pdf",
+  format: "pdf",
   sha256: "a".repeat(64),
   size_bytes: 2048,
   version: 1,

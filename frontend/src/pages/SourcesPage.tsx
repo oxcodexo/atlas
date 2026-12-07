@@ -9,6 +9,7 @@ import {
   uploadSource,
   type Source,
   type SourceCourse,
+  type SourceFormat,
   type SourceKind,
   type SourceSensitivity,
 } from "../api";
@@ -17,10 +18,12 @@ import { translateApiError } from "../errors";
 import { formatBytes, formatNumber } from "../format";
 import {
   COURSE_CODES,
+  FORMATS,
   KINDS,
   SENSITIVITIES,
   SOURCE_STATUS_CLASS,
   courseDescription,
+  formatLabel,
   isSourceInFlight,
   jobStatusLabel,
   kindLabel,
@@ -34,6 +37,7 @@ export function SourcesPage() {
   const { t } = useTranslation();
   const [sources, setSources] = useState<Source[]>([]);
   const [includeArchived, setIncludeArchived] = useState(false);
+  const [formatFilter, setFormatFilter] = useState<SourceFormat | "all">("all");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -66,6 +70,11 @@ export function SourcesPage() {
     () => void load(),
     sources.some((source) => isSourceInFlight(source.status)),
   );
+
+  const visibleSources =
+    formatFilter === "all"
+      ? sources
+      : sources.filter((source) => source.format === formatFilter);
 
   async function handleUpload(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -208,14 +217,33 @@ export function SourcesPage() {
 
       <div className="list-heading">
         <h2>{t("sources.listTitle")}</h2>
-        <label className="inline-check">
-          <input
-            type="checkbox"
-            checked={includeArchived}
-            onChange={(event) => setIncludeArchived(event.target.checked)}
-          />
-          {t("sources.showArchived")}
-        </label>
+        <div className="list-filters">
+          <label className="inline-check">
+            {t("sources.formatFilter")}
+            <select
+              data-testid="sources-format-filter"
+              value={formatFilter}
+              onChange={(event) =>
+                setFormatFilter(event.target.value as SourceFormat | "all")
+              }
+            >
+              <option value="all">{t("sources.allFormats")}</option>
+              {FORMATS.map((format) => (
+                <option key={format} value={format}>
+                  {formatLabel(t, format)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="inline-check">
+            <input
+              type="checkbox"
+              checked={includeArchived}
+              onChange={(event) => setIncludeArchived(event.target.checked)}
+            />
+            {t("sources.showArchived")}
+          </label>
+        </div>
       </div>
 
       {loading ? <p className="muted">{t("sources.loading")}</p> : null}
@@ -231,8 +259,14 @@ export function SourcesPage() {
         </article>
       ) : null}
 
+      {!loading && sources.length > 0 && visibleSources.length === 0 ? (
+        <article className="panel note" data-testid="sources-empty-filtered">
+          <p className="muted">{t("sources.emptyFiltered")}</p>
+        </article>
+      ) : null}
+
       <div className="source-list">
-        {sources.map((source) => (
+        {visibleSources.map((source) => (
           <SourceCard
             key={source.id}
             source={source}
@@ -269,6 +303,18 @@ function SourceCard({
             <Link to={`/sources/${source.id}`} className="source-title">
               {source.title}
             </Link>
+            <span
+              className="badge neutral"
+              data-testid={`source-kind-${source.id}`}
+            >
+              {kindLabel(t, source.kind)}
+            </span>
+            <span
+              className="badge neutral"
+              data-testid={`source-format-${source.id}`}
+            >
+              {formatLabel(t, source.format)}
+            </span>
             <span className={`badge ${SOURCE_STATUS_CLASS[source.status]}`}>
               {statusLabel(t, source.status)}
             </span>
@@ -279,7 +325,7 @@ function SourceCard({
             ) : null}
           </div>
           <p className="muted source-meta">
-            {courseDescription(t, source.course)} · {kindLabel(t, source.kind)}
+            {courseDescription(t, source.course)}
             {" · "}
             {sensitivityLabel(t, source.sensitivity)}
             {" · "}

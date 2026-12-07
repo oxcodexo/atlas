@@ -3,6 +3,7 @@ import type { TFunction } from "i18next";
 import { hasTranslation } from "./i18n";
 import type {
   SourceCourse,
+  SourceFormat,
   SourceKind,
   SourceSensitivity,
   SourceStatus,
@@ -18,6 +19,8 @@ export const COURSE_CODES: SourceCourse[] = [
 ];
 
 export const KINDS: SourceKind[] = ["slides", "td", "exam", "external", "notes"];
+
+export const FORMATS: SourceFormat[] = ["pdf", "docx", "pptx", "image", "other"];
 
 export const SENSITIVITIES: SourceSensitivity[] = [
   "course",
@@ -52,6 +55,10 @@ export function courseDescription(t: TFunction, course: SourceCourse): string {
 
 export function kindLabel(t: TFunction, kind: SourceKind): string {
   return t(`source.kind.${kind}`);
+}
+
+export function formatLabel(t: TFunction, format: SourceFormat): string {
+  return t(`source.format.${format}`);
 }
 
 export function sensitivityLabel(

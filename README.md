@@ -96,10 +96,17 @@ From the study app: **System → Run doctor**.
 
 ### Sources and ingestion
 
-Open **Sources** to upload a PDF, DOCX, PPTX, or image with a course, kind,
-sensitivity, and title. The file is hashed with SHA-256 and stored immutably in
-the shared `sources` volume; uploading the same bytes again is rejected as a
-duplicate.
+Open **Sources** to upload a PDF, DOCX, PPTX, or image with a course, document
+type, sensitivity, and title. The **document type** is the pedagogical kind:
+`slides`, `td` (tutorial/exercises), `exam`, `external`, or `notes`. It is
+separate from the **format** (`pdf`, `docx`, `pptx`, `image`, or `other`), which
+is derived from the recorded media type for display and filtering. Format is
+never an upload field and is not stored in the database. The Sources page shows
+both as separate badges; its format filter combines with **Show archived
+sources**.
+
+The file is hashed with SHA-256 and stored immutably in the shared `sources`
+volume; uploading the same bytes again is rejected as a duplicate.
 
 A durable `source.ingest` job converts the file with Docling into page-level
 Markdown, text, tables, formulas, page numbers, and normalized bounding boxes.
@@ -288,7 +295,7 @@ switch, and logout.
 - `GET /api/settings` — allowlisted ingestion settings with effective, code default, reset value, source, and constraints.
 - `PUT /api/settings/ingestion` — save all three ingestion values atomically (CSRF required).
 - `DELETE /api/settings/ingestion` — remove the database overrides and restore environment or code values (CSRF required).
-- `GET /api/sources` — latest source version per document; `include_archived=true` also shows archived sources.
+- `GET /api/sources` — latest source version per document, including the derived `format`; `include_archived=true` also shows archived sources.
 - `POST /api/sources` — multipart upload with `file`, `title`, `course`, `kind`, and `sensitivity`.
 - `GET /api/sources/{id}` — source metadata, job state, and pages.
 - `GET /api/sources/{id}/pages` and `GET /api/sources/{id}/pages/{n}` — page text, Markdown, blocks, and bounding boxes.
