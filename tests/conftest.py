@@ -255,8 +255,8 @@ async def clean_database(postgres_url: str) -> AsyncIterator[None]:
         await connection.execute(
             text(
                 "TRUNCATE TABLE users, auth_sessions, login_attempts, jobs, "
-                "worker_heartbeats, doctor_runs, system_config, source_pages, sources "
-                "RESTART IDENTITY CASCADE"
+                "worker_heartbeats, doctor_runs, system_config, chunks, source_pages, "
+                "sources RESTART IDENTITY CASCADE"
             )
         )
     await engine.dispose()

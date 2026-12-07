@@ -6,6 +6,7 @@ import { LoadingScreen } from "./components/LoadingScreen";
 import { AppLayout } from "./pages/AppLayout";
 import { DashboardPage } from "./pages/DashboardPage";
 import { LoginPage } from "./pages/LoginPage";
+import { SearchPage } from "./pages/SearchPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { SourcesPage } from "./pages/SourcesPage";
 import { SourceViewerPage } from "./pages/SourceViewerPage";
@@ -41,6 +42,7 @@ export function App() {
         <Route path="/" element={<DashboardPage />} />
         <Route path="/sources" element={<SourcesPage />} />
         <Route path="/sources/:sourceId" element={<SourceViewerPage />} />
+        <Route path="/search" element={<SearchPage />} />
         <Route path="/system" element={<SystemPage />} />
         <Route path="/settings" element={<SettingsPage />} />
       </Route>

@@ -10,11 +10,12 @@ from pathlib import Path
 
 from sqlalchemy import delete, update
 
+from atlas.chunking import chunk_page
 from atlas.config import Settings
 from atlas.conversion import ConvertedDocument, ConvertedPage, DoclingConverter
 from atlas.db import Database
 from atlas.llamaparse import FallbackPage, LlamaParseClient
-from atlas.models import Job, Source, SourcePage, utcnow
+from atlas.models import Chunk, Job, Source, SourcePage, utcnow
 from atlas.quality import assess_page
 from atlas.runtime_settings import IngestionRuntimeSettings
 from atlas.storage import SourceStorage
@@ -174,31 +175,48 @@ class IngestionService:
             stored = await session.get(Source, source.id)
             if stored is None:
                 raise IngestionError("The source disappeared during ingestion.")
+            await session.execute(delete(Chunk).where(Chunk.source_id == source.id))
             await session.execute(delete(SourcePage).where(SourcePage.source_id == source.id))
+            stored_pages: list[tuple[SourcePage, ConvertedPage]] = []
             for page in document.pages:
-                session.add(
-                    SourcePage(
-                        source_id=source.id,
-                        page_number=page.page_number,
-                        engine=page.engine,
-                        markdown=page.markdown,
-                        text=page.text,
-                        quality_score=page.quality_score,
-                        quality_status=page.quality_status,
-                        language=page.language,
-                        width=page.width,
-                        height=page.height,
-                        blocks=[
-                            {
-                                "kind": block.kind,
-                                "text": block.text,
-                                "markdown": block.markdown,
-                                "bbox": block.bbox,
-                            }
-                            for block in page.blocks
-                        ],
-                    )
+                stored_page = SourcePage(
+                    source_id=source.id,
+                    page_number=page.page_number,
+                    engine=page.engine,
+                    markdown=page.markdown,
+                    text=page.text,
+                    quality_score=page.quality_score,
+                    quality_status=page.quality_status,
+                    language=page.language,
+                    width=page.width,
+                    height=page.height,
+                    blocks=[
+                        {
+                            "kind": block.kind,
+                            "text": block.text,
+                            "markdown": block.markdown,
+                            "bbox": block.bbox,
+                        }
+                        for block in page.blocks
+                    ],
                 )
+                session.add(stored_page)
+                stored_pages.append((stored_page, page))
+            await session.flush()
+            for stored_page, page in stored_pages:
+                for chunk_index, chunk in enumerate(chunk_page(page)):
+                    session.add(
+                        Chunk(
+                            source_id=source.id,
+                            source_page_id=stored_page.id,
+                            page_number=page.page_number,
+                            chunk_index=chunk_index,
+                            text=chunk.text,
+                            content_hash=chunk.content_hash,
+                            token_count=chunk.token_count,
+                            bbox=chunk.bbox,
+                        )
+                    )
             stored.page_count = len(document.pages)
             if stored.status not in {"archived", "superseded"}:
                 stored.status = "ready"

@@ -350,6 +350,71 @@ export async function archiveSource(sourceId: string): Promise<Source> {
   });
 }
 
+export interface SourceSearchSummary {
+  id: string;
+  course: SourceCourse;
+  kind: SourceKind;
+  sensitivity: SourceSensitivity;
+  title: string;
+  filename: string;
+  media_type: string;
+  format: SourceFormat;
+  version: number;
+  page_count: number | null;
+  status: SourceStatus;
+}
+
+export interface SourceSearchResult {
+  chunk_id: string;
+  chunk_index: number;
+  text: string;
+  snippet: string;
+  score: number;
+  page: number;
+  bbox: [number, number, number, number];
+  citation_anchor: string;
+  citation_url: string;
+  source_id: string;
+  course: SourceCourse;
+  kind: SourceKind;
+  format: SourceFormat;
+  source: SourceSearchSummary;
+}
+
+export interface SourceSearchResponse {
+  query: string;
+  items: SourceSearchResult[];
+}
+
+export interface SourceSearchInput {
+  q: string;
+  course?: SourceCourse | "all";
+  kind?: SourceKind | "all";
+  format?: SourceFormat | "all";
+  limit?: number;
+}
+
+export async function searchSources(
+  input: SourceSearchInput,
+): Promise<SourceSearchResponse> {
+  const params = new URLSearchParams({ q: input.q });
+  if (input.course && input.course !== "all") {
+    params.set("course", input.course);
+  }
+  if (input.kind && input.kind !== "all") {
+    params.set("kind", input.kind);
+  }
+  if (input.format && input.format !== "all") {
+    params.set("format", input.format);
+  }
+  if (input.limit) {
+    params.set("limit", String(input.limit));
+  }
+  return request<SourceSearchResponse>(
+    `/api/search/sources?${params.toString()}`,
+  );
+}
+
 export type SettingSource = "database" | "environment" | "default";
 export type SettingConstraints =
   | { type: "boolean" }

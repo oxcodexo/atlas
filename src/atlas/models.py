@@ -10,6 +10,7 @@ from sqlalchemy import (
     BigInteger,
     Boolean,
     CheckConstraint,
+    Computed,
     DateTime,
     Float,
     ForeignKey,
@@ -21,7 +22,7 @@ from sqlalchemy import (
     Uuid,
     func,
 )
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 from atlas.language import DEFAULT_LANGUAGE
@@ -172,6 +173,46 @@ class SourcePage(Base):
     width: Mapped[float | None] = mapped_column(Float, nullable=True)
     height: Mapped[float | None] = mapped_column(Float, nullable=True)
     blocks: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow, server_default=func.now()
+    )
+
+
+class Chunk(Base):
+    __tablename__ = "chunks"
+    __table_args__ = (
+        UniqueConstraint("source_page_id", "chunk_index", name="uq_chunks_page_index"),
+        UniqueConstraint("source_page_id", "content_hash", name="uq_chunks_page_hash"),
+        Index("ix_chunks_source_id", "source_id"),
+        Index("ix_chunks_source_page_id", "source_page_id"),
+        Index("ix_chunks_tsv_french", "tsv_french", postgresql_using="gin"),
+        Index("ix_chunks_tsv_english", "tsv_english", postgresql_using="gin"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    source_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("sources.id", ondelete="CASCADE"))
+    source_page_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("source_pages.id", ondelete="CASCADE")
+    )
+    page_number: Mapped[int] = mapped_column(Integer)
+    chunk_index: Mapped[int] = mapped_column(Integer)
+    text: Mapped[str] = mapped_column(Text)
+    content_hash: Mapped[str] = mapped_column(String(64))
+    token_count: Mapped[int] = mapped_column(Integer)
+    bbox: Mapped[list[float]] = mapped_column(JSONB, default=list)
+    tsv_french: Mapped[Any] = mapped_column(
+        TSVECTOR,
+        Computed("to_tsvector('french', text)", persisted=True),
+        nullable=False,
+    )
+    tsv_english: Mapped[Any] = mapped_column(
+        TSVECTOR,
+        Computed("to_tsvector('english', text)", persisted=True),
+        nullable=False,
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, server_default=func.now()
     )

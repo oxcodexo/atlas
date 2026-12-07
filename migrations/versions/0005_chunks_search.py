@@ -1,0 +1,90 @@
+"""Chunks with French and English full-text indexes.
+
+Revision ID: 0005_chunks_search
+Revises: 0004_language_stage_codes
+Create Date: 2026-12-07
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+
+import sqlalchemy as sa
+from alembic import op
+from sqlalchemy.dialects import postgresql
+
+revision: str = "0005_chunks_search"
+down_revision: str | None = "0004_language_stage_codes"
+branch_labels: str | Sequence[str] | None = None
+depends_on: str | Sequence[str] | None = None
+
+
+def upgrade() -> None:
+    op.create_table(
+        "chunks",
+        sa.Column("id", sa.Uuid(), nullable=False),
+        sa.Column("source_id", sa.Uuid(), nullable=False),
+        sa.Column("source_page_id", sa.Uuid(), nullable=False),
+        sa.Column("page_number", sa.Integer(), nullable=False),
+        sa.Column("chunk_index", sa.Integer(), nullable=False),
+        sa.Column("text", sa.Text(), nullable=False),
+        sa.Column("content_hash", sa.String(length=64), nullable=False),
+        sa.Column("token_count", sa.Integer(), nullable=False),
+        sa.Column(
+            "bbox",
+            postgresql.JSONB(astext_type=sa.Text()),
+            server_default=sa.text("'[]'::jsonb"),
+            nullable=False,
+        ),
+        sa.Column(
+            "tsv_french",
+            postgresql.TSVECTOR(),
+            sa.Computed("to_tsvector('french', text)", persisted=True),
+            nullable=False,
+        ),
+        sa.Column(
+            "tsv_english",
+            postgresql.TSVECTOR(),
+            sa.Computed("to_tsvector('english', text)", persisted=True),
+            nullable=False,
+        ),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.func.now(),
+            nullable=False,
+        ),
+        sa.Column(
+            "updated_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.func.now(),
+            nullable=False,
+        ),
+        sa.ForeignKeyConstraint(["source_id"], ["sources.id"], ondelete="CASCADE"),
+        sa.ForeignKeyConstraint(["source_page_id"], ["source_pages.id"], ondelete="CASCADE"),
+        sa.PrimaryKeyConstraint("id"),
+        sa.UniqueConstraint("source_page_id", "chunk_index", name="uq_chunks_page_index"),
+        sa.UniqueConstraint("source_page_id", "content_hash", name="uq_chunks_page_hash"),
+    )
+    op.create_index("ix_chunks_source_id", "chunks", ["source_id"])
+    op.create_index("ix_chunks_source_page_id", "chunks", ["source_page_id"])
+    op.create_index(
+        "ix_chunks_tsv_french",
+        "chunks",
+        ["tsv_french"],
+        postgresql_using="gin",
+    )
+    op.create_index(
+        "ix_chunks_tsv_english",
+        "chunks",
+        ["tsv_english"],
+        postgresql_using="gin",
+    )
+
+
+def downgrade() -> None:
+    op.drop_index("ix_chunks_tsv_english", table_name="chunks")
+    op.drop_index("ix_chunks_tsv_french", table_name="chunks")
+    op.drop_index("ix_chunks_source_page_id", table_name="chunks")
+    op.drop_index("ix_chunks_source_id", table_name="chunks")
+    op.drop_table("chunks")

@@ -645,6 +645,43 @@ select:focus {
   color: var(--danger);
 }
 
+/* Search */
+
+.search-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  gap: 1rem;
+}
+
+.search-results {
+  display: grid;
+  gap: 1rem;
+}
+
+.search-result {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.search-result-main {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.search-snippet {
+  margin: 0.65rem 0 0;
+  line-height: 1.55;
+}
+
+.search-snippet mark {
+  padding: 0 0.15rem;
+  border-radius: 0.2rem;
+  background: #f7d977;
+  color: inherit;
+}
+
 .job-row {
   display: grid;
   gap: 0.2rem;
@@ -916,6 +953,10 @@ select:focus {
   }
 
   .source-card-main {
+    flex-direction: column;
+  }
+
+  .search-result-main {
     flex-direction: column;
   }
 }

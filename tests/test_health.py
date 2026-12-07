@@ -28,7 +28,7 @@ async def test_system_health_reports_every_service_with_timestamp(
     assert body["services"]["api"]["detail"] == "The API is available."
     assert body["services"]["database"]["status"] == "ok"
     assert body["services"]["database"]["code"] == "health.database.ok"
-    assert body["services"]["database"]["migration"] == "0004_language_stage_codes"
+    assert body["services"]["database"]["migration"] == "0005_chunks_search"
     assert body["services"]["worker"]["status"] == "ok"
     assert body["services"]["worker"]["code"] == "health.worker.ok"
     assert body["services"]["worker"]["worker_id"] == "test-worker"
