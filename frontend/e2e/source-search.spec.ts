@@ -66,11 +66,16 @@ const resultFor = (
   bbox: number[],
   snippet: string,
 ) => ({
+  result_type: "source" as const,
+  result_id: `chunk:${source.id}-chunk`,
   chunk_id: `${source.id}-chunk`,
   chunk_index: 0,
   text: snippet.replace(/<\/?mark>/g, ""),
   snippet,
   score: 0.5,
+  rrf_score: 0.5,
+  boost: 0,
+  matched_by: ["fulltext"] as const,
   page,
   bbox,
   citation_anchor: `/sources/${source.id}?page=${page}&bbox=${bbox.join(",")}`,
@@ -79,6 +84,7 @@ const resultFor = (
   course: source.course,
   kind: source.kind,
   format: source.format,
+  status: source.status,
   source,
 });
 
@@ -111,7 +117,7 @@ test("search filters by course, kind, and format and opens the cited passage", a
     await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
   }
 
-  await page.route(/\/api\/search\/sources(\?.*)?$/, async (route) => {
+  await page.route(/\/api\/search(\?.*)?$/, async (route) => {
     const url = new URL(route.request().url());
     const course = url.searchParams.get("course");
     const kind = url.searchParams.get("kind");
@@ -123,7 +129,13 @@ test("search filters by course, kind, and format and opens the cited passage", a
         (!format || item.format === format),
     );
     await route.fulfill({
-      json: { query: url.searchParams.get("q"), items },
+      json: {
+        query: url.searchParams.get("q"),
+        degraded: false,
+        degraded_reason: null,
+        embedding_model: "openai/text-embedding-3-small",
+        items,
+      },
     });
   });
   await page.route(new RegExp(`/api/sources/${pdfSource.id}(\\?.*)?$`), async (route) => {

@@ -279,8 +279,8 @@ migrations used in production. The Playwright browser suite starts its own
 disposable PostgreSQL container and the real FastAPI app, then verifies login,
 the protected shell, `/system` health cards, session persistence on reload,
 ingestion-settings save/reload/reset, source citation fidelity across a language
-switch, separate source kind/format badges and format filtering, full-text source
-search filters and citation deep links, and logout.
+switch, separate source kind/format badges and format filtering, hybrid search
+filters and citation deep links, and logout.
 
 ## API and security
 
@@ -303,7 +303,8 @@ search filters and citation deep links, and logout.
 - `POST /api/sources/{id}/versions` — upload a replacement file as a new version.
 - `POST /api/sources/{id}/reingest` — queue a fresh ingestion job from the stored file.
 - `POST /api/sources/{id}/archive` — hide the source from new searches.
-- `GET /api/search/sources` — ranked French/English full-text chunks with source, page, bounding box, snippet, and citation link; filter with `course`, `kind`, and `format`.
+- `GET /api/search` — hybrid source-and-wiki search with reciprocal rank fusion, trust/recency boosts, `degraded` fallback metadata, evidence, and citation links.
+- `GET /api/search/sources` — source-only French/English full-text chunks with source, page, bounding box, snippet, and citation link; filter with `course`, `kind`, and `format`.
 - `GET /api/wiki/pages` — browse and rank wiki pages with `q`, `course`, `type`, and `status` filters; approved pages rank above drafts.
 - `POST /api/wiki/notes` — create a student note in `ADA`-style course namespaces, commit it to Git, and regenerate the indexes (CSRF required).
 - `GET /api/wiki/pages/{id}` and `GET /api/wiki/pages/{id}/history` — page content, provenance, evidence, and Git history.
@@ -330,7 +331,7 @@ compose.yaml        loopback-only local stack
 
 ## Out of scope for this ticket
 
-Embeddings and hybrid search, wiki proposals and the review queue, MCP, quizzes,
-mastery, backups, and Tailscale arrive in later tickets. The schema and service
-boundaries here are deliberately small so those features can land without
-reshaping auth, the worker, the source pipeline, or the wiki write path.
+Wiki proposals and the review queue, MCP, quizzes, mastery, backups, and
+Tailscale arrive in later tickets. The schema and service boundaries here are
+deliberately small so those features can land without reshaping auth, the
+worker, the source pipeline, or the wiki write path.

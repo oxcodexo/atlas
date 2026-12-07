@@ -415,6 +415,69 @@ export async function searchSources(
   );
 }
 
+export type SearchMatch = "fulltext" | "vector";
+
+export interface HybridSourceSearchResult extends SourceSearchResult {
+  result_type: "source";
+  result_id: string;
+  status: SourceStatus;
+  matched_by: SearchMatch[];
+  rrf_score: number;
+  boost: number;
+}
+
+export interface HybridWikiSearchResult {
+  result_type: "wiki";
+  result_id: string;
+  id: string;
+  course: SourceCourse;
+  type: WikiPageType;
+  title: string;
+  origin: WikiOrigin;
+  ai_generated: boolean;
+  status: WikiStatus;
+  path: string;
+  snippet: string;
+  citation_anchor: string;
+  citation_url: string;
+  evidence: WikiResolvedEvidence[];
+  score: number;
+  rrf_score: number;
+  boost: number;
+  matched_by: SearchMatch[];
+}
+
+export type HybridSearchResult =
+  | HybridSourceSearchResult
+  | HybridWikiSearchResult;
+
+export interface HybridSearchResponse {
+  query: string;
+  degraded: boolean;
+  degraded_reason: string | null;
+  embedding_model: string;
+  items: HybridSearchResult[];
+}
+
+export async function searchHybrid(
+  input: SourceSearchInput,
+): Promise<HybridSearchResponse> {
+  const params = new URLSearchParams({ q: input.q });
+  if (input.course && input.course !== "all") {
+    params.set("course", input.course);
+  }
+  if (input.kind && input.kind !== "all") {
+    params.set("kind", input.kind);
+  }
+  if (input.format && input.format !== "all") {
+    params.set("format", input.format);
+  }
+  if (input.limit) {
+    params.set("limit", String(input.limit));
+  }
+  return request<HybridSearchResponse>(`/api/search?${params.toString()}`);
+}
+
 export type SettingSource = "database" | "environment" | "default";
 export type SettingConstraints =
   | { type: "boolean" }

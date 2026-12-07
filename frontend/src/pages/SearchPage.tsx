@@ -3,8 +3,10 @@ import { useTranslation } from "react-i18next";
 import { Link, useSearchParams } from "react-router-dom";
 
 import {
-  searchSources,
-  type SourceSearchResult,
+  searchHybrid,
+  type HybridSearchResponse,
+  type HybridSourceSearchResult,
+  type HybridWikiSearchResult,
 } from "../api";
 import { translateApiError } from "../errors";
 import { formatNumber } from "../format";
@@ -16,6 +18,13 @@ import {
   formatLabel,
   kindLabel,
 } from "../sources";
+import {
+  WIKI_ORIGIN_CLASS,
+  WIKI_STATUS_CLASS,
+  originLabel,
+  statusLabel,
+  typeLabel,
+} from "../wiki";
 
 type FilterValue<T extends string> = T | "all";
 
@@ -49,8 +58,142 @@ function HighlightedSnippet({ snippet }: { snippet: string }) {
   );
 }
 
-export function SearchPage() {
+function SourceResultCard({ result }: { result: HybridSourceSearchResult }) {
   const { t, i18n } = useTranslation();
+  return (
+    <article
+      className="panel search-result"
+      data-testid={`search-result-${result.chunk_id}`}
+    >
+      <div className="search-result-main">
+        <div>
+          <div className="source-card-heading">
+            <Link
+              to={result.citation_anchor}
+              className="source-title"
+              data-testid={`search-result-link-${result.chunk_id}`}
+            >
+              {result.source.title}
+            </Link>
+            <span
+              className="badge neutral"
+              data-testid={`search-result-kind-${result.chunk_id}`}
+            >
+              {kindLabel(t, result.source.kind)}
+            </span>
+            <span
+              className="badge neutral"
+              data-testid={`search-result-format-${result.chunk_id}`}
+            >
+              {formatLabel(t, result.source.format)}
+            </span>
+            <span className="badge neutral">
+              {t("search.page", {
+                number: formatNumber(result.page, i18n.language),
+              })}
+            </span>
+          </div>
+          <p className="muted source-meta">
+            {courseDescription(t, result.source.course)}
+            {" · "}
+            {result.source.filename}
+            {" · v"}
+            {formatNumber(result.source.version, i18n.language)}
+          </p>
+          <p
+            className="search-snippet"
+            data-testid={`search-snippet-${result.chunk_id}`}
+          >
+            <HighlightedSnippet snippet={result.snippet} />
+          </p>
+        </div>
+        <Link
+          className="ghost"
+          to={result.citation_anchor}
+          data-testid={`search-open-${result.chunk_id}`}
+        >
+          {t("search.open")}
+        </Link>
+      </div>
+    </article>
+  );
+}
+
+function WikiResultCard({ result }: { result: HybridWikiSearchResult }) {
+  const { t, i18n } = useTranslation();
+  const firstCitation = result.evidence.find(
+    (item) => item.citation_anchor !== null,
+  );
+  return (
+    <article
+      className="panel search-result"
+      data-testid={`search-result-${result.id}`}
+    >
+      <div className="search-result-main">
+        <div>
+          <div className="source-card-heading">
+            <Link
+              to={result.citation_anchor}
+              className="source-title"
+              data-testid={`search-result-link-${result.id}`}
+            >
+              {result.title}
+            </Link>
+            <span
+              className={`badge ${WIKI_STATUS_CLASS[result.status]}`}
+              data-testid={`search-result-status-${result.id}`}
+            >
+              {statusLabel(t, result.status)}
+            </span>
+            <span className="badge neutral">{typeLabel(t, result.type)}</span>
+            <span className={`badge ${WIKI_ORIGIN_CLASS[result.origin]}`}>
+              {originLabel(t, result.origin)}
+            </span>
+          </div>
+          <p className="muted source-meta">
+            {courseDescription(t, result.course)}
+            {" · "}
+            {result.path}
+          </p>
+          <p
+            className="search-snippet"
+            data-testid={`search-snippet-${result.id}`}
+          >
+            <HighlightedSnippet snippet={result.snippet} />
+          </p>
+          {result.evidence.length > 0 ? (
+            <p
+              className="muted source-meta"
+              data-testid={`search-evidence-${result.id}`}
+            >
+              {t("search.evidence", {
+                count: formatNumber(result.evidence.length, i18n.language),
+              })}
+              {firstCitation?.citation_anchor ? (
+                <>
+                  {" · "}
+                  <Link to={firstCitation.citation_anchor}>
+                    {t("search.openEvidence")}
+                  </Link>
+                </>
+              ) : null}
+            </p>
+          ) : null}
+        </div>
+        <Link
+          className="ghost"
+          to={result.citation_anchor}
+          data-testid={`search-open-${result.id}`}
+        >
+          {t("search.openPage")}
+        </Link>
+      </div>
+    </article>
+  );
+}
+
+export function SearchPage() {
+  const { t } = useTranslation();
   const [searchParams, setSearchParams] = useSearchParams();
   const query = searchParams.get("q")?.trim() ?? "";
   const course = filterValue(searchParams.get("course"), COURSE_CODES);
@@ -58,7 +201,7 @@ export function SearchPage() {
   const format = filterValue(searchParams.get("format"), FORMATS);
 
   const [term, setTerm] = useState(query);
-  const [results, setResults] = useState<SourceSearchResult[] | null>(null);
+  const [response, setResponse] = useState<HybridSearchResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -68,19 +211,19 @@ export function SearchPage() {
 
   useEffect(() => {
     if (!query) {
-      setResults(null);
+      setResponse(null);
       setError(null);
       setLoading(false);
       return;
     }
     let cancelled = false;
     setLoading(true);
-    searchSources({ q: query, course, kind, format })
+    searchHybrid({ q: query, course, kind, format })
       .then((body) => {
         if (cancelled) {
           return;
         }
-        setResults(body.items);
+        setResponse(body);
         setError(null);
       })
       .catch((caught: unknown) => {
@@ -119,6 +262,8 @@ export function SearchPage() {
     }
     setSearchParams(next);
   }
+
+  const results = response?.items ?? null;
 
   return (
     <section className="page-section">
@@ -207,6 +352,12 @@ export function SearchPage() {
         </p>
       ) : null}
 
+      {response?.degraded ? (
+        <article className="panel note" data-testid="search-degraded">
+          <p className="muted">{t("search.degraded")}</p>
+        </article>
+      ) : null}
+
       {!query ? (
         <article className="panel note">
           <p className="muted">{t("search.prompt")}</p>
@@ -221,64 +372,13 @@ export function SearchPage() {
 
       {results && results.length > 0 ? (
         <div className="search-results">
-          {results.map((result) => (
-            <article
-              className="panel search-result"
-              data-testid={`search-result-${result.chunk_id}`}
-              key={result.chunk_id}
-            >
-              <div className="search-result-main">
-                <div>
-                  <div className="source-card-heading">
-                    <Link
-                      to={result.citation_anchor}
-                      className="source-title"
-                      data-testid={`search-result-link-${result.chunk_id}`}
-                    >
-                      {result.source.title}
-                    </Link>
-                    <span
-                      className="badge neutral"
-                      data-testid={`search-result-kind-${result.chunk_id}`}
-                    >
-                      {kindLabel(t, result.source.kind)}
-                    </span>
-                    <span
-                      className="badge neutral"
-                      data-testid={`search-result-format-${result.chunk_id}`}
-                    >
-                      {formatLabel(t, result.source.format)}
-                    </span>
-                    <span className="badge neutral">
-                      {t("search.page", {
-                        number: formatNumber(result.page, i18n.language),
-                      })}
-                    </span>
-                  </div>
-                  <p className="muted source-meta">
-                    {courseDescription(t, result.source.course)}
-                    {" · "}
-                    {result.source.filename}
-                    {" · v"}
-                    {formatNumber(result.source.version, i18n.language)}
-                  </p>
-                  <p
-                    className="search-snippet"
-                    data-testid={`search-snippet-${result.chunk_id}`}
-                  >
-                    <HighlightedSnippet snippet={result.snippet} />
-                  </p>
-                </div>
-                <Link
-                  className="ghost"
-                  to={result.citation_anchor}
-                  data-testid={`search-open-${result.chunk_id}`}
-                >
-                  {t("search.open")}
-                </Link>
-              </div>
-            </article>
-          ))}
+          {results.map((result) =>
+            result.result_type === "source" ? (
+              <SourceResultCard key={result.result_id} result={result} />
+            ) : (
+              <WikiResultCard key={result.result_id} result={result} />
+            ),
+          )}
         </div>
       ) : null}
     </section>

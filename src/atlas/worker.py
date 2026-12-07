@@ -20,6 +20,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from atlas.config import Settings, get_settings
 from atlas.conversion import DoclingConverter
 from atlas.db import Database
+from atlas.embeddings import EMBEDDING_JOB_KIND, EmbeddingService
 from atlas.ingestion import IngestionService
 from atlas.llamaparse import LlamaParseClient
 from atlas.logging import configure_logging
@@ -45,12 +46,14 @@ class Worker:
         *,
         converter: DoclingConverter | None = None,
         llamaparse: LlamaParseClient | None = None,
+        embedding: EmbeddingService | None = None,
     ) -> None:
         self.settings = settings
         self.db = db
         self.worker_id = worker_id or settings.worker_id or _default_worker_id()
         self.converter = converter
         self.llamaparse = llamaparse
+        self.embedding = embedding
 
     async def heartbeat(self) -> None:
         now = _now()
@@ -175,10 +178,28 @@ class Worker:
         return {
             "noop": self._handle_noop,
             "source.ingest": self._handle_source_ingest,
+            EMBEDDING_JOB_KIND: self._handle_reembed,
         }
 
     async def _handle_noop(self, job: Job) -> None:
         await asyncio.sleep(0)
+
+    def _embedding_service(self) -> EmbeddingService:
+        if self.embedding is None:
+            raise ValueError("the worker has no embedding service")
+        return self.embedding
+
+    async def _handle_reembed(self, job: Job) -> None:
+        payload = job.payload or {}
+        model = payload.get("model")
+        mode = payload.get("mode", "missing")
+        if not isinstance(model, str) or not model:
+            raise ValueError("the re-embed job has no target model")
+        if mode not in {"missing", "full"}:
+            raise ValueError(f"unknown re-embed mode: {mode}")
+        service = self._embedding_service()
+        async with self.db.session() as session:
+            await service.reembed(session, target_model=model, mode=mode)
 
     async def _handle_source_ingest(self, job: Job) -> None:
         runtime = await self._runtime_settings_for(job)
@@ -196,6 +217,7 @@ class Worker:
             converter=converter,
             llamaparse=llamaparse,
             runtime_settings=runtime,
+            embedding=self.embedding,
         )
         await service.process(job)
 
@@ -231,7 +253,11 @@ async def run_worker(settings: Settings) -> None:
     configure_logging(settings)
     db = Database(settings.database_dsn)
     try:
-        await Worker(settings, db).run_forever()
+        await Worker(
+            settings,
+            db,
+            embedding=EmbeddingService(settings),
+        ).run_forever()
     finally:
         await db.dispose()
 

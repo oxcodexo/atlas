@@ -74,6 +74,13 @@ class Settings(BaseSettings):
     embedding_dimension: int | None = None
     doctor_timeout_seconds: float = 30.0
 
+    embedding_timeout_seconds: float = 30.0
+    embedding_batch_size: int = 32
+    embedding_max_chars: int = 6000
+    hybrid_rrf_k: int = 60
+    hybrid_candidate_limit: int = 50
+    hybrid_max_cosine_distance: float = 1.0
+
     worker_heartbeat_seconds: float = 5.0
     worker_stale_seconds: float = 30.0
     worker_poll_seconds: float = 1.0
@@ -191,6 +198,18 @@ class Settings(BaseSettings):
             raise ValueError("ATLAS_LLAMAPARSE_TIMEOUT_SECONDS must be positive")
         if self.llamaparse_poll_seconds < 0:
             raise ValueError("ATLAS_LLAMAPARSE_POLL_SECONDS must not be negative")
+        if self.embedding_timeout_seconds <= 0:
+            raise ValueError("ATLAS_EMBEDDING_TIMEOUT_SECONDS must be positive")
+        if self.embedding_batch_size < 1:
+            raise ValueError("ATLAS_EMBEDDING_BATCH_SIZE must be at least 1")
+        if self.embedding_max_chars < 100:
+            raise ValueError("ATLAS_EMBEDDING_MAX_CHARS must be at least 100")
+        if self.hybrid_rrf_k < 1:
+            raise ValueError("ATLAS_HYBRID_RRF_K must be at least 1")
+        if self.hybrid_candidate_limit < 1:
+            raise ValueError("ATLAS_HYBRID_CANDIDATE_LIMIT must be at least 1")
+        if not 0 <= self.hybrid_max_cosine_distance <= 2:
+            raise ValueError("ATLAS_HYBRID_MAX_COSINE_DISTANCE must be between 0 and 2")
         return self
 
     @property

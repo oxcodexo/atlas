@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Query, Request
@@ -10,11 +11,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from atlas.api.deps import get_current_session, get_db, require_session_csrf
 from atlas.api.sources import Course
+from atlas.embeddings import EmbeddingService
 from atlas.models import AuthSession, User
 from atlas.wiki import WikiPageRecord, WikiService, page_dict
 
 PageType = Literal["concept", "source", "synthesis", "report", "note"]
 WikiStatus = Literal["draft", "approved", "deprecated"]
+
+logger = logging.getLogger("atlas.api.wiki")
 
 router = APIRouter(prefix="/api/wiki", tags=["wiki"])
 
@@ -49,6 +53,11 @@ def _wiki(request: Request) -> WikiService:
     return service
 
 
+def _embedding(request: Request) -> EmbeddingService:
+    service: EmbeddingService = request.app.state.embedding
+    return service
+
+
 async def _actor(db: AsyncSession, session: AuthSession) -> str:
     user = await db.get(User, session.user_id)
     return user.username if user is not None else f"user-{session.user_id}"
@@ -66,6 +75,25 @@ async def _write_response(
         "lint": lint,
         "commit": commit,
     }
+
+
+async def _refresh_embedding(
+    request: Request,
+    db: AsyncSession,
+    page_id: str,
+) -> None:
+    embedding = _embedding(request)
+    try:
+        await embedding.index_page(db, page_id)
+    except Exception:
+        logger.exception("wiki page embedding failed", extra={"page_id": page_id})
+        try:
+            await embedding.enqueue_missing(db)
+        except Exception:
+            logger.exception(
+                "wiki page embedding backfill could not be queued",
+                extra={"page_id": page_id},
+            )
 
 
 @router.post("/notes", status_code=201)
@@ -158,6 +186,7 @@ async def approve_page(
         page_id=page_id,
         status="approved",
     )
+    await _refresh_embedding(request, db, page.id)
     return await _write_response(service, page, lint, commit)
 
 
@@ -176,6 +205,7 @@ async def deprecate_page(
         page_id=page_id,
         status="deprecated",
     )
+    await _refresh_embedding(request, db, page.id)
     return await _write_response(service, page, lint, commit)
 
 
@@ -214,7 +244,15 @@ async def reindex_wiki(
     session: Annotated[AuthSession, Depends(require_session_csrf)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> dict[str, str]:
-    await _wiki(request).sync(db)
+    service = _wiki(request)
+    await service.sync(db)
+    embedding = _embedding(request)
+    pages = await embedding.eligible_wiki_pages(db)
+    await embedding.index_wiki_pages(
+        db,
+        pages,
+        model=await embedding.active_model(db),
+    )
     return {"status": "ok"}
 
 

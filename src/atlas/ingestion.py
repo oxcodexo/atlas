@@ -14,6 +14,7 @@ from atlas.chunking import chunk_page
 from atlas.config import Settings
 from atlas.conversion import ConvertedDocument, ConvertedPage, DoclingConverter
 from atlas.db import Database
+from atlas.embeddings import EmbeddingService
 from atlas.llamaparse import FallbackPage, LlamaParseClient
 from atlas.models import Chunk, Job, Source, SourcePage, utcnow
 from atlas.quality import assess_page
@@ -46,6 +47,7 @@ class IngestionService:
         storage: SourceStorage | None = None,
         runtime_settings: IngestionRuntimeSettings | None = None,
         wiki: WikiService | None = None,
+        embedding: EmbeddingService | None = None,
     ) -> None:
         self.settings = settings
         self.db = db
@@ -54,6 +56,7 @@ class IngestionService:
         self.storage = storage or SourceStorage(settings.source_dir)
         self.runtime_settings = runtime_settings or IngestionRuntimeSettings.from_settings(settings)
         self.wiki = wiki or WikiService(settings)
+        self.embedding = embedding
 
     async def process(self, job: Job) -> None:
         source_id = self._source_id(job)
@@ -75,6 +78,8 @@ class IngestionService:
             await self._apply_fallback(job, source, document)
             await self._set_job(job.id, 90, "saving_pages")
             await self._persist(source, document)
+            await self._set_job(job.id, 93, "embedding")
+            await self._embed_source(source_id)
             await self._set_job(job.id, 95, "publishing_wiki")
             await self._publish_source_page(source_id)
         except Exception:
@@ -236,13 +241,47 @@ class IngestionService:
                 )
             await session.commit()
 
+    async def _embed_source(self, source_id: uuid.UUID) -> None:
+        if self.embedding is None:
+            return
+        try:
+            async with self.db.session() as session:
+                await self.embedding.index_source(session, source_id)
+        except Exception:
+            # Embeddings are an enhancement. The source stays usable through
+            # full-text search and a background job backfills the vectors.
+            logger.exception("source embedding failed", extra={"source_id": str(source_id)})
+            try:
+                async with self.db.session() as session:
+                    await self.embedding.enqueue_missing(session)
+            except Exception:
+                logger.exception(
+                    "embedding backfill job could not be queued",
+                    extra={"source_id": str(source_id)},
+                )
+
     async def _publish_source_page(self, source_id: uuid.UUID) -> None:
         # Wiki publication needs Git and the wiki directory. A failure there must
         # not turn a successfully converted source into a failed one; the next
         # startup backfills any missing source page.
         try:
             async with self.db.session() as session:
-                await self.wiki.publish_source(session, source_id)
+                page = await self.wiki.publish_source(session, source_id)
+                if page is not None and self.embedding is not None:
+                    try:
+                        await self.embedding.index_page(session, page.id)
+                    except Exception:
+                        logger.exception(
+                            "source page embedding failed",
+                            extra={"source_id": str(source_id), "page_id": page.id},
+                        )
+                        try:
+                            await self.embedding.enqueue_missing(session)
+                        except Exception:
+                            logger.exception(
+                                "source page embedding backfill could not be queued",
+                                extra={"source_id": str(source_id)},
+                            )
         except Exception:
             logger.exception(
                 "source page publication failed",

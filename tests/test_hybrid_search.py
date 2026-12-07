@@ -1,0 +1,298 @@
+from __future__ import annotations
+
+from datetime import UTC, datetime
+
+import httpx
+import pytest
+
+from atlas.search import RankingSignals, ranking_boost, reciprocal_rank_fusion
+from tests.test_embeddings import ingest, keyword_embedding
+from tests.test_sources import authenticate
+
+NOW = datetime(2026, 12, 7, 12, 0, tzinfo=UTC)
+
+
+def test_reciprocal_rank_fusion_sums_each_retriever_contribution() -> None:
+    fused = reciprocal_rank_fusion(
+        [
+            ["a", "b"],
+            ["b", "c"],
+        ],
+        k=60,
+    )
+
+    assert fused["a"] == pytest.approx(1 / 61)
+    assert fused["b"] == pytest.approx(1 / 62 + 1 / 61)
+    assert fused["c"] == pytest.approx(1 / 62)
+    assert list(sorted(fused, key=fused.get, reverse=True)) == ["b", "a", "c"]
+
+
+def test_reciprocal_rank_fusion_ignores_duplicates_within_one_ranker() -> None:
+    fused = reciprocal_rank_fusion([["a", "a", "b"]], k=60)
+
+    assert fused["a"] == pytest.approx(1 / 61)
+    assert fused["b"] == pytest.approx(1 / 63)
+
+
+def test_ranking_boost_rewards_trust_and_recency() -> None:
+    approved = ranking_boost(
+        RankingSignals(
+            status="approved",
+            origin="official",
+            exam_relevant=True,
+            updated_at=NOW,
+        ),
+        now=NOW,
+    )
+    draft = ranking_boost(
+        RankingSignals(
+            status="draft",
+            origin="student",
+            exam_relevant=False,
+            updated_at=None,
+        ),
+        now=NOW,
+    )
+
+    assert approved == pytest.approx(0.05)
+    assert draft == pytest.approx(0.002)
+    assert approved > draft
+
+
+def test_ranking_boost_halves_recency_every_180_days() -> None:
+    recent = ranking_boost(
+        RankingSignals(
+            status="approved",
+            origin="ai",
+            exam_relevant=False,
+            updated_at=NOW,
+        ),
+        now=NOW,
+    )
+    stale = ranking_boost(
+        RankingSignals(
+            status="approved",
+            origin="ai",
+            exam_relevant=False,
+            updated_at=datetime(2025, 12, 12, 12, 0, tzinfo=UTC),
+        ),
+        now=NOW,
+    )
+
+    # 180 days is two half-lives: the recency share falls from 0.006 to 0.0015.
+    assert recent == pytest.approx(0.026)
+    assert stale == pytest.approx(0.0215)
+
+
+async def create_note(
+    client: httpx.AsyncClient,
+    headers: dict[str, str],
+    *,
+    title: str,
+    body: str,
+) -> str:
+    response = await client.post(
+        "/api/wiki/notes",
+        json={
+            "course": "ada",
+            "title": title,
+            "body": body,
+            "tags": [],
+            "concepts": [],
+        },
+        headers=headers,
+    )
+    assert response.status_code == 201, response.text
+    return response.json()["page"]["id"]
+
+
+async def approve_note(
+    client: httpx.AsyncClient,
+    headers: dict[str, str],
+    page_id: str,
+) -> None:
+    response = await client.post(f"/api/wiki/pages/{page_id}/approve", headers=headers)
+    assert response.status_code == 200, response.text
+
+
+async def test_hybrid_search_returns_merged_source_and_wiki_results(
+    client: httpx.AsyncClient, login, settings, database, fake_upstream
+) -> None:
+    fake_upstream.embedding_fn = keyword_embedding
+    headers = await authenticate(client, login)
+    created = await ingest(
+        client,
+        headers,
+        settings,
+        database,
+        fake_upstream,
+        title="Récursivité",
+        text="La récursivité est une technique fondamentale.",
+    )
+    note_id = await create_note(
+        client,
+        headers,
+        title="Récursivité approuvée",
+        body="La récursivité résout un problème en s'appelant elle-même.",
+    )
+    await approve_note(client, headers, note_id)
+
+    response = await client.get("/api/search", params={"q": "récursivité"})
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["query"] == "récursivité"
+    assert body["degraded"] is False
+    assert body["degraded_reason"] is None
+
+    by_type = {item["result_type"]: item for item in body["items"]}
+    assert set(by_type) == {"source", "wiki"}
+
+    source = by_type["source"]
+    assert source["source_id"] == created["id"]
+    assert source["status"] == "ready"
+    assert source["citation_anchor"].startswith(f"/sources/{created['id']}")
+    assert source["citation_url"].endswith(source["citation_anchor"])
+    assert set(source["matched_by"]) == {"fulltext", "vector"}
+
+    wiki = by_type["wiki"]
+    assert wiki["id"] == note_id
+    assert wiki["status"] == "approved"
+    assert wiki["origin"] == "student"
+    assert wiki["citation_anchor"] == f"/wiki/{note_id}"
+    assert wiki["citation_url"].endswith(f"/wiki/{note_id}")
+    assert wiki["evidence"] == []
+    assert wiki["score"] > 0
+
+
+async def test_hybrid_search_keeps_drafts_visible_but_below_approved_pages(
+    client: httpx.AsyncClient, login, settings, database, fake_upstream
+) -> None:
+    fake_upstream.embedding_fn = keyword_embedding
+    headers = await authenticate(client, login)
+    approved_id = await create_note(
+        client,
+        headers,
+        title="Récursivité approuvée",
+        body="La récursivité est approuvée par le cours.",
+    )
+    await approve_note(client, headers, approved_id)
+    draft_id = await create_note(
+        client,
+        headers,
+        title="Récursivité brouillon",
+        body="La récursivité reste un brouillon.",
+    )
+
+    response = await client.get("/api/search", params={"q": "récursivité"})
+    assert response.status_code == 200, response.text
+    items = response.json()["items"]
+    wiki_ids = [item["id"] for item in items if item["result_type"] == "wiki"]
+    assert wiki_ids == [approved_id, draft_id]
+
+    approved = next(item for item in items if item.get("id") == approved_id)
+    draft = next(item for item in items if item.get("id") == draft_id)
+    assert approved["score"] > draft["score"]
+    assert approved["status"] == "approved"
+    assert draft["status"] == "draft"
+    assert "vector" in approved["matched_by"]
+    assert draft["matched_by"] == ["fulltext"]
+
+
+async def test_hybrid_search_recalls_a_paraphrase_through_the_vector_index(
+    client: httpx.AsyncClient, login, settings, database, fake_upstream
+) -> None:
+    def paraphrase_embedding(text: str) -> list[float]:
+        folded = text.casefold()
+        if "récurs" in folded or "auto" in folded or "référence" in folded:
+            return [1.0, 0.0, 0.0]
+        return [0.0, 0.0, 1.0]
+
+    fake_upstream.embedding_fn = paraphrase_embedding
+    headers = await authenticate(client, login)
+    await ingest(
+        client,
+        headers,
+        settings,
+        database,
+        fake_upstream,
+        title="Récursivité",
+        text="La récursivité est une technique fondamentale.",
+    )
+
+    response = await client.get("/api/search", params={"q": "auto-référence"})
+    assert response.status_code == 200, response.text
+    items = response.json()["items"]
+    assert items
+    source = next(item for item in items if item["result_type"] == "source")
+    assert source["matched_by"] == ["vector"]
+    assert source["snippet"]
+
+
+async def test_hybrid_search_degrades_to_full_text_when_the_query_embedding_fails(
+    client: httpx.AsyncClient, login, settings, database, fake_upstream
+) -> None:
+    fake_upstream.embedding_fn = keyword_embedding
+    headers = await authenticate(client, login)
+    await ingest(
+        client,
+        headers,
+        settings,
+        database,
+        fake_upstream,
+        title="Récursivité",
+        text="La récursivité est une technique fondamentale.",
+    )
+
+    fake_upstream.embedding_status = 502
+    response = await client.get("/api/search", params={"q": "récursivité"})
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["degraded"] is True
+    assert body["degraded_reason"] == "embedding.request_failed"
+    assert body["items"]
+    assert all(item["matched_by"] == ["fulltext"] for item in body["items"])
+
+
+async def test_hybrid_search_excludes_personal_and_restricted_sources(
+    client: httpx.AsyncClient, login, settings, database, fake_upstream
+) -> None:
+    fake_upstream.embedding_fn = keyword_embedding
+    headers = await authenticate(client, login)
+    course = await ingest(
+        client,
+        headers,
+        settings,
+        database,
+        fake_upstream,
+        title="Cours",
+        text="La récursivité est une technique fondamentale.",
+    )
+    await ingest(
+        client,
+        headers,
+        settings,
+        database,
+        fake_upstream,
+        title="Personnel",
+        text="La récursivité personnelle.",
+        filename="ada_sample.pdf",
+        sensitivity="personal",
+    )
+    await ingest(
+        client,
+        headers,
+        settings,
+        database,
+        fake_upstream,
+        title="Restreint",
+        text="La récursivité restreinte.",
+        filename="ada_td.docx",
+        sensitivity="restricted",
+    )
+
+    response = await client.get("/api/search", params={"q": "récursivité"})
+    assert response.status_code == 200, response.text
+    source_ids = {
+        item["source_id"] for item in response.json()["items"] if item["result_type"] == "source"
+    }
+    assert source_ids == {course["id"]}

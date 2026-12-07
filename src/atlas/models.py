@@ -6,6 +6,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
+from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
     BigInteger,
     Boolean,
@@ -221,6 +222,47 @@ class Chunk(Base):
     )
 
 
+class EmbeddingCache(Base):
+    """Provider embeddings keyed by content hash and model.
+
+    Re-indexing unchanged text never calls 9Router again, and the same vector
+    can be shared by identical chunks or pages in different sources.
+    """
+
+    __tablename__ = "embedding_cache"
+    __table_args__ = (Index("ix_embedding_cache_model", "model"),)
+
+    content_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    model: Mapped[str] = mapped_column(String(200), primary_key=True)
+    embedding: Mapped[list[float]] = mapped_column(Vector())
+    dimension: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, server_default=func.now()
+    )
+
+
+class ChunkEmbedding(Base):
+    """One chunk vector per embedding model.
+
+    Keeping a row per model lets a re-embed job build the new index while the
+    previous model remains queryable.
+    """
+
+    __tablename__ = "chunk_embeddings"
+    __table_args__ = (Index("ix_chunk_embeddings_model", "model"),)
+
+    chunk_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("chunks.id", ondelete="CASCADE"), primary_key=True
+    )
+    model: Mapped[str] = mapped_column(String(200), primary_key=True)
+    content_hash: Mapped[str] = mapped_column(String(64))
+    embedding: Mapped[list[float]] = mapped_column(Vector())
+    dimension: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, server_default=func.now()
+    )
+
+
 class WikiPage(Base):
     """Rebuildable database mirror of one Markdown wiki page."""
 
@@ -257,6 +299,24 @@ class WikiPage(Base):
         TSVECTOR,
         Computed("to_tsvector('english', title || ' ' || body)", persisted=True),
         nullable=False,
+    )
+
+
+class WikiPageEmbedding(Base):
+    """One approved wiki page vector per embedding model."""
+
+    __tablename__ = "wiki_page_embeddings"
+    __table_args__ = (Index("ix_wiki_page_embeddings_model", "model"),)
+
+    page_id: Mapped[str] = mapped_column(
+        ForeignKey("wiki_pages.id", ondelete="CASCADE"), primary_key=True
+    )
+    model: Mapped[str] = mapped_column(String(200), primary_key=True)
+    content_hash: Mapped[str] = mapped_column(String(64))
+    embedding: Mapped[list[float]] = mapped_column(Vector())
+    dimension: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, server_default=func.now()
     )
 
 

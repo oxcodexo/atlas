@@ -65,6 +65,8 @@ class FakeUpstream:
         self.json_mode = "ok"
         self.embedding_mode = "ok"
         self.embedding_dimension = 3
+        self.embedding_fn: Callable[[str], list[float]] | None = None
+        self.embedding_inputs: list[list[str]] = []
         self.chat_response_model = "openai/gpt-4o-mini"
         self.embedding_response_model = "openai/text-embedding-3-small"
         self.requests: list[httpx.Request] = []
@@ -97,7 +99,7 @@ class FakeUpstream:
         if path == "/v1/embeddings":
             if self.embedding_status >= 400:
                 return self._api_error(self.embedding_status)
-            return self._embedding()
+            return self._embedding(body)
         if path == "/v1/chat/completions":
             if "tools" in body:
                 if self.tool_status >= 400:
@@ -192,16 +194,27 @@ class FakeUpstream:
             },
         )
 
-    def _embedding(self) -> httpx.Response:
+    def _embedding(self, body: dict[str, Any]) -> httpx.Response:
+        raw = body.get("input", [])
+        inputs = [raw] if isinstance(raw, str) else [str(item) for item in raw]
+        self.embedding_inputs.append(inputs)
         if self.embedding_mode == "empty":
-            vector: list[float] = []
+            vectors: list[list[float]] = [[]]
         else:
-            vector = [0.1] * self.embedding_dimension
+            vectors = [
+                self.embedding_fn(text)
+                if self.embedding_fn is not None
+                else [0.1] * self.embedding_dimension
+                for text in inputs
+            ]
         return httpx.Response(
             200,
             json={
                 "object": "list",
-                "data": [{"object": "embedding", "index": 0, "embedding": vector}],
+                "data": [
+                    {"object": "embedding", "index": index, "embedding": vector}
+                    for index, vector in enumerate(vectors)
+                ],
                 "model": self.embedding_response_model,
             },
         )
@@ -258,7 +271,8 @@ async def clean_database(postgres_url: str, settings: Settings) -> AsyncIterator
             text(
                 "TRUNCATE TABLE users, auth_sessions, login_attempts, jobs, "
                 "worker_heartbeats, doctor_runs, system_config, chunks, source_pages, "
-                "sources, wiki_links, wiki_evidence, wiki_pages RESTART IDENTITY CASCADE"
+                "sources, wiki_links, wiki_evidence, wiki_pages, embedding_cache, "
+                "chunk_embeddings, wiki_page_embeddings RESTART IDENTITY CASCADE"
             )
         )
     await engine.dispose()

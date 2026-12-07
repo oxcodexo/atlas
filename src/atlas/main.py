@@ -20,6 +20,7 @@ from atlas.api import settings as settings_api
 from atlas.auth_service import ensure_admin_user
 from atlas.config import Settings, get_settings
 from atlas.db import Database
+from atlas.embeddings import EmbeddingService
 from atlas.errors import ApiError, error_payload
 from atlas.health import HealthChecker
 from atlas.logging import configure_logging
@@ -47,6 +48,7 @@ def create_app(
         app.state.doctor_transport = http_transport
         app.state.health_checker = HealthChecker(app_settings, db, http_transport=http_transport)
         app.state.wiki = WikiService(app_settings)
+        app.state.embedding = EmbeddingService(app_settings, http_transport=http_transport)
         try:
             async with db.session() as session:
                 try:
@@ -60,6 +62,10 @@ def create_app(
                     await app.state.wiki.backfill_source_pages(session)
                 except Exception:
                     logger.exception("source page backfill failed")
+                try:
+                    await app.state.embedding.ensure_index(session)
+                except Exception:
+                    logger.exception("embedding index check failed")
             logger.info("study service started", extra={"service": "study"})
             yield
         finally:
