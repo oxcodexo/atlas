@@ -7,11 +7,16 @@ Create Date: 2026-12-07
 
 from __future__ import annotations
 
+import json
+import uuid
 from collections.abc import Sequence
 
 import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
+
+from atlas.chunking import chunk_page
+from atlas.conversion import ConvertedBlock, ConvertedPage
 
 revision: str = "0005_chunks_search"
 down_revision: str | None = "0004_language_stage_codes"
@@ -80,6 +85,62 @@ def upgrade() -> None:
         ["tsv_english"],
         postgresql_using="gin",
     )
+    _backfill_chunks()
+
+
+def _backfill_chunks() -> None:
+    """Index pages ingested before this migration so they are searchable too."""
+
+    bind = op.get_bind()
+    pages = (
+        bind.execute(
+            sa.text(
+                "SELECT id, source_id, page_number, markdown, text, blocks "
+                "FROM source_pages ORDER BY source_id, page_number"
+            )
+        )
+        .mappings()
+        .all()
+    )
+    for page_row in pages:
+        page = ConvertedPage(
+            page_number=page_row["page_number"],
+            markdown=page_row["markdown"],
+            text=page_row["text"],
+            blocks=[
+                ConvertedBlock(
+                    kind=str(block.get("kind", "text")),
+                    text=str(block.get("text", "")),
+                    markdown=str(block.get("markdown", "")),
+                    bbox=block.get("bbox"),
+                )
+                for block in (page_row["blocks"] or [])
+                if isinstance(block, dict)
+            ],
+        )
+        for chunk_index, chunk in enumerate(chunk_page(page)):
+            bind.execute(
+                sa.text(
+                    "INSERT INTO chunks ("
+                    "id, source_id, source_page_id, page_number, chunk_index, "
+                    "text, content_hash, token_count, bbox"
+                    ") VALUES ("
+                    ":id, :source_id, :source_page_id, :page_number, :chunk_index, "
+                    ":text, :content_hash, :token_count, CAST(:bbox AS jsonb)"
+                    ")"
+                ),
+                {
+                    "id": uuid.uuid4(),
+                    "source_id": page_row["source_id"],
+                    "source_page_id": page_row["id"],
+                    "page_number": page_row["page_number"],
+                    "chunk_index": chunk_index,
+                    "text": chunk.text,
+                    "content_hash": chunk.content_hash,
+                    "token_count": chunk.token_count,
+                    "bbox": json.dumps(chunk.bbox),
+                },
+            )
 
 
 def downgrade() -> None:

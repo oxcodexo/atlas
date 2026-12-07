@@ -158,8 +158,8 @@ Each source has two independent presentation labels:
   `image`, or `other`. Unknown media types fall back to `other`. The mapping is
   applied during serialization, so there is no stored format column and no
   migration. The Sources page shows both labels as badges and filters by either;
-  the filters compose with the archived toggle. Source search will reuse the
-  same mapping when it lands.
+  the filters compose with the archived toggle. Source search reuses the same
+  mapping.
 
 Changing the media type therefore changes the displayed format, while changing
 the document type changes only the pedagogical badge. Neither affects the stored
@@ -412,7 +412,8 @@ non-loopback address.
 
 ## Out of scope for this slice
 
-Backups and restore drills, Tailscale, the sandbox runner, chunking and search,
-the wiki, MCP endpoints, quizzes, and mastery UI arrive in later tickets. The
-health page, model doctor, source storage, ingestion pipeline, and worker
-heartbeat are the operational hooks those features will extend.
+Backups and restore drills, Tailscale, the sandbox runner, embeddings and hybrid
+search, the wiki, MCP endpoints, quizzes, and mastery UI arrive in later tickets.
+The health page, model doctor, source storage, ingestion pipeline, full-text
+source search, and worker heartbeat are the operational hooks those features
+will extend.

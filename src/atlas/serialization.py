@@ -51,15 +51,11 @@ def page_dict(page: SourcePage) -> dict[str, Any]:
     }
 
 
-def source_dict(
-    source: Source,
-    *,
-    job: Job | None = None,
-    pages: list[SourcePage] | None = None,
-) -> dict[str, Any]:
-    body: dict[str, Any] = {
+def source_summary(source: Source) -> dict[str, Any]:
+    """Return the source fields shared by list, detail, and search payloads."""
+
+    return {
         "id": str(source.id),
-        "document_id": str(source.document_id),
         "course": source.course,
         "kind": source.kind,
         "sensitivity": source.sensitivity,
@@ -67,16 +63,30 @@ def source_dict(
         "filename": source.filename,
         "media_type": source.media_type,
         "format": format_for_media_type(source.media_type),
-        "sha256": source.sha256,
-        "size_bytes": source.size_bytes,
         "version": source.version,
-        "status": source.status,
         "page_count": source.page_count,
-        "created_at": isoformat(source.created_at),
-        "updated_at": isoformat(source.updated_at),
-        "archived_at": isoformat(source.archived_at),
-        "job": job_dict(job),
+        "status": source.status,
     }
+
+
+def source_dict(
+    source: Source,
+    *,
+    job: Job | None = None,
+    pages: list[SourcePage] | None = None,
+) -> dict[str, Any]:
+    body = source_summary(source)
+    body.update(
+        {
+            "document_id": str(source.document_id),
+            "sha256": source.sha256,
+            "size_bytes": source.size_bytes,
+            "created_at": isoformat(source.created_at),
+            "updated_at": isoformat(source.updated_at),
+            "archived_at": isoformat(source.archived_at),
+            "job": job_dict(job),
+        }
+    )
     if pages is not None:
         body["pages"] = [page_dict(page) for page in pages]
     return body

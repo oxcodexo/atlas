@@ -279,7 +279,8 @@ migrations used in production. The Playwright browser suite starts its own
 disposable PostgreSQL container and the real FastAPI app, then verifies login,
 the protected shell, `/system` health cards, session persistence on reload,
 ingestion-settings save/reload/reset, source citation fidelity across a language
-switch, separate source kind/format badges and format filtering, and logout.
+switch, separate source kind/format badges and format filtering, full-text source
+search filters and citation deep links, and logout.
 
 ## API and security
 
@@ -302,6 +303,7 @@ switch, separate source kind/format badges and format filtering, and logout.
 - `POST /api/sources/{id}/versions` — upload a replacement file as a new version.
 - `POST /api/sources/{id}/reingest` — queue a fresh ingestion job from the stored file.
 - `POST /api/sources/{id}/archive` — hide the source from new searches.
+- `GET /api/search/sources` — ranked French/English full-text chunks with source, page, bounding box, snippet, and citation link; filter with `course`, `kind`, and `format`.
 
 Every state-changing request under `/api` requires a `X-CSRF-Token` header that
 matches the CSRF cookie. Login failures are rate-limited per username and IP in
@@ -312,7 +314,7 @@ rows and logout deletes the row immediately.
 
 ```text
 src/atlas/          FastAPI app, auth, health, model doctor, ingestion, worker, CLI
-migrations/         Alembic migrations (auth, model doctor, sources and pages)
+migrations/         Alembic migrations (auth, model doctor, sources, pages, chunks)
 frontend/           React + Vite study shell and Playwright smoke test
 docs/adr/           architecture decision records
 docs/operations.md  setup, health, storage, and secret-handling notes
@@ -322,7 +324,7 @@ compose.yaml        loopback-only local stack
 
 ## Out of scope for this ticket
 
-Chunking, embeddings, hybrid search, the wiki, MCP, quizzes, mastery, backups,
-and Tailscale arrive in later tickets. The schema and service boundaries here
-are deliberately small so those features can land without reshaping auth, the
+Embeddings and hybrid search, the wiki, MCP, quizzes, mastery, backups, and
+Tailscale arrive in later tickets. The schema and service boundaries here are
+deliberately small so those features can land without reshaping auth, the
 worker, or the source pipeline.

@@ -30,3 +30,13 @@ def format_for_media_type(media_type: str) -> SourceFormat:
     # an equivalent type does not silently become ``other``.
     normalized = media_type.split(";", 1)[0].strip().lower()
     return FORMAT_BY_MEDIA_TYPE.get(normalized, "other")
+
+
+def media_types_for_format(source_format: SourceFormat) -> tuple[str, ...]:
+    """Return the recorded media types that derive to ``source_format``."""
+
+    return tuple(
+        media_type
+        for media_type, derived in FORMAT_BY_MEDIA_TYPE.items()
+        if derived == source_format
+    )

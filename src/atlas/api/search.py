@@ -16,19 +16,21 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from atlas.api.deps import get_current_session, get_db
 from atlas.api.sources import Course, SourceKind
+from atlas.chunking import WHOLE_PAGE_BBOX
 from atlas.config import Settings
 from atlas.errors import ApiError
 from atlas.formats import (
     FORMAT_BY_MEDIA_TYPE,
     SourceFormat,
     format_for_media_type,
+    media_types_for_format,
 )
 from atlas.models import AuthSession, Chunk, Source
+from atlas.serialization import source_summary
 
 router = APIRouter(prefix="/api/search", tags=["search"])
 
 HEADLINE_OPTIONS = "StartSel=<mark>, StopSel=</mark>, MaxWords=35, MinWords=15, MaxFragments=1"
-WHOLE_PAGE_BBOX = [0.0, 0.0, 1.0, 1.0]
 
 
 def _empty_query_error() -> ApiError:
@@ -46,11 +48,8 @@ def _normalized_media_type() -> Any:
 def _apply_format_filter(statement: Any, source_format: SourceFormat) -> Any:
     media_type = _normalized_media_type()
     if source_format == "other":
-        return statement.where(media_type.notin_(list(FORMAT_BY_MEDIA_TYPE)))
-    media_types = [
-        media for media, derived in FORMAT_BY_MEDIA_TYPE.items() if derived == source_format
-    ]
-    return statement.where(media_type.in_(media_types))
+        return statement.where(media_type.notin_(tuple(FORMAT_BY_MEDIA_TYPE)))
+    return statement.where(media_type.in_(media_types_for_format(source_format)))
 
 
 def _format_bbox(bbox: list[float]) -> str:
@@ -100,37 +99,19 @@ def _choose_snippet(
     return snippet
 
 
-def _source_summary(source: Source) -> dict[str, Any]:
-    return {
-        "id": str(source.id),
-        "course": source.course,
-        "kind": source.kind,
-        "sensitivity": source.sensitivity,
-        "title": source.title,
-        "filename": source.filename,
-        "media_type": source.media_type,
-        "format": format_for_media_type(source.media_type),
-        "version": source.version,
-        "page_count": source.page_count,
-        "status": source.status,
-    }
-
-
 @router.get("/sources")
-@router.get("", include_in_schema=False)
 async def search_sources(
     request: Request,
     session: Annotated[AuthSession, Depends(get_current_session)],
     db: Annotated[AsyncSession, Depends(get_db)],
     q: Annotated[str | None, Query(max_length=200)] = None,
-    query_text: Annotated[str | None, Query(alias="query", max_length=200)] = None,
     course: Course | None = None,
     kind: SourceKind | None = None,
     format_filter: Annotated[SourceFormat | None, Query(alias="format")] = None,
     limit: Annotated[int, Query(ge=1, le=50)] = 20,
 ) -> dict[str, Any]:
     settings: Settings = request.app.state.settings
-    term = (q or query_text or "").strip()
+    term = (q or "").strip()
     if not term:
         raise _empty_query_error()
 
@@ -215,7 +196,7 @@ async def search_sources(
                 "course": source.course,
                 "kind": source.kind,
                 "format": source_format,
-                "source": _source_summary(source),
+                "source": source_summary(source),
             }
         )
     return {"query": term, "items": items}

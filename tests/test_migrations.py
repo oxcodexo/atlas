@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -82,6 +83,90 @@ async def test_a_fresh_database_can_run_the_whole_migration_chain(postgres_url: 
     finally:
         await engine.dispose()
     assert revision == "0005_chunks_search"
+
+
+async def test_chunk_migration_backfills_existing_source_pages(postgres_url: str) -> None:
+    down = _alembic(postgres_url, "downgrade", "0004_language_stage_codes")
+    assert down.returncode == 0, down.stderr
+
+    source_id = uuid.uuid4()
+    page_id = uuid.uuid4()
+    page_text = "La récursivité est une technique fondamentale en programmation."
+    blocks = [
+        {
+            "kind": "text",
+            "text": page_text,
+            "markdown": page_text,
+            "bbox": [0.1, 0.2, 0.8, 0.4],
+        }
+    ]
+    engine = create_async_engine(postgres_url)
+    try:
+        async with engine.begin() as connection:
+            await connection.execute(
+                text(
+                    "INSERT INTO sources (id, document_id, course, kind, sensitivity, "
+                    "title, filename, media_type, sha256, size_bytes, version, status, "
+                    "storage_path) VALUES (:id, :document_id, 'ada', 'slides', 'course', "
+                    "'Backfill', 'ada.pdf', 'application/pdf', :sha256, 1, 1, 'ready', "
+                    "'files/ada.pdf')"
+                ),
+                {
+                    "id": source_id,
+                    "document_id": uuid.uuid4(),
+                    "sha256": "d" * 64,
+                },
+            )
+            await connection.execute(
+                text(
+                    "INSERT INTO source_pages (id, source_id, page_number, engine, "
+                    "markdown, text, quality_score, quality_status, blocks) VALUES "
+                    "(:id, :source_id, 1, 'docling', :markdown, :text, 0.9, 'pass', "
+                    "CAST(:blocks AS jsonb))"
+                ),
+                {
+                    "id": page_id,
+                    "source_id": source_id,
+                    "markdown": page_text,
+                    "text": page_text,
+                    "blocks": json.dumps(blocks),
+                },
+            )
+    finally:
+        await engine.dispose()
+
+    up = _alembic(postgres_url, "upgrade", "head")
+    assert up.returncode == 0, up.stderr
+
+    engine = create_async_engine(postgres_url)
+    try:
+        async with engine.connect() as connection:
+            row = (
+                (
+                    await connection.execute(
+                        text(
+                            "SELECT source_id, source_page_id, page_number, text, bbox FROM chunks"
+                        )
+                    )
+                )
+                .mappings()
+                .one()
+            )
+            matched = await connection.scalar(
+                text(
+                    "SELECT count(*) FROM chunks WHERE tsv_french "
+                    "@@ to_tsquery('french', 'récursivité')"
+                )
+            )
+    finally:
+        await engine.dispose()
+
+    assert row["source_id"] == source_id
+    assert row["source_page_id"] == page_id
+    assert row["page_number"] == 1
+    assert row["text"] == page_text
+    assert row["bbox"] == [0.1, 0.2, 0.8, 0.4]
+    assert matched == 1
 
 
 async def test_legacy_job_stages_are_backfilled_and_unknown_values_survive(

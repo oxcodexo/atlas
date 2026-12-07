@@ -138,11 +138,6 @@ async def test_search_finds_french_and_english_chunks_with_snippets(
     assert items[0]["source"]["format"] == "docx"
     assert "recursion" in items[0]["snippet"].lower()
 
-    # The same search is also available on the short combined-search path.
-    alias = await client.get("/api/search", params={"q": "recursion"})
-    assert alias.status_code == 200
-    assert [item["source_id"] for item in alias.json()["items"]] == [english["id"]]
-
     rows = await chunk_rows(database)
     assert len(rows) == 2
     async with database.session() as session:
@@ -201,6 +196,17 @@ async def test_search_filters_compose_by_course_kind_and_format(
         course="ada",
         kind="slides",
     )
+    slides_pptx = await ingest(
+        client,
+        headers,
+        settings,
+        database,
+        title="ADA slides PPTX",
+        text="La boucle parcourt une liste de valeurs.",
+        filename="ada_slides.pptx",
+        course="ada",
+        kind="slides",
+    )
 
     async def sources(**params: str) -> set[str]:
         response = await client.get("/api/search/sources", params={"q": "boucle", **params})
@@ -215,20 +221,23 @@ async def test_search_filters_compose_by_course_kind_and_format(
         td_docx["id"],
         exam_pdf["id"],
         image["id"],
+        slides_pptx["id"],
     }
     assert await sources(course="euler") == {exam_pdf["id"]}
     assert await sources(kind="td") == {td_docx["id"]}
     assert await sources(format="docx") == {td_docx["id"]}
     assert await sources(format="image") == {image["id"]}
+    assert await sources(format="pptx") == {slides_pptx["id"]}
     assert await sources(course="ada", kind="slides") == {
         slides_pdf["id"],
         image["id"],
+        slides_pptx["id"],
     }
     assert await sources(course="ada", kind="slides", format="pdf") == {slides_pdf["id"]}
     assert await sources(course="turing") == set()
 
 
-async def test_search_excludes_archived_and_superseded_sources(
+async def test_search_excludes_archived_and_superseded_sources_but_keeps_citations(
     client: httpx.AsyncClient, login, settings, database: Database
 ) -> None:
     headers = await authenticate(client, login)
@@ -244,12 +253,47 @@ async def test_search_excludes_archived_and_superseded_sources(
     found = await client.get("/api/search/sources", params={"q": "récursivité"})
     assert [item["source_id"] for item in found.json()["items"]] == [created["id"]]
 
-    archived = await client.post(f"/api/sources/{created['id']}/archive", headers=headers)
+    replacement = await client.post(
+        f"/api/sources/{created['id']}/versions",
+        files={
+            "file": (
+                "ada_sample.pdf",
+                fixture_bytes("ada_sample.pdf") + b"\n% search revision 2\n",
+                "application/pdf",
+            )
+        },
+        headers=headers,
+    )
+    assert replacement.status_code == 201, replacement.text
+    replacement_id = replacement.json()["id"]
+    worker = Worker(
+        settings,
+        database,
+        worker_id="search-test",
+        converter=FakeConverter(
+            ConvertedDocument(pages=[page("La récursivité est expliquée ici.")])
+        ),
+    )
+    assert await worker.run_once() is True
+
+    found = await client.get("/api/search/sources", params={"q": "récursivité"})
+    assert [item["source_id"] for item in found.json()["items"]] == [replacement_id]
+
+    # Superseding a source keeps its old citation resolvable.
+    assert (await client.get(f"/api/sources/{created['id']}")).status_code == 200
+    assert (await client.get(f"/api/sources/{created['id']}/pages/1")).status_code == 200
+
+    archived = await client.post(f"/api/sources/{replacement_id}/archive", headers=headers)
     assert archived.status_code == 200
 
     found = await client.get("/api/search/sources", params={"q": "récursivité"})
     assert found.status_code == 200
     assert found.json()["items"] == []
+
+    # Archiving hides the source from search but not from old citations.
+    for source_id in (created["id"], replacement_id):
+        assert (await client.get(f"/api/sources/{source_id}")).status_code == 200
+        assert (await client.get(f"/api/sources/{source_id}/pages/1")).status_code == 200
 
 
 async def test_short_and_empty_pages_are_chunked_once_and_reingest_does_not_duplicate(
