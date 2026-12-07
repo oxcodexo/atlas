@@ -550,6 +550,46 @@ export interface WikiHistoryResponse {
   items: WikiHistoryItem[];
 }
 
+export interface WikiEvidenceIssue {
+  code: string;
+  message: string;
+  details: Record<string, unknown>;
+}
+
+export interface WikiResolvedEvidence {
+  source_id: string;
+  page: number | null;
+  quote: string;
+  bbox: [number, number, number, number];
+  resolved: boolean;
+  issues: WikiEvidenceIssue[];
+  citation_anchor: string | null;
+  citation_url: string | null;
+  source: {
+    id: string;
+    course: SourceCourse;
+    kind: SourceKind;
+    title: string;
+    filename: string;
+    version: number;
+    status: SourceStatus;
+  } | null;
+  source_page_id: string | null;
+}
+
+export interface WikiEvidenceReport {
+  page_id: string;
+  items: WikiResolvedEvidence[];
+  summary: {
+    total: number;
+    resolved: number;
+    broken: number;
+    missing: boolean;
+    uncited_pages: number[];
+  };
+  checked_at: string;
+}
+
 export interface WikiListInput {
   q?: string;
   course?: SourceCourse | "all";
@@ -586,6 +626,14 @@ export async function listWikiPages(
 export async function getWikiPage(pageId: string): Promise<WikiPageResponse> {
   return request<WikiPageResponse>(
     `/api/wiki/pages/${encodeURIComponent(pageId)}`,
+  );
+}
+
+export async function getWikiEvidence(
+  pageId: string,
+): Promise<WikiEvidenceReport> {
+  return request<WikiEvidenceReport>(
+    `/api/wiki/pages/${encodeURIComponent(pageId)}/evidence`,
   );
 }
 

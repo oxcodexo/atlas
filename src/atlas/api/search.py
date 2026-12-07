@@ -19,6 +19,7 @@ from atlas.api.sources import Course, SourceKind
 from atlas.chunking import WHOLE_PAGE_BBOX
 from atlas.config import Settings
 from atlas.errors import ApiError
+from atlas.evidence import citation_anchor
 from atlas.formats import (
     FORMAT_BY_MEDIA_TYPE,
     SourceFormat,
@@ -52,16 +53,9 @@ def _apply_format_filter(statement: Any, source_format: SourceFormat) -> Any:
     return statement.where(media_type.in_(media_types_for_format(source_format)))
 
 
-def _format_bbox(bbox: list[float]) -> str:
-    def number(value: float) -> str:
-        return f"{float(value):.4f}".rstrip("0").rstrip(".")
-
-    return ",".join(number(value) for value in bbox)
-
-
 def _citation(source: Source, chunk: Chunk, settings: Settings) -> tuple[str, str, list[float]]:
     bbox = [float(value) for value in chunk.bbox] if chunk.bbox else list(WHOLE_PAGE_BBOX)
-    anchor = f"/sources/{source.id}?page={chunk.page_number}&bbox={_format_bbox(bbox)}"
+    anchor = citation_anchor(str(source.id), chunk.page_number, bbox)
     return anchor, f"{settings.public_base_url}{anchor}", bbox
 
 

@@ -149,6 +149,14 @@ media type, version, and per-page extraction state.
   detection, and Docling's per-page confidence. The threshold comes from the
   ingestion job snapshot. Pages whose fallback text still fails the gate stay
   `failed`; confidence alone never marks a page ready.
+- A successful ingestion publishes one near-verbatim wiki source page per
+  document under `<course>/sources/`. It is auto-approved with
+  `ai_generated: false`; `external` documents keep `origin: external`, all other
+  kinds use `origin: official`. Each extracted page contributes evidence with
+  the source version id, page number, quote, and bounding box.
+- Re-ingesting the same version does not rewrite the page. A new document
+  version reuses the same wiki page id and Git history, moves its evidence to
+  the new version, and leaves citations to older versions readable.
 
 Each source has two independent presentation labels:
 
@@ -198,9 +206,13 @@ wiki/
   document, and the write log are regenerated in the same commit.
 - The write log lists the current write as a `pending` row because a commit
   cannot contain its own hash; earlier writes keep their commit hashes.
+- `GET /api/wiki/pages/{page_id}/evidence` resolves every evidence record and
+  returns its viewer anchor. It reports a missing source, missing page,
+  unreadable quote, or invalid bounding box instead of returning a dead link.
 - Lint runs after every write and from **Wiki → Run lint**. It flags invalid
   frontmatter, broken internal links, missing evidence on knowledge pages,
-  orphan pages, and drafts older than `ATLAS_WIKI_STALE_DRAFT_DAYS`.
+  broken or uncited source-page evidence, orphan pages, and drafts older than
+  `ATLAS_WIKI_STALE_DRAFT_DAYS`.
 - Approved and deprecated pages are read-only. Direct editor writes return
   `wiki.page_locked`; the review proposal path arrives with the review queue.
 - `POST /api/wiki/reindex` rebuilds the PostgreSQL index from the Markdown files.

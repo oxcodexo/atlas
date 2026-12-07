@@ -8,7 +8,7 @@ import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
-from sqlalchemy import delete, update
+from sqlalchemy import delete, func, select, update
 
 from atlas.chunking import chunk_page
 from atlas.config import Settings
@@ -19,6 +19,7 @@ from atlas.models import Chunk, Job, Source, SourcePage, utcnow
 from atlas.quality import assess_page
 from atlas.runtime_settings import IngestionRuntimeSettings
 from atlas.storage import SourceStorage
+from atlas.wiki import WikiService
 
 logger = logging.getLogger("atlas.ingestion")
 
@@ -44,6 +45,7 @@ class IngestionService:
         llamaparse: LlamaParseClient | None = None,
         storage: SourceStorage | None = None,
         runtime_settings: IngestionRuntimeSettings | None = None,
+        wiki: WikiService | None = None,
     ) -> None:
         self.settings = settings
         self.db = db
@@ -51,6 +53,7 @@ class IngestionService:
         self.llamaparse = llamaparse or LlamaParseClient(settings)
         self.storage = storage or SourceStorage(settings.source_dir)
         self.runtime_settings = runtime_settings or IngestionRuntimeSettings.from_settings(settings)
+        self.wiki = wiki or WikiService(settings)
 
     async def process(self, job: Job) -> None:
         source_id = self._source_id(job)
@@ -72,6 +75,8 @@ class IngestionService:
             await self._apply_fallback(job, source, document)
             await self._set_job(job.id, 90, "saving_pages")
             await self._persist(source, document)
+            await self._set_job(job.id, 95, "publishing_wiki")
+            await self._publish_source_page(source_id)
         except Exception:
             await self._mark_failed(source_id)
             raise
@@ -230,6 +235,25 @@ class IngestionService:
                     .values(status="superseded", updated_at=utcnow())
                 )
             await session.commit()
+
+    async def _publish_source_page(self, source_id: uuid.UUID) -> None:
+        async with self.db.session() as session:
+            source = await session.get(Source, source_id)
+            if source is None or source.status != "ready":
+                return
+            latest_version = await session.scalar(
+                select(func.max(Source.version)).where(Source.document_id == source.document_id)
+            )
+            if latest_version is not None and source.version < latest_version:
+                return
+            pages = list(
+                await session.scalars(
+                    select(SourcePage)
+                    .where(SourcePage.source_id == source.id)
+                    .order_by(SourcePage.page_number)
+                )
+            )
+            await self.wiki.upsert_source_page(session, source=source, pages=pages)
 
     async def _set_job(self, job_id: uuid.UUID, progress: int, stage: str) -> None:
         async with self.db.session() as session:

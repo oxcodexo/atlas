@@ -218,9 +218,20 @@ async def reindex_wiki(
     return {"status": "ok"}
 
 
+@router.get("/pages/{page_id}/evidence")
+async def page_evidence(
+    page_id: str,
+    request: Request,
+    session: Annotated[AuthSession, Depends(get_current_session)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> dict[str, Any]:
+    return await _wiki(request).evidence(db, page_id)
+
+
 @router.get("/lint")
 async def lint_wiki(
     request: Request,
     session: Annotated[AuthSession, Depends(get_current_session)],
+    db: Annotated[AsyncSession, Depends(get_db)],
 ) -> dict[str, Any]:
-    return await _wiki(request).lint()
+    return await _wiki(request).lint(db)

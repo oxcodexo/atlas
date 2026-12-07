@@ -24,7 +24,16 @@ from sqlalchemy import case, delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from atlas.config import Settings
-from atlas.models import WikiEvidence, WikiLink, utcnow
+from atlas.evidence import (
+    WHOLE_PAGE_BBOX,
+    EvidenceRecord,
+    EvidenceResolver,
+    expected_evidence_pages,
+    has_valid_bbox,
+    normalize_text,
+)
+from atlas.formats import format_for_media_type
+from atlas.models import Source, SourcePage, WikiEvidence, WikiLink, utcnow
 from atlas.models import WikiPage as WikiPageRow
 
 WIKI_SCHEMA = "atlas/wiki/v1"
@@ -360,6 +369,116 @@ def is_editable_page(page: WikiPageRecord) -> bool:
         and page.origin == "student"
         and not page.ai_generated
     )
+
+
+def source_page_origin(kind: str) -> str:
+    """External references keep their origin; every other course material is official."""
+    return "external" if kind == "external" else "official"
+
+
+def _clean_bbox(value: object) -> list[float]:
+    if not has_valid_bbox(value):
+        return list(WHOLE_PAGE_BBOX)
+    return [round(max(0.0, min(1.0, float(number))), 4) for number in cast(list[float], value)]
+
+
+def _excerpt(text: str, *, limit: int = 400) -> str:
+    normalized = normalize_text(text)
+    if len(normalized) <= limit:
+        return normalized
+    clipped = normalized[:limit]
+    trimmed = clipped.rsplit(" ", 1)[0] if " " in clipped else clipped
+    return trimmed or normalized[:limit]
+
+
+def source_page_evidence(
+    source: Source, pages: list[SourcePage]
+) -> tuple[list[dict[str, Any]], list[int]]:
+    """Build one near-verbatim, position-anchored evidence record per page."""
+
+    evidence: list[dict[str, Any]] = []
+    cited_pages: list[int] = []
+    for page in sorted(pages, key=lambda item: item.page_number):
+        text = normalize_text(page.text) or normalize_text(page.markdown)
+        if not text:
+            continue
+        chosen_text = text
+        bbox = list(WHOLE_PAGE_BBOX)
+        block_texts: list[tuple[str, dict[str, Any]]] = []
+        for block in page.blocks or []:
+            if not isinstance(block, dict):
+                continue
+            block_text = normalize_text(str(block.get("text") or block.get("markdown") or ""))
+            if block_text:
+                block_texts.append((block_text, block))
+        if block_texts:
+            # Prefer a readable paragraph over a short heading, then fall back
+            # to the first block when the page only has labels.
+            chosen_text, chosen_block = next(
+                (item for item in block_texts if len(item[0]) >= 40),
+                block_texts[0],
+            )
+            bbox = _clean_bbox(chosen_block.get("bbox"))
+        quote = _excerpt(chosen_text)
+        if not quote:
+            continue
+        evidence.append(
+            {
+                "source_id": str(source.id),
+                "page": page.page_number,
+                "quote": quote,
+                "bbox": bbox,
+            }
+        )
+        cited_pages.append(page.page_number)
+    return evidence, sorted(cited_pages)
+
+
+def source_page_body(source: Source, pages: list[SourcePage]) -> str:
+    lines = [
+        f"# {source.title}",
+        "",
+        f"Near-verbatim extract from `{source.filename}` "
+        f"(version {source.version}). No summary has been added.",
+        "",
+    ]
+    for page in sorted(pages, key=lambda item: item.page_number):
+        lines.extend([f"## Page {page.page_number}", ""])
+        content = page.markdown.strip() or page.text.strip()
+        lines.append(content if content else "_No text was extracted from this page._")
+        lines.append("")
+    return "\n".join(lines).strip()
+
+
+def _same_source_page(existing: WikiPageRecord, candidate: WikiPageRecord) -> bool:
+    ignored = {"created_at", "updated_at", "reviewed_at"}
+    old = {key: value for key, value in existing.frontmatter.items() if key not in ignored}
+    new = {key: value for key, value in candidate.frontmatter.items() if key not in ignored}
+    return existing.body == candidate.body and old == new
+
+
+def _evidence_records(page: WikiPageRecord) -> list[EvidenceRecord]:
+    records: list[EvidenceRecord] = []
+    for evidence in page.sources:
+        source_id = evidence.get("source_id")
+        if not isinstance(source_id, str) or not source_id:
+            continue
+        page_number = evidence.get("page")
+        quote = evidence.get("quote")
+        bbox = evidence.get("bbox")
+        records.append(
+            EvidenceRecord(
+                source_id=source_id,
+                page=page_number if isinstance(page_number, int) else None,
+                quote=quote if isinstance(quote, str) else "",
+                bbox=(
+                    [float(value) for value in cast(list[float], bbox)]
+                    if has_valid_bbox(bbox)
+                    else []
+                ),
+            )
+        )
+    return records
 
 
 def page_link_map(page: WikiPageRecord, pages: list[WikiPageRecord]) -> dict[str, str]:
@@ -945,6 +1064,7 @@ class WikiService:
             settings.wiki_dir,
             stale_draft_days=settings.wiki_stale_draft_days,
         )
+        self.public_base_url = settings.public_base_url
         self._lock = asyncio.Lock()
 
     async def sync(self, session: AsyncSession) -> None:
@@ -1032,7 +1152,7 @@ class WikiService:
                 "status": page.status,
             },
         )
-        report = self.repository.lint()
+        report = await self._lint_report(session)
         commit = self.repository.commit(
             actor=actor,
             action=action,
@@ -1087,6 +1207,99 @@ class WikiService:
             )
             report, commit = await self._persist(session, page, actor=actor, action="create")
             return page, report, commit
+
+    async def upsert_source_page(
+        self,
+        session: AsyncSession,
+        *,
+        source: Source,
+        pages: list[SourcePage],
+        actor: str = "atlas",
+    ) -> tuple[WikiPageRecord, dict[str, Any], str | None]:
+        """Create or refresh the near-verbatim wiki page for one source document.
+
+        The page is keyed by ``source_document_id`` so every version of the same
+        document reuses one wiki page and one Git history, while evidence moves
+        to the newest readable version.
+        """
+
+        async with self._lock:
+            all_pages, _ = self.repository.read_all()
+            document_id = str(source.document_id)
+            existing = next(
+                (
+                    candidate
+                    for candidate in all_pages
+                    if candidate.type == "source"
+                    and candidate.frontmatter.get("source_document_id") == document_id
+                ),
+                None,
+            )
+            evidence, cited_pages = source_page_evidence(source, pages)
+            moment = utcnow()
+            if existing is None:
+                slug = self._unique_slug(source.course, "source", source.title, all_pages)
+                page_id = page_id_for(source.course, "source", slug)
+                path = page_path_for(source.course, "source", slug)
+                frontmatter: dict[str, Any] = {}
+                created_at = moment
+                action = "create"
+            else:
+                page_id = existing.id
+                path = existing.path
+                frontmatter = dict(existing.frontmatter)
+                created_at = existing.created_at or moment
+                action = "update"
+
+            source_format = format_for_media_type(source.media_type)
+            frontmatter.update(
+                {
+                    "schema": WIKI_SCHEMA,
+                    "id": page_id,
+                    "course": source.course,
+                    "type": "source",
+                    "title": source.title,
+                    "origin": source_page_origin(source.kind),
+                    "ai_generated": False,
+                    "status": "approved",
+                    "reviewed_by": "atlas",
+                    "reviewed_at": isoformat(moment),
+                    "sources": evidence,
+                    "source_id": str(source.id),
+                    "source_document_id": document_id,
+                    "source_version": source.version,
+                    "source_kind": source.kind,
+                    "source_format": source_format,
+                    "source_filename": source.filename,
+                    "source_page_count": len(pages),
+                    "source_pages": cited_pages,
+                    "concepts": [],
+                    "tags": list(dict.fromkeys(("source", source.kind, source_format))),
+                    "created_at": isoformat(created_at),
+                    "updated_at": isoformat(moment),
+                }
+            )
+            candidate = WikiPageRecord(
+                id=page_id,
+                course=source.course,
+                type="source",
+                title=source.title,
+                origin=source_page_origin(source.kind),
+                ai_generated=False,
+                status="approved",
+                path=path,
+                body=source_page_body(source, pages),
+                frontmatter=frontmatter,
+            )
+            if existing is not None and _same_source_page(existing, candidate):
+                return existing, await self._lint_report(session), None
+            report, commit = await self._persist(
+                session,
+                candidate,
+                actor=actor,
+                action=action,
+            )
+            return candidate, report, commit
 
     async def update_page(
         self,
@@ -1217,9 +1430,102 @@ class WikiService:
             page = self.repository.find(page_id)
             return self.repository.history(page)
 
-    async def lint(self) -> dict[str, Any]:
+    async def evidence(self, session: AsyncSession, page_id: str) -> dict[str, Any]:
+        page, _ = await self.get_page(page_id)
+        resolver = EvidenceResolver(session, public_base_url=self.public_base_url)
+        resolved = await resolver.resolve_many(_evidence_records(page))
+        cited_pages = {item.page for item in resolved if item.page is not None}
+        expected_pages = expected_evidence_pages(page.frontmatter)
+        uncited_pages = [number for number in expected_pages if number not in cited_pages]
+        return {
+            "page_id": page.id,
+            "items": [item.as_dict() for item in resolved],
+            "summary": {
+                "total": len(resolved),
+                "resolved": sum(1 for item in resolved if item.resolved),
+                "broken": sum(1 for item in resolved if not item.resolved),
+                "missing": not resolved,
+                "uncited_pages": uncited_pages,
+            },
+            "checked_at": isoformat(utcnow()),
+        }
+
+    async def lint(self, session: AsyncSession) -> dict[str, Any]:
         async with self._lock:
-            return self.repository.lint()
+            return await self._lint_report(session)
+
+    async def _lint_report(self, session: AsyncSession) -> dict[str, Any]:
+        report = self.repository.lint()
+        pages, _ = self.repository.read_all()
+        findings = list(report["findings"])
+        await self._append_evidence_findings(session, pages, findings)
+        findings.sort(
+            key=lambda item: (
+                0 if item["severity"] == "error" else 1,
+                str(item["code"]),
+                str(item["path"] or ""),
+                str(item["details"].get("target", "")),
+            )
+        )
+        report["findings"] = findings
+        report["counts"] = {
+            "error": sum(1 for item in findings if item["severity"] == "error"),
+            "warning": sum(1 for item in findings if item["severity"] == "warning"),
+        }
+        return report
+
+    async def _append_evidence_findings(
+        self,
+        session: AsyncSession,
+        pages: list[WikiPageRecord],
+        findings: list[dict[str, Any]],
+    ) -> None:
+        resolver = EvidenceResolver(session, public_base_url=self.public_base_url)
+        for page in pages:
+            records = _evidence_records(page)
+            if records:
+                resolved = await resolver.resolve_many(records)
+                for position, item in enumerate(resolved):
+                    if item.resolved:
+                        continue
+                    findings.append(
+                        {
+                            "code": "wiki.lint.broken_evidence",
+                            "severity": "error",
+                            "page_id": page.id,
+                            "path": page.path,
+                            "message": "An evidence record does not resolve to a source page.",
+                            "details": {
+                                "position": position,
+                                "source_id": item.source_id,
+                                "page": item.page,
+                                "issues": [issue["code"] for issue in item.issues],
+                            },
+                        }
+                    )
+            if page.type != "source":
+                continue
+            expected_pages = expected_evidence_pages(page.frontmatter)
+            if not expected_pages:
+                continue
+            cited_pages = {
+                int(evidence["page"])
+                for evidence in page.sources
+                if isinstance(evidence.get("page"), int)
+                and not isinstance(evidence.get("page"), bool)
+            }
+            missing_pages = [number for number in expected_pages if number not in cited_pages]
+            if missing_pages:
+                findings.append(
+                    {
+                        "code": "wiki.lint.uncited_evidence",
+                        "severity": "error",
+                        "page_id": page.id,
+                        "path": page.path,
+                        "message": "A source page has extracted pages without evidence.",
+                        "details": {"pages": missing_pages},
+                    }
+                )
 
     async def list_pages(
         self,

@@ -7,10 +7,12 @@ import remarkGfm from "remark-gfm";
 import {
   approveWikiPage,
   deprecateWikiPage,
+  getWikiEvidence,
   getWikiHistory,
   getWikiPage,
   revertWikiPage,
   updateWikiPage,
+  type WikiEvidenceReport,
   type WikiHistoryItem,
   type WikiPage,
   type WikiWriteResponse,
@@ -27,13 +29,6 @@ import {
   typeLabel,
 } from "../wiki";
 
-const UUID_RE =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-function evidenceLink(sourceId: string, page: number, bbox: number[]): string {
-  return `/sources/${sourceId}?page=${page}&bbox=${bbox.join(",")}`;
-}
-
 function markdownWithWikiLinks(body: string): string {
   return body.replace(
     /\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|([^\]]*))?\]\]/g,
@@ -47,6 +42,7 @@ export function WikiPageView() {
   const { pageId = "" } = useParams();
   const [page, setPage] = useState<WikiPage | null>(null);
   const [history, setHistory] = useState<WikiHistoryItem[]>([]);
+  const [evidence, setEvidence] = useState<WikiEvidenceReport | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -63,12 +59,14 @@ export function WikiPageView() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [pageBody, historyBody] = await Promise.all([
+      const [pageBody, historyBody, evidenceBody] = await Promise.all([
         getWikiPage(pageId),
         getWikiHistory(pageId),
+        getWikiEvidence(pageId),
       ]);
       setPage(pageBody.page);
       setHistory(historyBody.items);
+      setEvidence(evidenceBody);
       setTitle(pageBody.page.title);
       setBody(pageBody.page.body);
       setTags(pageBody.page.tags.join(", "));
@@ -93,8 +91,12 @@ export function WikiPageView() {
     setConcepts(result.page.concepts.join(", "));
     setWriteLint(result.lint);
     setEditing(false);
-    const historyBody = await getWikiHistory(result.page.id);
+    const [historyBody, evidenceBody] = await Promise.all([
+      getWikiHistory(result.page.id),
+      getWikiEvidence(result.page.id),
+    ]);
     setHistory(historyBody.items);
+    setEvidence(evidenceBody);
   }
 
   async function handleSave(event: React.FormEvent<HTMLFormElement>) {
@@ -196,6 +198,7 @@ export function WikiPageView() {
   }
 
   const editable = page.editable;
+  const evidenceItems = evidence?.items ?? [];
 
   return (
     <section className="page-section" data-testid="wiki-page">
@@ -359,34 +362,52 @@ export function WikiPageView() {
         </article>
       )}
 
-      {page.sources.length > 0 ? (
+      {evidenceItems.length > 0 ? (
         <article className="panel">
           <h2>{t("wiki.page.evidence")}</h2>
+          {evidence && evidence.summary.uncited_pages.length > 0 ? (
+            <p className="form-error">
+              {t("wiki.evidence.uncited", {
+                pages: evidence.summary.uncited_pages.join(", "),
+              })}
+            </p>
+          ) : null}
           <ul className="wiki-evidence">
-            {page.sources.map((evidence, index) => (
-              <li key={`${evidence.source_id}-${evidence.page}-${index}`}>
+            {evidenceItems.map((item, index) => (
+              <li key={`${item.source_id}-${item.page}-${index}`}>
                 <div className="badges">
                   <span className="badge neutral">
-                    {t("wiki.page.sourcePage", { page: evidence.page })}
+                    {t("wiki.page.sourcePage", { page: item.page ?? "?" })}
                   </span>
-                  {UUID_RE.test(evidence.source_id) ? (
-                    <Link
-                      to={evidenceLink(
-                        evidence.source_id,
-                        evidence.page,
-                        evidence.bbox,
-                      )}
-                    >
+                  {item.resolved && item.citation_anchor ? (
+                    <Link to={item.citation_anchor}>
                       {t("wiki.page.openSource")}
                     </Link>
                   ) : (
-                    <span className="muted">{evidence.source_id}</span>
+                    <span className="badge down">
+                      {t("wiki.evidence.broken")}
+                    </span>
                   )}
+                  {item.source ? (
+                    <span className="muted">
+                      {item.source.title} · v{item.source.version}
+                    </span>
+                  ) : null}
                 </div>
-                <blockquote>{evidence.quote}</blockquote>
+                {item.issues.length > 0 ? (
+                  <p className="muted">
+                    {item.issues.map((issue) => issue.code).join(", ")}
+                  </p>
+                ) : null}
+                <blockquote>{item.quote}</blockquote>
               </li>
             ))}
           </ul>
+        </article>
+      ) : evidence?.summary.missing && page.type !== "note" ? (
+        <article className="panel">
+          <h2>{t("wiki.page.evidence")}</h2>
+          <p className="form-error">{t("wiki.evidence.missing")}</p>
         </article>
       ) : null}
 

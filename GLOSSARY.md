@@ -78,6 +78,11 @@ a lint failure.
 `atlas/wiki/v1`. One page per concept, source, synthesis, report, or note. The
 wiki is the source of truth; PostgreSQL indexes it.
 
+**Wiki source page** — The auto-approved `source` wiki page generated for an
+ingested document. It carries a near-verbatim page-by-page extract and evidence
+records pointing at the exact converted page and bounding box. It is distinct
+from a converted **Source page**.
+
 **Wiki index** — The database mirror of wiki frontmatter and links (page ID,
 course, type, title, origin, AI-generated flag, status, path, content hash). It
 is rebuildable from committed Markdown.
