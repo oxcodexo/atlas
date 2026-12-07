@@ -462,3 +462,205 @@ export async function resetIngestionSettings(): Promise<SettingsSnapshot> {
     method: "DELETE",
   });
 }
+
+export type WikiPageType =
+  | "concept"
+  | "source"
+  | "synthesis"
+  | "report"
+  | "note";
+export type WikiOrigin = "official" | "external" | "student" | "ai" | "mixed";
+export type WikiStatus = "draft" | "approved" | "deprecated";
+
+export interface WikiEvidence {
+  source_id: string;
+  page: number;
+  quote: string;
+  bbox: [number, number, number, number];
+}
+
+export interface WikiPageSummary {
+  id: string;
+  course: SourceCourse;
+  type: WikiPageType;
+  title: string;
+  origin: WikiOrigin;
+  ai_generated: boolean;
+  status: WikiStatus;
+  path: string;
+  snippet: string;
+  score: number;
+}
+
+export interface WikiPage extends WikiPageSummary {
+  body: string;
+  frontmatter: Record<string, unknown>;
+  reviewed_by: string | null;
+  reviewed_at: string | null;
+  sources: WikiEvidence[];
+  concepts: string[];
+  tags: string[];
+  created_at: string | null;
+  updated_at: string | null;
+}
+
+export interface WikiListResponse {
+  query: string;
+  items: WikiPageSummary[];
+}
+
+export interface WikiPageResponse {
+  page: WikiPage;
+}
+
+export interface WikiLintFinding {
+  code: string;
+  severity: "error" | "warning";
+  page_id: string | null;
+  path: string | null;
+  message: string;
+  details: Record<string, unknown>;
+}
+
+export interface WikiLintReport {
+  findings: WikiLintFinding[];
+  counts: { error: number; warning: number };
+  checked_at: string;
+}
+
+export interface WikiWriteResponse extends WikiPageResponse {
+  lint: WikiLintReport;
+  commit: string | null;
+}
+
+export interface WikiHistoryItem {
+  commit: string;
+  short_commit: string;
+  author: string;
+  created_at: string;
+  subject: string;
+  message: string;
+  action: string;
+  status: WikiStatus | null;
+}
+
+export interface WikiHistoryResponse {
+  items: WikiHistoryItem[];
+}
+
+export interface WikiListInput {
+  q?: string;
+  course?: SourceCourse | "all";
+  type?: WikiPageType | "all";
+  status?: WikiStatus | "all";
+  limit?: number;
+}
+
+export async function listWikiPages(
+  input: WikiListInput = {},
+): Promise<WikiListResponse> {
+  const params = new URLSearchParams();
+  if (input.q) {
+    params.set("q", input.q);
+  }
+  if (input.course && input.course !== "all") {
+    params.set("course", input.course);
+  }
+  if (input.type && input.type !== "all") {
+    params.set("type", input.type);
+  }
+  if (input.status && input.status !== "all") {
+    params.set("status", input.status);
+  }
+  if (input.limit) {
+    params.set("limit", String(input.limit));
+  }
+  const query = params.toString();
+  return request<WikiListResponse>(
+    `/api/wiki/pages${query ? `?${query}` : ""}`,
+  );
+}
+
+export async function getWikiPage(pageId: string): Promise<WikiPageResponse> {
+  return request<WikiPageResponse>(
+    `/api/wiki/pages/${encodeURIComponent(pageId)}`,
+  );
+}
+
+export interface CreateWikiNoteInput {
+  course: SourceCourse;
+  title: string;
+  body: string;
+  tags: string[];
+  concepts: string[];
+}
+
+export async function createWikiNote(
+  input: CreateWikiNoteInput,
+): Promise<WikiWriteResponse> {
+  return request<WikiWriteResponse>("/api/wiki/notes", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export interface UpdateWikiPageInput {
+  title?: string;
+  body?: string;
+  tags?: string[];
+  concepts?: string[];
+}
+
+export async function updateWikiPage(
+  pageId: string,
+  input: UpdateWikiPageInput,
+): Promise<WikiWriteResponse> {
+  return request<WikiWriteResponse>(
+    `/api/wiki/pages/${encodeURIComponent(pageId)}`,
+    { method: "PUT", body: JSON.stringify(input) },
+  );
+}
+
+export async function approveWikiPage(
+  pageId: string,
+): Promise<WikiWriteResponse> {
+  return request<WikiWriteResponse>(
+    `/api/wiki/pages/${encodeURIComponent(pageId)}/approve`,
+    { method: "POST" },
+  );
+}
+
+export async function deprecateWikiPage(
+  pageId: string,
+): Promise<WikiWriteResponse> {
+  return request<WikiWriteResponse>(
+    `/api/wiki/pages/${encodeURIComponent(pageId)}/deprecate`,
+    { method: "POST" },
+  );
+}
+
+export async function revertWikiPage(
+  pageId: string,
+  commit: string,
+): Promise<WikiWriteResponse> {
+  return request<WikiWriteResponse>(
+    `/api/wiki/pages/${encodeURIComponent(pageId)}/revert`,
+    { method: "POST", body: JSON.stringify({ commit }) },
+  );
+}
+
+export async function getWikiHistory(
+  pageId: string,
+): Promise<WikiHistoryResponse> {
+  return request<WikiHistoryResponse>(
+    `/api/wiki/pages/${encodeURIComponent(pageId)}/history`,
+  );
+}
+
+export async function getWikiLint(): Promise<WikiLintReport> {
+  return request<WikiLintReport>("/api/wiki/lint");
+}
+
+export async function reindexWiki(): Promise<{ status: string }> {
+  return request<{ status: string }>("/api/wiki/reindex", { method: "POST" });
+}

@@ -1,0 +1,1307 @@
+"""Git-backed Markdown wiki.
+
+The Markdown files are the source of truth. This module owns their layout,
+frontmatter contract, generated indexes, lint, Git history, and the rebuildable
+PostgreSQL index used for browse and search.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import os
+import posixpath
+import re
+import subprocess
+import unicodedata
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any, Literal, cast
+
+import yaml
+from sqlalchemy import case, delete, func, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from atlas.config import Settings
+from atlas.models import WikiEvidence, WikiLink, utcnow
+from atlas.models import WikiPage as WikiPageRow
+
+WIKI_SCHEMA = "atlas/wiki/v1"
+COURSE_CODES = ("ada", "euler", "turing", "codd", "shannon", "berners")
+COURSE_TITLES = {
+    "ada": "Python Programming & Data Structures",
+    "euler": "Applied Mathematics for AI",
+    "turing": "Foundations of AI and Machine Learning",
+    "codd": "SQL & NoSQL Databases",
+    "shannon": "Digital Literacy & AI Culture",
+    "berners": "Web Development & Hybrid REST APIs",
+}
+PAGE_TYPES = ("concept", "source", "synthesis", "report", "note")
+COLLECTIONS = {
+    "concept": "concepts",
+    "source": "sources",
+    "synthesis": "syntheses",
+    "report": "reports",
+    "note": "notes",
+}
+ORIGINS = ("official", "external", "student", "ai", "mixed")
+STATUSES = ("draft", "approved", "deprecated")
+EVIDENCE_TYPES = ("concept", "source", "synthesis", "report")
+PAGE_ID_RE = re.compile(
+    r"^(?P<course>[a-z]+)\.(?P<type>concept|source|synthesis|report|note)\."
+    r"(?P<slug>[a-z0-9][a-z0-9-]*)$"
+)
+WIKI_LINK_RE = re.compile(r"\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|[^\]]*)?\]\]")
+MARKDOWN_LINK_RE = re.compile(r"(?<!!)\[[^\]]*\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
+COMMIT_RE = re.compile(r"^[0-9a-f]{7,64}$")
+EXTERNAL_LINK_PREFIXES = ("http://", "https://", "mailto:", "tel:", "/", "#")
+
+
+class WikiError(Exception):
+    """Stable domain error translated by the API layer."""
+
+    def __init__(
+        self,
+        code: str,
+        message: str,
+        *,
+        status_code: int = 400,
+        details: dict[str, Any] | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+        self.status_code = status_code
+        self.details = details or {}
+
+
+class WikiNotFound(WikiError):
+    def __init__(self, page_id: str) -> None:
+        super().__init__(
+            "wiki.page_not_found",
+            "The requested wiki page was not found.",
+            status_code=404,
+            details={"page_id": page_id},
+        )
+
+
+class WikiValidationError(WikiError):
+    def __init__(self, errors: list[str]) -> None:
+        super().__init__(
+            "wiki.invalid_page",
+            "The wiki page is invalid.",
+            status_code=422,
+            details={"errors": errors},
+        )
+        self.errors = errors
+
+
+class WikiPageLocked(WikiError):
+    def __init__(self, page_id: str, status: str) -> None:
+        super().__init__(
+            "wiki.page_locked",
+            "Approved and deprecated pages cannot be edited directly.",
+            status_code=409,
+            details={"page_id": page_id, "status": status},
+        )
+
+
+class WikiNotEditable(WikiError):
+    def __init__(self, page_id: str) -> None:
+        super().__init__(
+            "wiki.page_not_editable",
+            "Only student notes can be edited in the normal editor.",
+            status_code=403,
+            details={"page_id": page_id},
+        )
+
+
+class WikiConflict(WikiError):
+    def __init__(self, code: str, message: str, details: dict[str, Any] | None = None) -> None:
+        super().__init__(code, message, status_code=409, details=details)
+
+
+def slugify(value: str) -> str:
+    normalized = unicodedata.normalize("NFKD", value)
+    ascii_value = normalized.encode("ascii", "ignore").decode("ascii")
+    slug = re.sub(r"[^a-z0-9]+", "-", ascii_value.lower()).strip("-")
+    return slug[:60].strip("-") or "untitled"
+
+
+def page_id_for(course: str, page_type: str, slug: str) -> str:
+    return f"{course}.{page_type}.{slug}"
+
+
+def page_path_for(course: str, page_type: str, slug: str) -> str:
+    return f"{course}/{COLLECTIONS[page_type]}/{slug}.md"
+
+
+def isoformat(value: datetime | None) -> str | None:
+    if value is None:
+        return None
+    return value.astimezone(UTC).isoformat().replace("+00:00", "Z")
+
+
+def json_safe(value: Any) -> Any:
+    """Normalise YAML-native values so JSONB and JSON responses stay stable."""
+    if isinstance(value, datetime):
+        return isoformat(value)
+    if isinstance(value, dict):
+        return {str(key): json_safe(item) for key, item in value.items()}
+    if isinstance(value, list | tuple):
+        return [json_safe(item) for item in value]
+    return value
+
+
+def parse_datetime(value: Any) -> datetime | None:
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return value if value.tzinfo else value.replace(tzinfo=UTC)
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+
+
+@dataclass(frozen=True)
+class WikiPageRecord:
+    id: str
+    course: str
+    type: str
+    title: str
+    origin: str
+    ai_generated: bool
+    status: str
+    path: str
+    body: str
+    frontmatter: dict[str, Any]
+
+    @property
+    def reviewed_by(self) -> str | None:
+        value = self.frontmatter.get("reviewed_by")
+        return str(value) if value is not None else None
+
+    @property
+    def reviewed_at(self) -> datetime | None:
+        return parse_datetime(self.frontmatter.get("reviewed_at"))
+
+    @property
+    def created_at(self) -> datetime | None:
+        return parse_datetime(self.frontmatter.get("created_at"))
+
+    @property
+    def updated_at(self) -> datetime | None:
+        return parse_datetime(self.frontmatter.get("updated_at"))
+
+    @property
+    def sources(self) -> list[dict[str, Any]]:
+        value = self.frontmatter.get("sources")
+        return value if isinstance(value, list) else []
+
+    @property
+    def concepts(self) -> list[str]:
+        value = self.frontmatter.get("concepts")
+        return [str(item) for item in value] if isinstance(value, list) else []
+
+    @property
+    def tags(self) -> list[str]:
+        value = self.frontmatter.get("tags")
+        return [str(item) for item in value] if isinstance(value, list) else []
+
+
+@dataclass(frozen=True)
+class InvalidPage:
+    path: str
+    message: str
+    errors: tuple[str, ...]
+
+
+def split_page_text(text: str) -> tuple[dict[str, Any], str]:
+    if not text.startswith("---"):
+        raise WikiValidationError(["frontmatter is missing"])
+    parts = text.split("---\n", 2)
+    if len(parts) != 3 or parts[0].strip():
+        raise WikiValidationError(["frontmatter must be delimited by --- lines"])
+    raw, body = parts[1], parts[2]
+    try:
+        loaded = yaml.safe_load(raw)
+    except yaml.YAMLError as exc:
+        raise WikiValidationError([f"frontmatter YAML is invalid: {exc}"]) from exc
+    if not isinstance(loaded, dict):
+        raise WikiValidationError(["frontmatter must be a mapping"])
+    return loaded, body.lstrip("\n")
+
+
+def render_page(frontmatter: dict[str, Any], body: str) -> str:
+    yaml_text = yaml.safe_dump(
+        frontmatter,
+        sort_keys=False,
+        allow_unicode=True,
+        default_flow_style=False,
+    )
+    return f"---\n{yaml_text}---\n\n{body.strip()}\n"
+
+
+def validate_frontmatter(data: dict[str, Any]) -> list[str]:
+    errors: list[str] = []
+
+    if data.get("schema") != WIKI_SCHEMA:
+        errors.append(f"schema must be {WIKI_SCHEMA}")
+
+    page_id = data.get("id")
+    match = PAGE_ID_RE.fullmatch(page_id) if isinstance(page_id, str) else None
+    if match is None:
+        errors.append("id must look like <course>.<type>.<slug>")
+        match = None
+
+    course = data.get("course")
+    if course not in COURSE_CODES:
+        errors.append("course must be one of the six course codes")
+    page_type = data.get("type")
+    if page_type not in PAGE_TYPES:
+        errors.append("type must be one of concept, source, synthesis, report, note")
+    if match is not None:
+        if course in COURSE_CODES and match.group("course") != course:
+            errors.append("id course does not match course")
+        if page_type in PAGE_TYPES and match.group("type") != page_type:
+            errors.append("id type does not match type")
+
+    title = data.get("title")
+    if not isinstance(title, str) or not title.strip():
+        errors.append("title must be a non-empty string")
+    elif len(title) > 300:
+        errors.append("title must be at most 300 characters")
+
+    if data.get("origin") not in ORIGINS:
+        errors.append("origin must be official, external, student, ai, or mixed")
+    if not isinstance(data.get("ai_generated"), bool):
+        errors.append("ai_generated must be a boolean")
+    if data.get("status") not in STATUSES:
+        errors.append("status must be draft, approved, or deprecated")
+
+    reviewed_by = data.get("reviewed_by")
+    if reviewed_by is not None and not isinstance(reviewed_by, str):
+        errors.append("reviewed_by must be a string or null")
+    reviewed_at = data.get("reviewed_at")
+    if reviewed_at is not None and parse_datetime(reviewed_at) is None:
+        errors.append("reviewed_at must be an ISO timestamp or null")
+
+    for key in ("created_at", "updated_at"):
+        if data.get(key) is not None and parse_datetime(data.get(key)) is None:
+            errors.append(f"{key} must be an ISO timestamp or null")
+
+    sources = data.get("sources")
+    if not isinstance(sources, list):
+        errors.append("sources must be a list")
+    else:
+        for index, evidence in enumerate(sources):
+            if not isinstance(evidence, dict):
+                errors.append(f"sources[{index}] must be a mapping")
+                continue
+            source_id = evidence.get("source_id")
+            if not isinstance(source_id, str) or not source_id.strip():
+                errors.append(f"sources[{index}].source_id must be a non-empty string")
+            page = evidence.get("page")
+            if not isinstance(page, int) or isinstance(page, bool) or page < 1:
+                errors.append(f"sources[{index}].page must be a positive integer")
+            quote = evidence.get("quote")
+            if not isinstance(quote, str) or not quote.strip():
+                errors.append(f"sources[{index}].quote must be a non-empty string")
+            bbox = evidence.get("bbox")
+            if (
+                not isinstance(bbox, list)
+                or len(bbox) != 4
+                or not all(isinstance(value, int | float) for value in bbox)
+            ):
+                errors.append(f"sources[{index}].bbox must contain four numbers")
+
+    for key in ("concepts", "tags"):
+        value = data.get(key)
+        if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+            errors.append(f"{key} must be a list of strings")
+
+    return errors
+
+
+def page_from_text(path: str, text: str) -> WikiPageRecord:
+    data, body = split_page_text(text)
+    errors = validate_frontmatter(data)
+    if errors:
+        raise WikiValidationError(errors)
+    return WikiPageRecord(
+        id=str(data["id"]),
+        course=str(data["course"]),
+        type=str(data["type"]),
+        title=str(data["title"]),
+        origin=str(data["origin"]),
+        ai_generated=bool(data["ai_generated"]),
+        status=str(data["status"]),
+        path=path,
+        body=body.strip(),
+        frontmatter=data,
+    )
+
+
+def ensure_valid_page(page: WikiPageRecord) -> None:
+    errors = validate_frontmatter(page.frontmatter)
+    if errors:
+        raise WikiValidationError(errors)
+
+
+def extract_links(page: WikiPageRecord) -> list[dict[str, Any]]:
+    links: list[dict[str, Any]] = []
+    seen: set[tuple[str, str]] = set()
+
+    for match in WIKI_LINK_RE.finditer(page.body):
+        target = match.group(1).strip()
+        if target and ("wiki", target) not in seen:
+            seen.add(("wiki", target))
+            links.append({"kind": "wiki", "target": target})
+
+    for match in MARKDOWN_LINK_RE.finditer(page.body):
+        target = match.group(1).strip()
+        if not target or target.startswith(EXTERNAL_LINK_PREFIXES):
+            continue
+        if not target.endswith(".md"):
+            continue
+        if ("markdown", target) not in seen:
+            seen.add(("markdown", target))
+            links.append({"kind": "markdown", "target": target})
+    return links
+
+
+def resolve_markdown_target(page: WikiPageRecord, target: str) -> str:
+    path = posixpath.normpath(posixpath.join(posixpath.dirname(page.path), target))
+    return path
+
+
+def _snippet(body: str, term: str, *, limit: int = 240) -> str:
+    text = " ".join(body.split())
+    if not term:
+        return text[:limit]
+    folded = text.casefold()
+    positions = [
+        position for token in term.split() if (position := folded.find(token.casefold())) >= 0
+    ]
+    start = max(0, (min(positions) if positions else 0) - 80)
+    end = min(len(text), start + limit)
+    prefix = "…" if start > 0 else ""
+    suffix = "…" if end < len(text) else ""
+    return f"{prefix}{text[start:end].strip()}{suffix}"
+
+
+def _status_boost() -> Any:
+    return case(
+        (WikiPageRow.status == "approved", 0.9),
+        (WikiPageRow.status == "draft", 0.2),
+        else_=0.0,
+    )
+
+
+def _status_rank() -> Any:
+    return case(
+        (WikiPageRow.status == "approved", 2),
+        (WikiPageRow.status == "draft", 1),
+        else_=0,
+    )
+
+
+def _origin_boost() -> Any:
+    return case(
+        (WikiPageRow.origin == "official", 0.3),
+        (WikiPageRow.origin == "external", 0.2),
+        (WikiPageRow.origin == "mixed", 0.15),
+        (WikiPageRow.origin == "student", 0.1),
+        else_=0.0,
+    )
+
+
+class WikiRepository:
+    """Filesystem and Git operations for one wiki directory."""
+
+    def __init__(self, root: Path, *, stale_draft_days: int = 30) -> None:
+        self.root = root
+        self.stale_draft_days = stale_draft_days
+
+    # -- Git ---------------------------------------------------------------
+
+    def ensure_repo(self) -> None:
+        self.root.mkdir(parents=True, exist_ok=True)
+        if (self.root / ".git").is_dir():
+            return
+        try:
+            self._git("init", "-q", "-b", "main")
+            self._git("config", "commit.gpgsign", "false")
+            self._git("config", "core.autocrlf", "false")
+        except FileNotFoundError as exc:
+            raise WikiError(
+                "wiki.git_unavailable",
+                "Git is required to store the wiki.",
+                status_code=500,
+            ) from exc
+
+    def _git(
+        self,
+        *args: str,
+        env: dict[str, str] | None = None,
+        check: bool = True,
+    ) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["git", *args],
+            cwd=self.root,
+            check=check,
+            capture_output=True,
+            text=True,
+            env=env,
+        )
+
+    def commit(self, *, actor: str, action: str, page_id: str, status: str) -> str | None:
+        self.ensure_repo()
+        self._git("add", "-A")
+        changed = self._git("status", "--porcelain").stdout.strip()
+        if not changed:
+            return None
+        subject = f"wiki: {action} {page_id} [{status}] by {actor}"
+        message = (
+            f"{subject}\n\n"
+            f"Wiki-Actor: {actor}\n"
+            f"Wiki-Page: {page_id}\n"
+            f"Wiki-Action: {action}\n"
+            f"Wiki-Status: {status}\n"
+        )
+        env = {
+            **os.environ,
+            "GIT_AUTHOR_NAME": actor,
+            "GIT_AUTHOR_EMAIL": f"{slugify(actor)}@atlas.local",
+            "GIT_COMMITTER_NAME": actor,
+            "GIT_COMMITTER_EMAIL": f"{slugify(actor)}@atlas.local",
+        }
+        try:
+            self._git("commit", "-q", "-m", message, env=env)
+        except FileNotFoundError as exc:
+            raise WikiError(
+                "wiki.git_unavailable",
+                "Git is required to store the wiki.",
+                status_code=500,
+            ) from exc
+        return self._git("rev-parse", "HEAD").stdout.strip()
+
+    def history(self, page: WikiPageRecord) -> list[dict[str, Any]]:
+        if not (self.root / ".git").is_dir():
+            return []
+        result = self._git(
+            "log",
+            "--follow",
+            "--format=%H%x1f%an%x1f%aI%x1f%s%x1f%B%x1e",
+            "--",
+            page.path,
+            check=False,
+        )
+        if result.returncode != 0:
+            return []
+        items: list[dict[str, Any]] = []
+        for record in result.stdout.split("\x1e"):
+            record = record.strip("\n")
+            if not record:
+                continue
+            fields = record.split("\x1f", 4)
+            if len(fields) != 5:
+                continue
+            commit_hash, author, created_at, subject, full_message = fields
+            action_match = re.search(r"^Wiki-Action: (\S+)$", full_message, re.MULTILINE)
+            status_match = re.search(r"^Wiki-Status: (\S+)$", full_message, re.MULTILINE)
+            items.append(
+                {
+                    "commit": commit_hash,
+                    "short_commit": commit_hash[:8],
+                    "author": author,
+                    "created_at": created_at,
+                    "subject": subject,
+                    "message": full_message.strip(),
+                    "action": action_match.group(1) if action_match else "write",
+                    "status": status_match.group(1) if status_match else None,
+                }
+            )
+        return items
+
+    def content_at(self, commit: str, path: str) -> str | None:
+        if COMMIT_RE.fullmatch(commit) is None:
+            raise WikiConflict(
+                "wiki.invalid_commit",
+                "The revision identifier is invalid.",
+                details={"commit": commit},
+            )
+        result = self._git("show", f"{commit}:{path}", check=False)
+        if result.returncode != 0:
+            return None
+        return result.stdout
+
+    # -- Files -------------------------------------------------------------
+
+    def page_files(self) -> list[Path]:
+        if not self.root.is_dir():
+            return []
+        files: list[Path] = []
+        for course in COURSE_CODES:
+            for collection in COLLECTIONS.values():
+                directory = self.root / course / collection
+                if directory.is_dir():
+                    files.extend(sorted(directory.glob("*.md")))
+        return files
+
+    def read_all(self) -> tuple[list[WikiPageRecord], list[InvalidPage]]:
+        pages: list[WikiPageRecord] = []
+        invalid: list[InvalidPage] = []
+        root_resolved = self.root.resolve()
+        for path in self.page_files():
+            try:
+                if not path.resolve().is_relative_to(root_resolved):
+                    invalid.append(
+                        InvalidPage(
+                            path=path.relative_to(self.root).as_posix(),
+                            message="page path escapes the wiki directory",
+                            errors=("page path escapes the wiki directory",),
+                        )
+                    )
+                    continue
+                relative = path.relative_to(self.root).as_posix()
+                page = page_from_text(relative, path.read_text(encoding="utf-8"))
+                pages.append(page)
+            except (OSError, WikiValidationError) as exc:
+                relative = path.relative_to(self.root).as_posix()
+                if isinstance(exc, WikiValidationError):
+                    invalid.append(
+                        InvalidPage(
+                            path=relative,
+                            message="; ".join(exc.errors),
+                            errors=tuple(exc.errors),
+                        )
+                    )
+                else:
+                    invalid.append(InvalidPage(path=relative, message=str(exc), errors=(str(exc),)))
+        return pages, invalid
+
+    def find(self, page_id: str) -> WikiPageRecord:
+        pages, _ = self.read_all()
+        for page in pages:
+            if page.id == page_id:
+                return page
+        raise WikiNotFound(page_id)
+
+    def write_page(self, page: WikiPageRecord) -> None:
+        path = self.root / page.path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write(path, render_page(page.frontmatter, page.body))
+
+    def delete_page(self, page: WikiPageRecord) -> None:
+        path = self.root / page.path
+        if path.is_file():
+            path.unlink()
+
+    def generate_support_files(self, pages: list[WikiPageRecord]) -> None:
+        self.root.mkdir(parents=True, exist_ok=True)
+        by_course: dict[str, list[WikiPageRecord]] = {course: [] for course in COURSE_CODES}
+        for page in pages:
+            by_course.setdefault(page.course, []).append(page)
+
+        atomic_write(self.root / "index.md", self._root_index(by_course))
+        for course in COURSE_CODES:
+            directory = self.root / course
+            directory.mkdir(parents=True, exist_ok=True)
+            atomic_write(directory / "index.md", self._course_index(course, by_course[course]))
+        atomic_write(self.root / "schema.md", self._schema_document())
+        atomic_write(self.root / "write-log.md", self._write_log())
+
+    def _root_index(self, by_course: dict[str, list[WikiPageRecord]]) -> str:
+        lines = [
+            "# ATLAS wiki",
+            "",
+            "Generated by the study service from page frontmatter. Do not edit by hand.",
+            "",
+            "## Courses",
+            "",
+        ]
+        for course in COURSE_CODES:
+            pages = by_course.get(course, [])
+            approved = sum(1 for page in pages if page.status == "approved")
+            lines.append(
+                f"- [{COURSE_TITLES[course]}]({course}/index.md) — "
+                f"{len(pages)} page{'s' if len(pages) != 1 else ''}, {approved} approved"
+            )
+        lines.extend(
+            [
+                "",
+                "## Collections",
+                "",
+                "- concepts — reviewed explanations and definitions",
+                "- sources — near-verbatim source extracts with evidence",
+                "- syntheses — cross-source explanations and tutor answers",
+                "- reports — course reports and exam-critical summaries",
+                "- notes — student-authored notes",
+                "",
+                "See [schema.md](schema.md) for the frontmatter contract and "
+                "[write-log.md](write-log.md) for recent writes.",
+                "",
+            ]
+        )
+        return "\n".join(lines)
+
+    def _course_index(self, course: str, pages: list[WikiPageRecord]) -> str:
+        lines = [
+            f"# {course.upper()} — {COURSE_TITLES[course]}",
+            "",
+            "Generated by the study service from page frontmatter. Do not edit by hand.",
+            "",
+        ]
+        if not pages:
+            lines.extend(["No pages yet.", ""])
+            return "\n".join(lines)
+        for page_type in PAGE_TYPES:
+            collection = [page for page in pages if page.type == page_type]
+            if not collection:
+                continue
+            lines.extend([f"## {COLLECTIONS[page_type].title()}", ""])
+            for page in sorted(collection, key=lambda item: item.title.casefold()):
+                relative = posixpath.relpath(page.path, course)
+                provenance = f"{page.status} · {page.origin}"
+                if page.ai_generated:
+                    provenance += " · ai"
+                lines.append(f"- [{page.title}]({relative}) — {provenance}")
+            lines.append("")
+        return "\n".join(lines)
+
+    def _schema_document(self) -> str:
+        return """# ATLAS wiki schema
+
+Every page is Markdown with YAML frontmatter conforming to `atlas/wiki/v1`.
+The study service owns writes; generated indexes are not pages.
+
+```yaml
+---
+schema: atlas/wiki/v1
+id: ada.concept.recursion
+course: ada
+type: concept
+title: Récursion
+origin: official
+ai_generated: true
+status: draft
+reviewed_by: null
+reviewed_at: null
+sources:
+  - source_id: ada-s04
+    page: 12
+    quote: "Une fonction récursive s'appelle elle-même..."
+    bbox: [0.12, 0.34, 0.88, 0.56]
+concepts: [ada.concept.functions]
+tags: [python, recursion]
+created_at: 2026-12-07T10:00:00Z
+updated_at: 2026-12-07T10:00:00Z
+---
+```
+
+## Rules
+
+- `id` is the stable key: `<course>.<type>.<slug>`.
+- `course` is one of `ada`, `euler`, `turing`, `codd`, `shannon`, `berners`.
+- `type` is one of `concept`, `source`, `synthesis`, `report`, `note`.
+- `origin` is `official`, `external`, `student`, `ai`, or `mixed`.
+- `ai_generated` records who wrote the text and is independent of `origin`.
+- `status` is `draft`, `approved`, or `deprecated`.
+- `sources` carries evidence: source, page, quote, and normalised bounding box.
+- Internal links use `[[page-id]]`. Relative Markdown links to `.md` files also work.
+- Approved and deprecated pages are read-only in the normal editor. Changes to
+  approved pages arrive through the review queue.
+"""
+
+    def _write_log(self) -> str:
+        lines = [
+            "# Wiki write log",
+            "",
+            "Generated from Git history. Most recent writes first.",
+            "",
+        ]
+        if not (self.root / ".git").is_dir():
+            lines.extend(["No writes yet.", ""])
+            return "\n".join(lines)
+        result = self._git(
+            "log",
+            "-n",
+            "50",
+            "--format=%H%x1f%an%x1f%aI%x1f%s",
+            check=False,
+        )
+        if result.returncode != 0 or not result.stdout.strip():
+            lines.extend(["No writes yet.", ""])
+            return "\n".join(lines)
+        lines.extend(["| Commit | Time | Actor | Write |", "|---|---|---|---|"])
+        for row in result.stdout.splitlines():
+            fields = row.split("\x1f")
+            if len(fields) != 4:
+                continue
+            commit_hash, author, created_at, subject = fields
+            lines.append(
+                f"| `{commit_hash[:8]}` | {created_at} | {author} | {subject.replace('|', '/')} |"
+            )
+        lines.append("")
+        return "\n".join(lines)
+
+    # -- Lint --------------------------------------------------------------
+
+    def lint(self, *, now: datetime | None = None) -> dict[str, Any]:
+        moment = now or utcnow()
+        pages, invalid = self.read_all()
+        page_by_id = {page.id: page for page in pages}
+        page_by_path = {page.path: page for page in pages}
+        findings: list[dict[str, Any]] = []
+
+        for item in invalid:
+            findings.append(
+                {
+                    "code": "wiki.lint.invalid_frontmatter",
+                    "severity": "error",
+                    "page_id": None,
+                    "path": item.path,
+                    "message": f"Invalid frontmatter: {item.message}",
+                    "details": {"errors": list(item.errors)},
+                }
+            )
+
+        incoming: set[str] = set()
+        for page in pages:
+            for link in extract_links(page):
+                target = str(link["target"])
+                target_id: str | None = None
+                if link["kind"] == "wiki":
+                    if target in page_by_id:
+                        target_id = target
+                    else:
+                        findings.append(
+                            {
+                                "code": "wiki.lint.broken_link",
+                                "severity": "error",
+                                "page_id": page.id,
+                                "path": page.path,
+                                "message": f"Broken wiki link: {target}",
+                                "details": {"target": target, "kind": "wiki"},
+                            }
+                        )
+                else:
+                    resolved_path = resolve_markdown_target(page, target)
+                    if resolved_path in page_by_path:
+                        target_id = page_by_path[resolved_path].id
+                    elif (self.root / resolved_path).is_file():
+                        target_id = None
+                    else:
+                        findings.append(
+                            {
+                                "code": "wiki.lint.broken_link",
+                                "severity": "error",
+                                "page_id": page.id,
+                                "path": page.path,
+                                "message": f"Broken Markdown link: {target}",
+                                "details": {"target": target, "kind": "markdown"},
+                            }
+                        )
+                if target_id is not None:
+                    incoming.add(target_id)
+
+        for page in pages:
+            if page.type in EVIDENCE_TYPES and not page.sources:
+                findings.append(
+                    {
+                        "code": "wiki.lint.missing_evidence",
+                        "severity": "error",
+                        "page_id": page.id,
+                        "path": page.path,
+                        "message": "A reviewed knowledge page needs at least one evidence record.",
+                        "details": {"type": page.type},
+                    }
+                )
+            if page.id not in incoming:
+                findings.append(
+                    {
+                        "code": "wiki.lint.orphan",
+                        "severity": "warning",
+                        "page_id": page.id,
+                        "path": page.path,
+                        "message": "No other wiki page links to this page.",
+                        "details": {"id": page.id},
+                    }
+                )
+            updated_at = page.updated_at
+            if updated_at is None:
+                try:
+                    updated_at = datetime.fromtimestamp(
+                        (self.root / page.path).stat().st_mtime, tz=UTC
+                    )
+                except OSError:
+                    updated_at = None
+            if (
+                page.status == "draft"
+                and updated_at is not None
+                and updated_at < moment - timedelta(days=self.stale_draft_days)
+            ):
+                findings.append(
+                    {
+                        "code": "wiki.lint.stale_draft",
+                        "severity": "warning",
+                        "page_id": page.id,
+                        "path": page.path,
+                        "message": (
+                            f"Draft has not been updated for more than "
+                            f"{self.stale_draft_days} days."
+                        ),
+                        "details": {
+                            "updated_at": isoformat(updated_at),
+                            "stale_days": self.stale_draft_days,
+                        },
+                    }
+                )
+
+        findings.sort(
+            key=lambda item: (
+                0 if item["severity"] == "error" else 1,
+                str(item["code"]),
+                str(item["path"] or ""),
+                str(item["details"].get("target", "")),
+            )
+        )
+        counts = {
+            "error": sum(1 for item in findings if item["severity"] == "error"),
+            "warning": sum(1 for item in findings if item["severity"] == "warning"),
+        }
+        return {
+            "findings": findings,
+            "counts": counts,
+            "checked_at": isoformat(moment),
+        }
+
+
+def atomic_write(path: Path, content: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(f".{path.name}.tmp")
+    temporary.write_text(content, encoding="utf-8")
+    os.replace(temporary, path)
+
+
+class WikiService:
+    """Application-facing wiki operations shared by the UI and later MCP tools."""
+
+    def __init__(self, settings: Settings) -> None:
+        self.repository = WikiRepository(
+            settings.wiki_dir,
+            stale_draft_days=settings.wiki_stale_draft_days,
+        )
+        self._lock = asyncio.Lock()
+
+    async def sync(self, session: AsyncSession) -> None:
+        async with self._lock:
+            await self._sync(session)
+
+    async def _sync(self, session: AsyncSession) -> None:
+        pages, _ = self.repository.read_all()
+        page_by_path = {page.path: page for page in pages}
+        existing = {row.id: row for row in await session.scalars(select(WikiPageRow))}
+        for page in pages:
+            row = existing.pop(page.id, None)
+            if row is None:
+                row = WikiPageRow(id=page.id)
+                session.add(row)
+            row.course = page.course
+            row.type = page.type
+            row.title = page.title
+            row.origin = page.origin
+            row.ai_generated = page.ai_generated
+            row.status = page.status
+            row.path = page.path
+            row.content_hash = hashlib.sha256(
+                render_page(page.frontmatter, page.body).encode("utf-8")
+            ).hexdigest()
+            row.body = page.body
+            row.frontmatter = json_safe(page.frontmatter)
+            row.created_at = page.created_at or utcnow()
+            row.updated_at = page.updated_at or utcnow()
+
+            await session.execute(delete(WikiLink).where(WikiLink.page_id == page.id))
+            for link in extract_links(page):
+                target = str(link["target"])
+                target_page: WikiPageRecord | None
+                if link["kind"] == "wiki":
+                    target_page = next(
+                        (candidate for candidate in pages if candidate.id == target), None
+                    )
+                else:
+                    target_page = page_by_path.get(resolve_markdown_target(page, target))
+                session.add(
+                    WikiLink(
+                        page_id=page.id,
+                        target=target,
+                        kind=str(link["kind"]),
+                        resolved=target_page is not None,
+                        target_page_id=target_page.id if target_page else None,
+                    )
+                )
+
+            await session.execute(delete(WikiEvidence).where(WikiEvidence.page_id == page.id))
+            for position, evidence in enumerate(page.sources):
+                session.add(
+                    WikiEvidence(
+                        page_id=page.id,
+                        position=position,
+                        source_ref=str(evidence["source_id"]),
+                        page_number=int(evidence["page"]),
+                        quote=str(evidence["quote"]),
+                        bbox=[float(value) for value in evidence["bbox"]],
+                    )
+                )
+
+        for stale_id in existing:
+            await session.execute(delete(WikiPageRow).where(WikiPageRow.id == stale_id))
+        await session.commit()
+
+    async def create_note(
+        self,
+        session: AsyncSession,
+        *,
+        actor: str,
+        course: str,
+        title: str,
+        body: str,
+        tags: list[str],
+        concepts: list[str],
+    ) -> tuple[WikiPageRecord, dict[str, Any], str | None]:
+        async with self._lock:
+            pages, _ = self.repository.read_all()
+            slug = self._unique_slug(course, "note", title, pages)
+            moment = utcnow()
+            page = WikiPageRecord(
+                id=page_id_for(course, "note", slug),
+                course=course,
+                type="note",
+                title=title.strip(),
+                origin="student",
+                ai_generated=False,
+                status="draft",
+                path=page_path_for(course, "note", slug),
+                body=body.strip(),
+                frontmatter={
+                    "schema": WIKI_SCHEMA,
+                    "id": page_id_for(course, "note", slug),
+                    "course": course,
+                    "type": "note",
+                    "title": title.strip(),
+                    "origin": "student",
+                    "ai_generated": False,
+                    "status": "draft",
+                    "reviewed_by": None,
+                    "reviewed_at": None,
+                    "sources": [],
+                    "concepts": concepts,
+                    "tags": tags,
+                    "created_at": isoformat(moment),
+                    "updated_at": isoformat(moment),
+                },
+            )
+            ensure_valid_page(page)
+            self.repository.write_page(page)
+            current, _ = self.repository.read_all()
+            self.repository.generate_support_files(current)
+            commit = self.repository.commit(
+                actor=actor,
+                action="create",
+                page_id=page.id,
+                status=page.status,
+            )
+            report = self.repository.lint()
+            await self._sync(session)
+            return page, report, commit
+
+    async def update_page(
+        self,
+        session: AsyncSession,
+        *,
+        actor: str,
+        page_id: str,
+        title: str | None,
+        body: str | None,
+        tags: list[str] | None,
+        concepts: list[str] | None,
+    ) -> tuple[WikiPageRecord, dict[str, Any], str | None]:
+        async with self._lock:
+            page = self.repository.find(page_id)
+            if page.status != "draft":
+                raise WikiPageLocked(page.id, page.status)
+            if page.type != "note" or page.origin != "student" or page.ai_generated:
+                raise WikiNotEditable(page.id)
+
+            frontmatter = dict(page.frontmatter)
+            if title is not None:
+                frontmatter["title"] = title.strip()
+            if tags is not None:
+                frontmatter["tags"] = tags
+            if concepts is not None:
+                frontmatter["concepts"] = concepts
+            frontmatter["updated_at"] = isoformat(utcnow())
+            updated = WikiPageRecord(
+                id=page.id,
+                course=page.course,
+                type=page.type,
+                title=str(frontmatter["title"]),
+                origin=page.origin,
+                ai_generated=page.ai_generated,
+                status=page.status,
+                path=page.path,
+                body=(body.strip() if body is not None else page.body),
+                frontmatter=frontmatter,
+            )
+            ensure_valid_page(updated)
+            self.repository.write_page(updated)
+            current, _ = self.repository.read_all()
+            self.repository.generate_support_files(current)
+            commit = self.repository.commit(
+                actor=actor,
+                action="update",
+                page_id=updated.id,
+                status=updated.status,
+            )
+            report = self.repository.lint()
+            await self._sync(session)
+            return updated, report, commit
+
+    async def review_page(
+        self,
+        session: AsyncSession,
+        *,
+        actor: str,
+        page_id: str,
+        status: Literal["approved", "deprecated"],
+    ) -> tuple[WikiPageRecord, dict[str, Any], str | None]:
+        async with self._lock:
+            page = self.repository.find(page_id)
+            if page.status == status:
+                raise WikiConflict(
+                    "wiki.status_unchanged",
+                    f"The page is already {status}.",
+                    details={"page_id": page.id, "status": status},
+                )
+            if page.status == "deprecated":
+                raise WikiPageLocked(page.id, page.status)
+            if status == "approved" and page.status != "draft":
+                raise WikiPageLocked(page.id, page.status)
+
+            frontmatter = dict(page.frontmatter)
+            frontmatter["status"] = status
+            frontmatter["reviewed_by"] = actor
+            frontmatter["reviewed_at"] = isoformat(utcnow())
+            frontmatter["updated_at"] = isoformat(utcnow())
+            reviewed = WikiPageRecord(
+                id=page.id,
+                course=page.course,
+                type=page.type,
+                title=page.title,
+                origin=page.origin,
+                ai_generated=page.ai_generated,
+                status=status,
+                path=page.path,
+                body=page.body,
+                frontmatter=frontmatter,
+            )
+            ensure_valid_page(reviewed)
+            self.repository.write_page(reviewed)
+            current, _ = self.repository.read_all()
+            self.repository.generate_support_files(current)
+            commit = self.repository.commit(
+                actor=actor,
+                action="approve" if status == "approved" else "deprecate",
+                page_id=reviewed.id,
+                status=reviewed.status,
+            )
+            report = self.repository.lint()
+            await self._sync(session)
+            return reviewed, report, commit
+
+    async def revert_page(
+        self,
+        session: AsyncSession,
+        *,
+        actor: str,
+        page_id: str,
+        commit: str,
+    ) -> tuple[WikiPageRecord, dict[str, Any], str | None]:
+        async with self._lock:
+            page = self.repository.find(page_id)
+            if page.status != "draft":
+                raise WikiPageLocked(page.id, page.status)
+            content = self.repository.content_at(commit, page.path)
+            if content is None:
+                raise WikiConflict(
+                    "wiki.revision_not_found",
+                    "That revision does not contain this page.",
+                    details={"page_id": page.id, "commit": commit},
+                )
+            restored = page_from_text(page.path, content)
+            if restored.id != page.id:
+                raise WikiConflict(
+                    "wiki.revision_mismatch",
+                    "That revision belongs to a different page.",
+                    details={"page_id": page.id, "commit": commit},
+                )
+            frontmatter = dict(restored.frontmatter)
+            frontmatter["status"] = page.status
+            frontmatter["reviewed_by"] = page.reviewed_by
+            frontmatter["reviewed_at"] = isoformat(page.reviewed_at)
+            frontmatter["updated_at"] = isoformat(utcnow())
+            reverted = WikiPageRecord(
+                id=page.id,
+                course=page.course,
+                type=page.type,
+                title=restored.title,
+                origin=restored.origin,
+                ai_generated=restored.ai_generated,
+                status=page.status,
+                path=page.path,
+                body=restored.body,
+                frontmatter=frontmatter,
+            )
+            ensure_valid_page(reverted)
+            self.repository.write_page(reverted)
+            current, _ = self.repository.read_all()
+            self.repository.generate_support_files(current)
+            new_commit = self.repository.commit(
+                actor=actor,
+                action="revert",
+                page_id=reverted.id,
+                status=reverted.status,
+            )
+            report = self.repository.lint()
+            await self._sync(session)
+            return reverted, report, new_commit
+
+    async def get_page(self, page_id: str) -> WikiPageRecord:
+        async with self._lock:
+            return self.repository.find(page_id)
+
+    async def history(self, page_id: str) -> list[dict[str, Any]]:
+        async with self._lock:
+            page = self.repository.find(page_id)
+            return self.repository.history(page)
+
+    async def lint(self) -> dict[str, Any]:
+        async with self._lock:
+            return self.repository.lint()
+
+    async def list_pages(
+        self,
+        session: AsyncSession,
+        *,
+        q: str = "",
+        course: str | None = None,
+        page_type: str | None = None,
+        status: str | None = None,
+        limit: int = 50,
+    ) -> list[dict[str, Any]]:
+        term = q.strip()
+        score_label: Any = None
+        statement = select(WikiPageRow)
+        if term:
+            french_query = func.websearch_to_tsquery("french", term)
+            english_query = func.websearch_to_tsquery("english", term)
+            french_match = WikiPageRow.tsv_french.op("@@")(french_query)
+            english_match = WikiPageRow.tsv_english.op("@@")(english_query)
+            title_match = WikiPageRow.title.ilike(f"%{term}%")
+            body_match = WikiPageRow.body.ilike(f"%{term}%")
+            lexical = func.greatest(
+                func.ts_rank_cd(WikiPageRow.tsv_french, french_query),
+                func.ts_rank_cd(WikiPageRow.tsv_english, english_query),
+            )
+            title_boost = case((title_match, 0.4), else_=0.0)
+            body_boost = case((body_match, 0.1), else_=0.0)
+            score_label = (
+                lexical + title_boost + body_boost + _status_boost() + _origin_boost()
+            ).label("score")
+            statement = select(WikiPageRow, score_label).where(
+                or_(french_match, english_match, title_match, body_match)
+            )
+            statement = statement.order_by(
+                _status_rank().desc(),
+                score_label.desc(),
+                WikiPageRow.updated_at.desc(),
+                WikiPageRow.id,
+            )
+        else:
+            statement = statement.order_by(
+                _status_rank().desc(), WikiPageRow.updated_at.desc(), WikiPageRow.id
+            )
+
+        if course is not None:
+            statement = statement.where(WikiPageRow.course == course)
+        if page_type is not None:
+            statement = statement.where(WikiPageRow.type == page_type)
+        if status is not None:
+            statement = statement.where(WikiPageRow.status == status)
+        statement = statement.limit(limit)
+
+        rows = (await session.execute(statement)).all()
+        items: list[dict[str, Any]] = []
+        for row in rows:
+            page = cast(Any, row)[0]
+            score = float(cast(Any, row)[1]) if score_label is not None else 0.0
+            items.append(page_summary(page, snippet=_snippet(page.body, term), score=score))
+        return items
+
+    def _unique_slug(
+        self,
+        course: str,
+        page_type: str,
+        title: str,
+        pages: list[WikiPageRecord],
+    ) -> str:
+        base = slugify(title)
+        used = {page.id for page in pages}
+        candidate = base
+        suffix = 2
+        while page_id_for(course, page_type, candidate) in used:
+            candidate = f"{base}-{suffix}"
+            suffix += 1
+        return candidate
+
+
+def page_summary(
+    page: WikiPageRecord | WikiPageRow,
+    *,
+    snippet: str = "",
+    score: float = 0.0,
+) -> dict[str, Any]:
+    return {
+        "id": page.id,
+        "course": page.course,
+        "type": page.type,
+        "title": page.title,
+        "origin": page.origin,
+        "ai_generated": page.ai_generated,
+        "status": page.status,
+        "path": page.path,
+        "snippet": snippet,
+        "score": score,
+    }
+
+
+def page_dict(page: WikiPageRecord) -> dict[str, Any]:
+    return {
+        **page_summary(page, snippet=_snippet(page.body, "")),
+        "body": page.body,
+        "frontmatter": json_safe(page.frontmatter),
+        "reviewed_by": page.reviewed_by,
+        "reviewed_at": isoformat(page.reviewed_at),
+        "sources": page.sources,
+        "concepts": page.concepts,
+        "tags": page.tags,
+        "created_at": isoformat(page.created_at),
+        "updated_at": isoformat(page.updated_at),
+    }

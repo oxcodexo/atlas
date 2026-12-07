@@ -11,6 +11,8 @@ import { SettingsPage } from "./pages/SettingsPage";
 import { SourcesPage } from "./pages/SourcesPage";
 import { SourceViewerPage } from "./pages/SourceViewerPage";
 import { SystemPage } from "./pages/SystemPage";
+import { WikiIndexPage } from "./pages/WikiIndexPage";
+import { WikiPageView } from "./pages/WikiPageView";
 
 function ProtectedRoutes() {
   const { t } = useTranslation();
@@ -43,6 +45,8 @@ export function App() {
         <Route path="/sources" element={<SourcesPage />} />
         <Route path="/sources/:sourceId" element={<SourceViewerPage />} />
         <Route path="/search" element={<SearchPage />} />
+        <Route path="/wiki" element={<WikiIndexPage />} />
+        <Route path="/wiki/:pageId" element={<WikiPageView />} />
         <Route path="/system" element={<SystemPage />} />
         <Route path="/settings" element={<SettingsPage />} />
       </Route>

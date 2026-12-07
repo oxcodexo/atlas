@@ -19,7 +19,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 COPY --from=uv /uv /uvx /bin/
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends gosu libgl1 libglib2.0-0 libgomp1 \
+    && apt-get install -y --no-install-recommends gosu git libgl1 libglib2.0-0 libgomp1 \
     && rm -rf /var/lib/apt/lists/*
 COPY pyproject.toml uv.lock README.md ./
 RUN --mount=type=cache,target=/root/.cache/uv \

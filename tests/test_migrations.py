@@ -52,7 +52,7 @@ async def test_migrations_are_idempotent_and_record_the_revision(postgres_url: s
     finally:
         await engine.dispose()
 
-    assert revision == "0005_chunks_search"
+    assert revision == "0006_wiki_foundation"
     assert vector == "vector"
     assert {
         "users",
@@ -65,6 +65,9 @@ async def test_migrations_are_idempotent_and_record_the_revision(postgres_url: s
         "sources",
         "source_pages",
         "chunks",
+        "wiki_pages",
+        "wiki_links",
+        "wiki_evidence",
     } <= tables
 
 
@@ -82,7 +85,7 @@ async def test_a_fresh_database_can_run_the_whole_migration_chain(postgres_url: 
             revision = await connection.scalar(text("SELECT version_num FROM alembic_version"))
     finally:
         await engine.dispose()
-    assert revision == "0005_chunks_search"
+    assert revision == "0006_wiki_foundation"
 
 
 async def test_chunk_migration_backfills_existing_source_pages(postgres_url: str) -> None:

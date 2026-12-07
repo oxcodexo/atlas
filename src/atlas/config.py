@@ -80,6 +80,8 @@ class Settings(BaseSettings):
     worker_id: str | None = None
 
     source_dir: Path = Field(default=Path("sources"))
+    wiki_dir: Path = Field(default=Path("wiki"))
+    wiki_stale_draft_days: int = 30
     ingestion_max_upload_bytes: int = 100 * 1024 * 1024
     ingestion_min_page_chars: int = 20
     ingestion_quality_threshold: float = 0.5
@@ -175,6 +177,8 @@ class Settings(BaseSettings):
         self.gateway_url = self.gateway_url.rstrip("/")
         self.router_url = self.router_url.rstrip("/")
         self.llamaparse_base_url = self.llamaparse_base_url.rstrip("/")
+        if self.wiki_stale_draft_days < 1:
+            raise ValueError("ATLAS_WIKI_STALE_DRAFT_DAYS must be at least 1")
         if self.ingestion_max_upload_bytes <= 0:
             raise ValueError("ATLAS_INGESTION_MAX_UPLOAD_BYTES must be positive")
         if self.ingestion_min_page_chars < 1:

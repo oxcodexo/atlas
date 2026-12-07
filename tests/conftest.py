@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
@@ -234,6 +235,7 @@ def settings(postgres_url: str, tmp_path_factory: pytest.TempPathFactory) -> Set
         admin_password=TEST_PASSWORD,
         static_dir=tmp_path_factory.mktemp("static"),
         source_dir=tmp_path_factory.mktemp("sources"),
+        wiki_dir=tmp_path_factory.mktemp("wiki"),
         gateway_url="http://gateway:18789",
         gateway_token="gateway-test-token",
         router_url="http://router:20128/v1",
@@ -249,17 +251,18 @@ def settings(postgres_url: str, tmp_path_factory: pytest.TempPathFactory) -> Set
 
 
 @pytest.fixture(autouse=True)
-async def clean_database(postgres_url: str) -> AsyncIterator[None]:
+async def clean_database(postgres_url: str, settings: Settings) -> AsyncIterator[None]:
     engine = create_async_engine(postgres_url)
     async with engine.begin() as connection:
         await connection.execute(
             text(
                 "TRUNCATE TABLE users, auth_sessions, login_attempts, jobs, "
                 "worker_heartbeats, doctor_runs, system_config, chunks, source_pages, "
-                "sources RESTART IDENTITY CASCADE"
+                "sources, wiki_links, wiki_evidence, wiki_pages RESTART IDENTITY CASCADE"
             )
         )
     await engine.dispose()
+    shutil.rmtree(settings.wiki_dir, ignore_errors=True)
     yield
 
 

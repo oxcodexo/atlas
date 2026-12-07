@@ -169,6 +169,51 @@ Docling model files live in the `docling-cache` volume. Deleting that volume
 forces a fresh download on the next ingestion; the `sources` volume must be kept
 with the database because the two are backed up and restored together.
 
+## Wiki storage and history
+
+The Markdown wiki lives under `ATLAS_WIKI_DIR` (the `wiki` volume in Compose,
+mounted at `/data/wiki`). Markdown files are the source of truth; PostgreSQL
+holds a rebuildable browse and search index. The study service is the only
+writer and requires the `git` binary, which the runtime image installs.
+
+```text
+wiki/
+  index.md
+  schema.md
+  write-log.md
+  ada/
+    index.md
+    concepts/
+    sources/
+    syntheses/
+    reports/
+    notes/
+  euler/ ...
+```
+
+- Pages use `atlas/wiki/v1` YAML frontmatter. `id` is the stable key and file
+  paths may change.
+- Every create, update, review decision, and revert is committed to Git with the
+  actor, page id, action, and status. Root and course indexes, the schema
+  document, and the write log are regenerated in the same commit.
+- The write log lists commits up to the previous write because a commit cannot
+  contain its own hash.
+- Lint runs after every write and from **Wiki → Run lint**. It flags invalid
+  frontmatter, broken internal links, missing evidence on knowledge pages,
+  orphan pages, and drafts older than `ATLAS_WIKI_STALE_DRAFT_DAYS`.
+- Approved and deprecated pages are read-only. Direct editor writes return
+  `wiki.page_locked`; the review proposal path arrives with the review queue.
+- `POST /api/wiki/reindex` rebuilds the PostgreSQL index from the Markdown files.
+  Startup also reconciles the index, and sync removes rows whose files vanished.
+- Do not edit wiki files by hand while the service is running. If you do, call
+  the reindex endpoint and run lint; the next service write also reconciles the
+  index and commits the external change through Git.
+- Back up the `wiki` volume together with the database. The Git repository in
+  that volume is the page-content audit trail.
+
+The `write-log.md` and index files are generated support files, not pages. They
+are excluded from lint and search.
+
 ## Runtime ingestion settings
 
 Open **Settings → Ingestion** to edit three non-secret ingestion options without
@@ -413,7 +458,7 @@ non-loopback address.
 ## Out of scope for this slice
 
 Backups and restore drills, Tailscale, the sandbox runner, embeddings and hybrid
-search, the wiki, MCP endpoints, quizzes, and mastery UI arrive in later tickets.
-The health page, model doctor, source storage, ingestion pipeline, full-text
-source search, and worker heartbeat are the operational hooks those features
-will extend.
+search, wiki proposals and the review queue, MCP endpoints, quizzes, and mastery
+UI arrive in later tickets. The health page, model doctor, source storage,
+ingestion pipeline, full-text source and wiki search, wiki notes and Git history,
+and worker heartbeat are the operational hooks those features will extend.

@@ -12,6 +12,7 @@ import os
 import signal
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import uvicorn
@@ -30,13 +31,16 @@ def main() -> int:
         )
         return 1
 
-    with PostgresContainer(
-        "pgvector/pgvector:pg17",
-        driver="asyncpg",
-        username="atlas",
-        password="atlas",
-        dbname="atlas",
-    ) as postgres:
+    with (
+        PostgresContainer(
+            "pgvector/pgvector:pg17",
+            driver="asyncpg",
+            username="atlas",
+            password="atlas",
+            dbname="atlas",
+        ) as postgres,
+        tempfile.TemporaryDirectory(prefix="atlas-e2e-wiki-") as wiki_dir,
+    ):
         os.environ.update(
             {
                 "ATLAS_ENVIRONMENT": "e2e",
@@ -45,6 +49,7 @@ def main() -> int:
                 "ATLAS_ADMIN_USERNAME": "student",
                 "ATLAS_ADMIN_PASSWORD": E2E_PASSWORD,
                 "ATLAS_STATIC_DIR": str(STATIC_DIR),
+                "ATLAS_WIKI_DIR": wiki_dir,
                 "ATLAS_GATEWAY_URL": "http://127.0.0.1:9",
                 "ATLAS_ROUTER_URL": "http://127.0.0.1:9/v1",
                 "ATLAS_GATEWAY_TOKEN": "e2e-gateway-token",

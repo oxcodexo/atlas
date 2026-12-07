@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from atlas.api import auth, search, sources, system
+from atlas.api import auth, search, sources, system, wiki
 from atlas.api import settings as settings_api
 from atlas.auth_service import ensure_admin_user
 from atlas.config import Settings, get_settings
@@ -25,6 +25,7 @@ from atlas.health import HealthChecker
 from atlas.logging import configure_logging
 from atlas.middleware import CsrfMiddleware, SecurityHeadersMiddleware
 from atlas.security import Security
+from atlas.wiki import WikiError, WikiService
 
 logger = logging.getLogger("atlas.app")
 
@@ -45,10 +46,12 @@ def create_app(
         app.state.security = security
         app.state.doctor_transport = http_transport
         app.state.health_checker = HealthChecker(app_settings, db, http_transport=http_transport)
+        app.state.wiki = WikiService(app_settings)
         try:
             async with db.session() as session:
                 try:
                     await ensure_admin_user(session, security, app_settings)
+                    await app.state.wiki.sync(session)
                 except Exception as exc:
                     raise RuntimeError(
                         "database schema is not ready; run `alembic upgrade head`"
@@ -75,6 +78,7 @@ def create_app(
     app.include_router(settings_api.router)
     app.include_router(sources.router)
     app.include_router(search.router)
+    app.include_router(wiki.router)
     app.include_router(system.router)
 
     @app.get("/health", tags=["system"])
@@ -93,6 +97,19 @@ def _register_error_handlers(app: FastAPI) -> None:
             error_payload(exc),
             status_code=exc.status_code,
             headers=exc.headers,
+        )
+
+    @app.exception_handler(WikiError)
+    async def wiki_error_handler(request: Request, exc: WikiError) -> JSONResponse:
+        return JSONResponse(
+            {
+                "error": {
+                    "code": exc.code,
+                    "message": exc.message,
+                    "details": exc.details,
+                }
+            },
+            status_code=exc.status_code,
         )
 
     @app.exception_handler(RequestValidationError)

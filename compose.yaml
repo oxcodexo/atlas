@@ -78,6 +78,8 @@ services:
       ATLAS_EMBEDDING_DIMENSION: ${ATLAS_EMBEDDING_DIMENSION:-}
       ATLAS_DOCTOR_TIMEOUT_SECONDS: ${ATLAS_DOCTOR_TIMEOUT_SECONDS:-30}
       ATLAS_SOURCE_DIR: /data/sources
+      ATLAS_WIKI_DIR: /data/wiki
+      ATLAS_WIKI_STALE_DRAFT_DAYS: ${ATLAS_WIKI_STALE_DRAFT_DAYS:-30}
       ATLAS_INGESTION_MAX_UPLOAD_BYTES: ${ATLAS_INGESTION_MAX_UPLOAD_BYTES:-104857600}
       ATLAS_DOCLING_FORMULA_ENRICHMENT: ${ATLAS_DOCLING_FORMULA_ENRICHMENT:-true}
       ATLAS_INGESTION_QUALITY_THRESHOLD: ${ATLAS_INGESTION_QUALITY_THRESHOLD:-0.5}
@@ -89,6 +91,7 @@ services:
       - admin_password
     volumes:
       - sources:/data/sources
+      - wiki:/data/wiki
     ports:
       - "127.0.0.1:8000:8000"
     networks:
@@ -231,6 +234,7 @@ volumes:
   router-data:
   openclaw-state:
   sources:
+  wiki:
   docling-cache:
 
 secrets:

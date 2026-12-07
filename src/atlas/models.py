@@ -221,6 +221,85 @@ class Chunk(Base):
     )
 
 
+class WikiPage(Base):
+    """Rebuildable database mirror of one Markdown wiki page."""
+
+    __tablename__ = "wiki_pages"
+    __table_args__ = (
+        UniqueConstraint("path", name="uq_wiki_pages_path"),
+        Index("ix_wiki_pages_course_type_status", "course", "type", "status"),
+        Index("ix_wiki_pages_tsv_french", "tsv_french", postgresql_using="gin"),
+        Index("ix_wiki_pages_tsv_english", "tsv_english", postgresql_using="gin"),
+    )
+
+    id: Mapped[str] = mapped_column(String(200), primary_key=True)
+    course: Mapped[str] = mapped_column(String(16))
+    type: Mapped[str] = mapped_column(String(16))
+    title: Mapped[str] = mapped_column(String(300))
+    origin: Mapped[str] = mapped_column(String(16))
+    ai_generated: Mapped[bool] = mapped_column(Boolean, default=False)
+    status: Mapped[str] = mapped_column(String(16))
+    path: Mapped[str] = mapped_column(String(500))
+    content_hash: Mapped[str] = mapped_column(String(64))
+    body: Mapped[str] = mapped_column(Text, default="")
+    frontmatter: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    indexed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, server_default=func.now(), onupdate=utcnow
+    )
+    tsv_french: Mapped[Any] = mapped_column(
+        TSVECTOR,
+        Computed("to_tsvector('french', title || ' ' || body)", persisted=True),
+        nullable=False,
+    )
+    tsv_english: Mapped[Any] = mapped_column(
+        TSVECTOR,
+        Computed("to_tsvector('english', title || ' ' || body)", persisted=True),
+        nullable=False,
+    )
+
+
+class WikiLink(Base):
+    """Page-to-page links extracted from Markdown bodies."""
+
+    __tablename__ = "wiki_links"
+    __table_args__ = (
+        UniqueConstraint("page_id", "target", "kind", name="uq_wiki_links_page_target"),
+        Index("ix_wiki_links_page_id", "page_id"),
+        Index("ix_wiki_links_target_page_id", "target_page_id"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    page_id: Mapped[str] = mapped_column(
+        ForeignKey("wiki_pages.id", ondelete="CASCADE"), index=True
+    )
+    target: Mapped[str] = mapped_column(String(500))
+    kind: Mapped[str] = mapped_column(String(16), default="wiki")
+    resolved: Mapped[bool] = mapped_column(Boolean, default=False)
+    target_page_id: Mapped[str | None] = mapped_column(String(200), nullable=True)
+
+
+class WikiEvidence(Base):
+    """Evidence referenced by a page's ``sources`` frontmatter list."""
+
+    __tablename__ = "wiki_evidence"
+    __table_args__ = (
+        UniqueConstraint("page_id", "position", name="uq_wiki_evidence_page_position"),
+        Index("ix_wiki_evidence_page_id", "page_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    page_id: Mapped[str] = mapped_column(
+        ForeignKey("wiki_pages.id", ondelete="CASCADE"), index=True
+    )
+    position: Mapped[int] = mapped_column(Integer, default=0)
+    source_ref: Mapped[str] = mapped_column(String(200))
+    page_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    quote: Mapped[str] = mapped_column(Text, default="")
+    bbox: Mapped[list[float]] = mapped_column(JSONB, default=list)
+
+
 class WorkerHeartbeat(Base):
     __tablename__ = "worker_heartbeats"
 

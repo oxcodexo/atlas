@@ -304,6 +304,12 @@ search filters and citation deep links, and logout.
 - `POST /api/sources/{id}/reingest` — queue a fresh ingestion job from the stored file.
 - `POST /api/sources/{id}/archive` — hide the source from new searches.
 - `GET /api/search/sources` — ranked French/English full-text chunks with source, page, bounding box, snippet, and citation link; filter with `course`, `kind`, and `format`.
+- `GET /api/wiki/pages` — browse and rank wiki pages with `q`, `course`, `type`, and `status` filters; approved pages rank above drafts.
+- `POST /api/wiki/notes` — create a student note in `ADA`-style course namespaces, commit it to Git, and regenerate the indexes (CSRF required).
+- `GET /api/wiki/pages/{id}` and `GET /api/wiki/pages/{id}/history` — page content, provenance, evidence, and Git history.
+- `PUT /api/wiki/pages/{id}` and `POST /api/wiki/pages/{id}/revert` — edit or revert a draft note (CSRF required); approved pages return `wiki.page_locked`.
+- `POST /api/wiki/pages/{id}/approve` and `/deprecate` — record a review decision and commit it (CSRF required).
+- `GET /api/wiki/lint` and `POST /api/wiki/reindex` — lint findings on demand and rebuild the database index from Markdown.
 
 Every state-changing request under `/api` requires a `X-CSRF-Token` header that
 matches the CSRF cookie. Login failures are rate-limited per username and IP in
@@ -313,18 +319,18 @@ rows and logout deletes the row immediately.
 ## Project layout
 
 ```text
-src/atlas/          FastAPI app, auth, health, model doctor, ingestion, worker, CLI
-migrations/         Alembic migrations (auth, model doctor, sources, pages, chunks)
-frontend/           React + Vite study shell and Playwright smoke test
+src/atlas/          FastAPI app, auth, health, model doctor, ingestion, wiki, worker, CLI
+migrations/         Alembic migrations (auth, model doctor, sources, pages, chunks, wiki index)
+frontend/           React + Vite study shell and Playwright smoke tests
 docs/adr/           architecture decision records
-docs/operations.md  setup, health, storage, and secret-handling notes
-tests/              API/auth/worker/ingestion tests against real PostgreSQL
+docs/operations.md  setup, health, storage, Git history, and secret-handling notes
+tests/              API/auth/worker/ingestion/wiki tests against real PostgreSQL
 compose.yaml        loopback-only local stack
 ```
 
 ## Out of scope for this ticket
 
-Embeddings and hybrid search, the wiki, MCP, quizzes, mastery, backups, and
-Tailscale arrive in later tickets. The schema and service boundaries here are
-deliberately small so those features can land without reshaping auth, the
-worker, or the source pipeline.
+Embeddings and hybrid search, wiki proposals and the review queue, MCP, quizzes,
+mastery, backups, and Tailscale arrive in later tickets. The schema and service
+boundaries here are deliberately small so those features can land without
+reshaping auth, the worker, the source pipeline, or the wiki write path.
