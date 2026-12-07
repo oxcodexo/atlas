@@ -38,7 +38,7 @@ test("creates, edits, approves, and searches a Git-backed wiki note", async ({
   await expect(page).toHaveURL(new RegExp(`/wiki/${pageId}$`));
   await expect(page.getByTestId("wiki-page-title")).toHaveText(title);
   await expect(page.getByTestId("wiki-status")).toHaveText("Draft");
-  await expect(page.getByTestId("wiki-origin")).toHaveText("Student");
+  await expect(page.getByTestId("wiki-origin")).toHaveText("Notes");
   await expect(page.locator(".wiki-markdown strong")).toHaveText("recursive");
   await expect(page.getByTestId("wiki-history").getByRole("listitem")).toHaveCount(
     1,
@@ -47,12 +47,20 @@ test("creates, edits, approves, and searches a Git-backed wiki note", async ({
   await page.getByTestId("wiki-edit").click();
   await page
     .getByTestId("wiki-body-input")
-    .fill("# Revised\n\nA recursive function calls itself until a base case.");
+    .fill(
+      `# Revised\n\nA recursive function calls itself until a base case.\n\nSee [[${pageId}]] and [relative](${slug}.md).`,
+    );
   await page.getByTestId("wiki-save").click();
   await expect(page.getByTestId("wiki-notice")).toContainText(
     "committed to Git",
   );
   await expect(page.locator(".wiki-markdown")).toContainText("base case");
+  await expect(
+    page.locator(".wiki-markdown").getByRole("link", { name: pageId }),
+  ).toHaveAttribute("href", `/wiki/${pageId}`);
+  await expect(
+    page.locator(".wiki-markdown").getByRole("link", { name: "relative" }),
+  ).toHaveAttribute("href", `/wiki/${pageId}`);
   await expect(page.getByTestId("wiki-history").getByRole("listitem")).toHaveCount(
     2,
   );
@@ -70,8 +78,8 @@ test("creates, edits, approves, and searches a Git-backed wiki note", async ({
   await page.getByRole("button", { name: "Search" }).click();
   const result = page.getByTestId(`wiki-result-${pageId}`);
   await expect(result).toBeVisible();
-  await expect(result.getByText("Approved")).toBeVisible();
-  await expect(result.getByText("Student")).toBeVisible();
+  await expect(result.getByText("Approved", { exact: true })).toBeVisible();
+  await expect(result.getByText("Notes", { exact: true })).toBeVisible();
   await result.getByRole("link", { name: title }).click();
   await expect(page.getByTestId("wiki-status")).toHaveText("Approved");
 });

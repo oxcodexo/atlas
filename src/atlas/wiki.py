@@ -362,6 +362,23 @@ def is_editable_page(page: WikiPageRecord) -> bool:
     )
 
 
+def page_link_map(page: WikiPageRecord, pages: list[WikiPageRecord]) -> dict[str, str]:
+    """Map raw Markdown link targets to stable page ids for in-app navigation."""
+    by_id = {candidate.id: candidate for candidate in pages}
+    by_path = {candidate.path: candidate for candidate in pages}
+    links: dict[str, str] = {}
+    for link in extract_links(page):
+        target = str(link["target"])
+        if link["kind"] == "wiki":
+            if target in by_id:
+                links[target] = target
+            continue
+        target_page = by_path.get(resolve_markdown_target(page, target))
+        if target_page is not None:
+            links[target] = target_page.id
+    return links
+
+
 def extract_links(page: WikiPageRecord) -> list[dict[str, Any]]:
     links: list[dict[str, Any]] = []
     seen: set[tuple[str, str]] = set()
@@ -612,7 +629,12 @@ class WikiRepository:
         if path.is_file():
             path.unlink()
 
-    def generate_support_files(self, pages: list[WikiPageRecord]) -> None:
+    def generate_support_files(
+        self,
+        pages: list[WikiPageRecord],
+        *,
+        pending: dict[str, str] | None = None,
+    ) -> None:
         self.root.mkdir(parents=True, exist_ok=True)
         by_course: dict[str, list[WikiPageRecord]] = {course: [] for course in COURSE_CODES}
         for page in pages:
@@ -624,7 +646,7 @@ class WikiRepository:
             directory.mkdir(parents=True, exist_ok=True)
             atomic_write(directory / "index.md", self._course_index(course, by_course[course]))
         atomic_write(self.root / "schema.md", self._schema_document())
-        atomic_write(self.root / "write-log.md", self._write_log())
+        atomic_write(self.root / "write-log.md", self._write_log(pending))
 
     def _root_index(self, by_course: dict[str, list[WikiPageRecord]]) -> str:
         lines = [
@@ -723,40 +745,56 @@ updated_at: 2026-12-07T10:00:00Z
 - `ai_generated` records who wrote the text and is independent of `origin`.
 - `status` is `draft`, `approved`, or `deprecated`.
 - `sources` carries evidence: source, page, quote, and normalised bounding box.
-- Internal links use `[[page-id]]`. Relative Markdown links to `.md` files also work.
+- `created_at` and `updated_at` are optional Atlas extensions used by stale-draft
+  lint; unknown keys are preserved.
+- Internal links use `[[page-id]]`. Relative Markdown links to `.md` files also
+  open the target page in the app.
 - Approved and deprecated pages are read-only in the normal editor. Changes to
   approved pages arrive through the review queue.
 """
 
-    def _write_log(self) -> str:
+    def _write_log(self, pending: dict[str, str] | None = None) -> str:
         lines = [
             "# Wiki write log",
             "",
             "Generated from Git history. Most recent writes first.",
+            "The `pending` row is the write in the current commit; Git cannot embed",
+            "the hash of the commit that contains this file.",
             "",
+            "| Commit | Time | Actor | Write |",
+            "|---|---|---|---|",
         ]
-        if not (self.root / ".git").is_dir():
-            lines.extend(["No writes yet.", ""])
-            return "\n".join(lines)
-        result = self._git(
-            "log",
-            "-n",
-            "50",
-            "--format=%H%x1f%an%x1f%aI%x1f%s",
-            check=False,
-        )
-        if result.returncode != 0 or not result.stdout.strip():
-            lines.extend(["No writes yet.", ""])
-            return "\n".join(lines)
-        lines.extend(["| Commit | Time | Actor | Write |", "|---|---|---|---|"])
-        for row in result.stdout.splitlines():
-            fields = row.split("\x1f")
-            if len(fields) != 4:
-                continue
-            commit_hash, author, created_at, subject = fields
-            lines.append(
-                f"| `{commit_hash[:8]}` | {created_at} | {author} | {subject.replace('|', '/')} |"
+        if pending is not None:
+            actor = pending["actor"]
+            subject = (
+                f"wiki: {pending['action']} {pending['page_id']} [{pending['status']}] by {actor}"
             )
+            lines.append(
+                f"| `pending` | {isoformat(utcnow())} | {actor} | {subject.replace('|', '/')} |"
+            )
+
+        wrote_history = False
+        if (self.root / ".git").is_dir():
+            result = self._git(
+                "log",
+                "-n",
+                "50",
+                "--format=%H%x1f%an%x1f%aI%x1f%s",
+                check=False,
+            )
+            if result.returncode == 0 and result.stdout.strip():
+                wrote_history = True
+                for row in result.stdout.splitlines():
+                    fields = row.split("\x1f")
+                    if len(fields) != 4:
+                        continue
+                    commit_hash, author, created_at, subject = fields
+                    lines.append(
+                        f"| `{commit_hash[:8]}` | {created_at} | {author} | "
+                        f"{subject.replace('|', '/')} |"
+                    )
+        if pending is None and not wrote_history:
+            lines.extend(["", "No writes yet."])
         lines.append("")
         return "\n".join(lines)
 
@@ -985,14 +1023,22 @@ class WikiService:
         ensure_valid_page(page)
         self.repository.write_page(page)
         current, _ = self.repository.read_all()
-        self.repository.generate_support_files(current)
+        self.repository.generate_support_files(
+            current,
+            pending={
+                "actor": actor,
+                "action": action,
+                "page_id": page.id,
+                "status": page.status,
+            },
+        )
+        report = self.repository.lint()
         commit = self.repository.commit(
             actor=actor,
             action=action,
             page_id=page.id,
             status=page.status,
         )
-        report = self.repository.lint()
         await self._sync(session)
         return report, commit
 
@@ -1124,6 +1170,8 @@ class WikiService:
             page = self.repository.find(page_id)
             if page.status != "draft":
                 raise WikiPageLocked(page.id, page.status)
+            if not is_editable_page(page):
+                raise WikiNotEditable(page.id)
             content = self.repository.content_at(commit, page.path)
             if content is None:
                 raise WikiConflict(
@@ -1156,9 +1204,13 @@ class WikiService:
             )
             return reverted, report, new_commit
 
-    async def get_page(self, page_id: str) -> WikiPageRecord:
+    async def get_page(self, page_id: str) -> tuple[WikiPageRecord, dict[str, str]]:
         async with self._lock:
-            return self.repository.find(page_id)
+            pages, _ = self.repository.read_all()
+            page = next((candidate for candidate in pages if candidate.id == page_id), None)
+            if page is None:
+                raise WikiNotFound(page_id)
+            return page, page_link_map(page, pages)
 
     async def history(self, page_id: str) -> list[dict[str, Any]]:
         async with self._lock:
@@ -1265,11 +1317,16 @@ def page_summary(
     }
 
 
-def page_dict(page: WikiPageRecord) -> dict[str, Any]:
+def page_dict(
+    page: WikiPageRecord,
+    *,
+    links: dict[str, str] | None = None,
+) -> dict[str, Any]:
     return {
         **page_summary(page, snippet=_snippet(page.body, "")),
         "body": page.body,
         "editable": is_editable_page(page),
+        "links": links or {},
         "frontmatter": json_safe(page.frontmatter),
         "reviewed_by": page.reviewed_by,
         "reviewed_at": isoformat(page.reviewed_at),

@@ -196,8 +196,8 @@ wiki/
 - Every create, update, review decision, and revert is committed to Git with the
   actor, page id, action, and status. Root and course indexes, the schema
   document, and the write log are regenerated in the same commit.
-- The write log lists commits up to the previous write because a commit cannot
-  contain its own hash.
+- The write log lists the current write as a `pending` row because a commit
+  cannot contain its own hash; earlier writes keep their commit hashes.
 - Lint runs after every write and from **Wiki → Run lint**. It flags invalid
   frontmatter, broken internal links, missing evidence on knowledge pages,
   orphan pages, and drafts older than `ATLAS_WIKI_STALE_DRAFT_DAYS`.

@@ -34,6 +34,14 @@ function evidenceLink(sourceId: string, page: number, bbox: number[]): string {
   return `/sources/${sourceId}?page=${page}&bbox=${bbox.join(",")}`;
 }
 
+function markdownWithWikiLinks(body: string): string {
+  return body.replace(
+    /\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|([^\]]*))?\]\]/g,
+    (_match, target: string, label?: string) =>
+      `[${(label ?? target).trim()}](/wiki/${encodeURIComponent(target.trim())})`,
+  );
+}
+
 export function WikiPageView() {
   const { t, i18n } = useTranslation();
   const { pageId = "" } = useParams();
@@ -229,7 +237,7 @@ export function WikiPageView() {
               {editing ? t("wiki.page.cancelEdit") : t("wiki.page.edit")}
             </button>
           ) : null}
-          {page.status === "draft" && page.type === "note" ? (
+          {page.status === "draft" ? (
             <button
               type="button"
               data-testid="wiki-approve"
@@ -316,7 +324,37 @@ export function WikiPageView() {
       ) : (
         <article className="panel wiki-read">
           <div className="wiki-markdown">
-            <Markdown remarkPlugins={[remarkGfm]}>{page.body}</Markdown>
+            <Markdown
+              remarkPlugins={[remarkGfm]}
+              components={{
+                a({ href, children }) {
+                  if (!href) {
+                    return <>{children}</>;
+                  }
+                  if (href.startsWith("/wiki/")) {
+                    return <Link to={href}>{children}</Link>;
+                  }
+                  const targetId = page.links[href];
+                  if (targetId) {
+                    return (
+                      <Link to={`/wiki/${encodeURIComponent(targetId)}`}>
+                        {children}
+                      </Link>
+                    );
+                  }
+                  if (href.startsWith("http://") || href.startsWith("https://")) {
+                    return (
+                      <a href={href} target="_blank" rel="noreferrer">
+                        {children}
+                      </a>
+                    );
+                  }
+                  return <a href={href}>{children}</a>;
+                },
+              }}
+            >
+              {markdownWithWikiLinks(page.body)}
+            </Markdown>
           </div>
         </article>
       )}
@@ -377,7 +415,7 @@ export function WikiPageView() {
                     <code>{item.short_commit}</code>
                   </p>
                 </div>
-                {page.status === "draft" ? (
+                {page.editable ? (
                   <button
                     type="button"
                     className="ghost"

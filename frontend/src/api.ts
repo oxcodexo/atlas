@@ -495,6 +495,7 @@ export interface WikiPageSummary {
 export interface WikiPage extends WikiPageSummary {
   body: string;
   editable: boolean;
+  links: Record<string, string>;
   frontmatter: Record<string, unknown>;
   reviewed_by: string | null;
   reviewed_at: string | null;

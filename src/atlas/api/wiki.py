@@ -54,12 +54,18 @@ async def _actor(db: AsyncSession, session: AuthSession) -> str:
     return user.username if user is not None else f"user-{session.user_id}"
 
 
-def _write_response(
+async def _write_response(
+    service: WikiService,
     page: WikiPageRecord,
     lint: dict[str, Any],
     commit: str | None,
 ) -> dict[str, Any]:
-    return {"page": page_dict(page), "lint": lint, "commit": commit}
+    _, links = await service.get_page(page.id)
+    return {
+        "page": page_dict(page, links=links),
+        "lint": lint,
+        "commit": commit,
+    }
 
 
 @router.post("/notes", status_code=201)
@@ -70,7 +76,8 @@ async def create_note(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> dict[str, Any]:
     actor = await _actor(db, session)
-    page, lint, commit = await _wiki(request).create_note(
+    service = _wiki(request)
+    page, lint, commit = await service.create_note(
         db,
         actor=actor,
         course=payload.course,
@@ -79,7 +86,7 @@ async def create_note(
         tags=payload.tags,
         concepts=payload.concepts,
     )
-    return _write_response(page, lint, commit)
+    return await _write_response(service, page, lint, commit)
 
 
 @router.get("/pages")
@@ -110,8 +117,8 @@ async def get_page(
     request: Request,
     session: Annotated[AuthSession, Depends(get_current_session)],
 ) -> dict[str, Any]:
-    page = await _wiki(request).get_page(page_id)
-    return {"page": page_dict(page)}
+    page, links = await _wiki(request).get_page(page_id)
+    return {"page": page_dict(page, links=links)}
 
 
 @router.put("/pages/{page_id}")
@@ -123,7 +130,8 @@ async def update_page(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> dict[str, Any]:
     actor = await _actor(db, session)
-    page, lint, commit = await _wiki(request).update_page(
+    service = _wiki(request)
+    page, lint, commit = await service.update_page(
         db,
         actor=actor,
         page_id=page_id,
@@ -132,7 +140,7 @@ async def update_page(
         tags=payload.tags,
         concepts=payload.concepts,
     )
-    return _write_response(page, lint, commit)
+    return await _write_response(service, page, lint, commit)
 
 
 @router.post("/pages/{page_id}/approve")
@@ -143,13 +151,14 @@ async def approve_page(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> dict[str, Any]:
     actor = await _actor(db, session)
-    page, lint, commit = await _wiki(request).review_page(
+    service = _wiki(request)
+    page, lint, commit = await service.review_page(
         db,
         actor=actor,
         page_id=page_id,
         status="approved",
     )
-    return _write_response(page, lint, commit)
+    return await _write_response(service, page, lint, commit)
 
 
 @router.post("/pages/{page_id}/deprecate")
@@ -160,13 +169,14 @@ async def deprecate_page(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> dict[str, Any]:
     actor = await _actor(db, session)
-    page, lint, commit = await _wiki(request).review_page(
+    service = _wiki(request)
+    page, lint, commit = await service.review_page(
         db,
         actor=actor,
         page_id=page_id,
         status="deprecated",
     )
-    return _write_response(page, lint, commit)
+    return await _write_response(service, page, lint, commit)
 
 
 @router.get("/pages/{page_id}/history")
@@ -188,13 +198,14 @@ async def revert_page(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> dict[str, Any]:
     actor = await _actor(db, session)
-    page, lint, commit = await _wiki(request).revert_page(
+    service = _wiki(request)
+    page, lint, commit = await service.revert_page(
         db,
         actor=actor,
         page_id=page_id,
         commit=payload.commit,
     )
-    return _write_response(page, lint, commit)
+    return await _write_response(service, page, lint, commit)
 
 
 @router.post("/reindex")

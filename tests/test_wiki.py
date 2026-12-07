@@ -98,6 +98,9 @@ async def test_creating_a_student_note_writes_frontmatter_indexes_and_a_git_comm
     course_index = (wiki_dir / "ada/index.md").read_text(encoding="utf-8")
     assert "Recursion notes" in course_index
     assert "draft" in course_index.lower()
+    write_log = (wiki_dir / "write-log.md").read_text(encoding="utf-8")
+    assert "pending" in write_log
+    assert page["id"] in write_log
 
     last_commit = git(wiki_dir, "log", "-1", "--format=%H%x1f%an%x1f%s%x1f%b")
     commit_hash, author, subject, commit_body = last_commit.split("\x1f")
@@ -257,6 +260,77 @@ async def test_lint_reports_broken_links_missing_evidence_orphans_and_stale_draf
 
     assert report["counts"]["error"] >= 1
     assert report["counts"]["warning"] >= 1
+
+
+async def test_wiki_page_links_resolve_for_in_app_navigation(
+    client: httpx.AsyncClient, login
+) -> None:
+    headers = await authenticate(client, login)
+    linked = (
+        await create_note(client, headers, title="Linked target", body="Target body.")
+    ).json()["page"]
+    source = (
+        await create_note(
+            client,
+            headers,
+            title="Source note",
+            body=f"See [[{linked['id']}]] or [relative](linked-target.md).",
+        )
+    ).json()["page"]
+
+    page = (await client.get(f"/api/wiki/pages/{source['id']}")).json()["page"]
+    assert page["links"] == {
+        linked["id"]: linked["id"],
+        "linked-target.md": linked["id"],
+    }
+
+
+async def test_non_note_drafts_can_be_approved_but_not_edited_or_reverted(
+    client: httpx.AsyncClient, login, settings
+) -> None:
+    headers = await authenticate(client, login)
+    evidence = [
+        {
+            "source_id": "ada-s04",
+            "page": 12,
+            "quote": "Une fonction récursive s'appelle elle-même.",
+            "bbox": [0.12, 0.34, 0.88, 0.56],
+        }
+    ]
+    _write_page(
+        settings.wiki_dir,
+        course="ada",
+        page_type="concept",
+        slug="recursion",
+        title="Recursion",
+        body="A recursive function calls itself.",
+        sources=evidence,
+    )
+    assert (await client.post("/api/wiki/reindex", headers=headers)).status_code == 200
+
+    update = await client.put(
+        "/api/wiki/pages/ada.concept.recursion",
+        json={"body": "An editor overwrite."},
+        headers=headers,
+    )
+    assert update.status_code == 403
+    assert update.json()["error"]["code"] == "wiki.page_not_editable"
+
+    revert = await client.post(
+        "/api/wiki/pages/ada.concept.recursion/revert",
+        json={"commit": "deadbeef"},
+        headers=headers,
+    )
+    assert revert.status_code == 403
+    assert revert.json()["error"]["code"] == "wiki.page_not_editable"
+
+    approved = await client.post(
+        "/api/wiki/pages/ada.concept.recursion/approve",
+        headers=headers,
+    )
+    assert approved.status_code == 200, approved.text
+    assert approved.json()["page"]["status"] == "approved"
+    assert approved.json()["page"]["editable"] is False
 
 
 async def test_wiki_search_ranks_approved_pages_above_drafts(
