@@ -26,5 +26,7 @@ FORMAT_BY_MEDIA_TYPE: dict[str, SourceFormat] = {
 def format_for_media_type(media_type: str) -> SourceFormat:
     """Return the display format, falling back to ``other`` for unknown types."""
 
+    # Recorded types can carry parameters or unusual casing; normalize both so
+    # an equivalent type does not silently become ``other``.
     normalized = media_type.split(";", 1)[0].strip().lower()
     return FORMAT_BY_MEDIA_TYPE.get(normalized, "other")

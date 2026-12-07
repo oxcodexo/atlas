@@ -102,8 +102,8 @@ type, sensitivity, and title. The **document type** is the pedagogical kind:
 separate from the **format** (`pdf`, `docx`, `pptx`, `image`, or `other`), which
 is derived from the recorded media type for display and filtering. Format is
 never an upload field and is not stored in the database. The Sources page shows
-both as separate badges; its format filter combines with **Show archived
-sources**.
+both as separate badges and lets you filter by either; those filters combine
+with **Show archived sources**.
 
 The file is hashed with SHA-256 and stored immutably in the shared `sources`
 volume; uploading the same bytes again is rejected as a duplicate.
@@ -270,16 +270,16 @@ uv run pytest
 make lint          # ruff + frontend typecheck
 make typecheck     # mypy + tsc
 make test          # pytest against a real PostgreSQL testcontainer
-make e2e           # build SPA + Playwright login smoke test
+make e2e           # build SPA + Playwright browser suite
 ```
 
 `make test` requires a running Docker daemon because it starts
 `pgvector/pgvector:pg17` through testcontainers and applies the same Alembic
-migrations used in production. The Playwright smoke test starts its own
+migrations used in production. The Playwright browser suite starts its own
 disposable PostgreSQL container and the real FastAPI app, then verifies login,
 the protected shell, `/system` health cards, session persistence on reload,
 ingestion-settings save/reload/reset, source citation fidelity across a language
-switch, and logout.
+switch, separate source kind/format badges and format filtering, and logout.
 
 ## API and security
 

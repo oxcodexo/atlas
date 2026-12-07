@@ -132,21 +132,6 @@ them to `ATLAS_SOURCE_DIR` (the shared `sources` volume in Compose) and the
 worker reads the same path. The database stores the relative path, hash, size,
 media type, version, and per-page extraction state.
 
-Each source has two independent presentation labels:
-
-- **Document type** (`kind`, chosen at upload): `slides`, `td`, `exam`,
-  `external`, or `notes`. It describes the document's pedagogical role.
-- **Format** (derived from the recorded `media_type`): `pdf`, `docx`, `pptx`,
-  `image`, or `other`. Unknown media types fall back to `other`. The mapping is
-  applied during serialization, so there is no stored format column and no
-  migration. The Sources page shows both labels as badges and its format filter
-  composes with the archived toggle. Source search will reuse the same mapping
-  when it lands.
-
-Changing the media type therefore changes the displayed format, while changing
-the document type changes only the pedagogical badge. Neither affects the stored
-file or its SHA-256 identity.
-
 - The same bytes cannot be uploaded twice; the API returns `source.duplicate`
   with the existing source ID.
 - Replacing a source creates a new row with the next version and the same
@@ -164,6 +149,21 @@ file or its SHA-256 identity.
   detection, and Docling's per-page confidence. The threshold comes from the
   ingestion job snapshot. Pages whose fallback text still fails the gate stay
   `failed`; confidence alone never marks a page ready.
+
+Each source has two independent presentation labels:
+
+- **Document type** (`kind`, chosen at upload): `slides`, `td`, `exam`,
+  `external`, or `notes`. It describes the document's pedagogical role.
+- **Format** (derived from the recorded `media_type`): `pdf`, `docx`, `pptx`,
+  `image`, or `other`. Unknown media types fall back to `other`. The mapping is
+  applied during serialization, so there is no stored format column and no
+  migration. The Sources page shows both labels as badges and filters by either;
+  the filters compose with the archived toggle. Source search will reuse the
+  same mapping when it lands.
+
+Changing the media type therefore changes the displayed format, while changing
+the document type changes only the pedagogical badge. Neither affects the stored
+file or its SHA-256 identity.
 
 Docling model files live in the `docling-cache` volume. Deleting that volume
 forces a fresh download on the next ingestion; the `sources` volume must be kept

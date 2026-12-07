@@ -138,6 +138,32 @@ async def test_upload_accepts_pdf_docx_pptx_and_image(client: httpx.AsyncClient,
     assert {item["format"] for item in listed} == {"pdf", "docx", "pptx", "image"}
 
 
+async def test_upload_derives_format_for_every_supported_image_type(
+    client: httpx.AsyncClient, login
+) -> None:
+    headers = await authenticate(client, login)
+    cases = {
+        "scan.png": "image/png",
+        "scan.jpg": "image/jpeg",
+        "scan.webp": "image/webp",
+        "scan.tiff": "image/tiff",
+        "scan.bmp": "image/bmp",
+    }
+
+    for filename, media_type in cases.items():
+        response = await upload_source(
+            client,
+            headers,
+            filename=filename,
+            data=fixture_bytes("ada_scan.png") + f"\n{filename}\n".encode(),
+            title=f"Fixture {filename}",
+        )
+        assert response.status_code == 201, response.text
+        body = response.json()
+        assert body["media_type"] == media_type
+        assert body["format"] == "image"
+
+
 async def test_unknown_media_type_falls_back_to_other(
     client: httpx.AsyncClient, login, database: Database
 ) -> None:

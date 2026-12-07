@@ -36,7 +36,19 @@ const docxSource = {
   sha256: "b".repeat(64),
 };
 
-test("source kind and format are separate badges and the format filter composes with archives", async ({
+const archivedSource = {
+  ...pdfSource,
+  id: "format-archived-source",
+  document_id: "format-archived-document",
+  kind: "exam",
+  title: "Examen archivé",
+  filename: "exam.pdf",
+  status: "archived",
+  archived_at: "2026-12-06T10:00:00Z",
+  sha256: "c".repeat(64),
+};
+
+test("source kind and format are separate badges and their filters compose with archives", async ({
   page,
 }) => {
   await page.goto("/login");
@@ -54,7 +66,16 @@ test("source kind and format are separate badges and the format filter composes 
 
   await page.route(/\/api\/sources(\?.*)?$/, async (route) => {
     if (route.request().method() === "GET") {
-      await route.fulfill({ json: { items: [pdfSource, docxSource] } });
+      const url = new URL(route.request().url());
+      const includeArchived =
+        url.searchParams.get("include_archived") === "true";
+      await route.fulfill({
+        json: {
+          items: includeArchived
+            ? [pdfSource, docxSource, archivedSource]
+            : [pdfSource, docxSource],
+        },
+      });
       return;
     }
     await route.continue();
@@ -68,9 +89,12 @@ test("source kind and format are separate badges and the format filter composes 
   });
 
   await page.goto("/sources");
-  await expect(page.getByLabel("Document type")).toBeVisible();
+  await expect(
+    page.locator('label:has([data-testid="sources-kind"])'),
+  ).toContainText("Document type");
   const pdfCard = page.getByTestId(`source-${pdfSource.id}`);
   const docxCard = page.getByTestId(`source-${docxSource.id}`);
+  const archivedCard = page.getByTestId(`source-${archivedSource.id}`);
   await expect(pdfCard).toBeVisible();
   await expect(pdfCard.getByTestId(`source-kind-${pdfSource.id}`)).toHaveText(
     "Tutorial / exercises",
@@ -83,6 +107,12 @@ test("source kind and format are separate badges and the format filter composes 
     "DOCX",
   );
 
+  const kindFilter = page.getByTestId("sources-kind-filter");
+  await kindFilter.selectOption("notes");
+  await expect(docxCard).toBeVisible();
+  await expect(pdfCard).toHaveCount(0);
+  await kindFilter.selectOption("all");
+
   const filter = page.getByTestId("sources-format-filter");
   await filter.selectOption("pdf");
   await expect(pdfCard).toBeVisible();
@@ -90,6 +120,12 @@ test("source kind and format are separate badges and the format filter composes 
 
   await page.getByLabel("Show archived sources").check();
   await expect(pdfCard).toBeVisible();
+  await expect(archivedCard).toBeVisible();
+  await expect(docxCard).toHaveCount(0);
+
+  await kindFilter.selectOption("slides");
+  await expect(page.getByTestId("sources-empty-filtered")).toBeVisible();
+  await kindFilter.selectOption("all");
 
   await filter.selectOption("image");
   await expect(page.getByTestId("sources-empty-filtered")).toBeVisible();
@@ -101,7 +137,9 @@ test("source kind and format are separate badges and the format filter composes 
   await expect(page.getByRole("heading", { name: "Paramètres" })).toBeVisible();
   await page.getByRole("link", { name: "Sources" }).click();
 
-  await expect(page.getByLabel("Type de document")).toBeVisible();
+  await expect(
+    page.locator('label:has([data-testid="sources-kind"])'),
+  ).toContainText("Type de document");
   await expect(pdfCard.getByTestId(`source-kind-${pdfSource.id}`)).toHaveText(
     "TD / exercices",
   );

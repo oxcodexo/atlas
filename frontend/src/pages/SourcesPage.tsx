@@ -37,6 +37,7 @@ export function SourcesPage() {
   const { t } = useTranslation();
   const [sources, setSources] = useState<Source[]>([]);
   const [includeArchived, setIncludeArchived] = useState(false);
+  const [kindFilter, setKindFilter] = useState<SourceKind | "all">("all");
   const [formatFilter, setFormatFilter] = useState<SourceFormat | "all">("all");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -71,10 +72,11 @@ export function SourcesPage() {
     sources.some((source) => isSourceInFlight(source.status)),
   );
 
-  const visibleSources =
-    formatFilter === "all"
-      ? sources
-      : sources.filter((source) => source.format === formatFilter);
+  const visibleSources = sources.filter(
+    (source) =>
+      (kindFilter === "all" || source.kind === kindFilter) &&
+      (formatFilter === "all" || source.format === formatFilter),
+  );
 
   async function handleUpload(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -180,7 +182,11 @@ export function SourcesPage() {
           </label>
           <label>
             {t("sources.kind")}
-            <select value={kind} onChange={(event) => setKind(event.target.value as SourceKind)}>
+            <select
+              data-testid="sources-kind"
+              value={kind}
+              onChange={(event) => setKind(event.target.value as SourceKind)}
+            >
               {KINDS.map((item) => (
                 <option key={item} value={item}>
                   {kindLabel(t, item)}
@@ -218,6 +224,23 @@ export function SourcesPage() {
       <div className="list-heading">
         <h2>{t("sources.listTitle")}</h2>
         <div className="list-filters">
+          <label className="inline-check">
+            {t("sources.kindFilter")}
+            <select
+              data-testid="sources-kind-filter"
+              value={kindFilter}
+              onChange={(event) =>
+                setKindFilter(event.target.value as SourceKind | "all")
+              }
+            >
+              <option value="all">{t("sources.allKinds")}</option>
+              {KINDS.map((item) => (
+                <option key={item} value={item}>
+                  {kindLabel(t, item)}
+                </option>
+              ))}
+            </select>
+          </label>
           <label className="inline-check">
             {t("sources.formatFilter")}
             <select
