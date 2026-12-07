@@ -60,6 +60,18 @@ class _Candidate:
     matched_by: set[str] = field(default_factory=set)
 
 
+@dataclass(frozen=True)
+class _Diagnostic:
+    """A user-facing code, parameters, and English fallback message."""
+
+    code: str
+    message: str
+    details: dict[str, Any] = field(default_factory=dict)
+
+    def as_dict(self) -> dict[str, Any]:
+        return {"code": self.code, "message": self.message, "details": self.details}
+
+
 def _empty_query_error() -> ApiError:
     return ApiError(
         "search.empty_query",
@@ -83,6 +95,42 @@ def _citation(source: Source, chunk: Chunk, settings: Settings) -> tuple[str, st
     bbox = [float(value) for value in chunk.bbox] if chunk.bbox else list(WHOLE_PAGE_BBOX)
     anchor = citation_anchor(str(source.id), chunk.page_number, bbox)
     return anchor, f"{settings.public_base_url}{anchor}", bbox
+
+
+def _evidence_source(source: Source) -> dict[str, Any]:
+    return {
+        "id": str(source.id),
+        "course": source.course,
+        "kind": source.kind,
+        "title": source.title,
+        "filename": source.filename,
+        "version": source.version,
+        "status": source.status,
+    }
+
+
+def _source_evidence(
+    chunk: Chunk,
+    source: Source,
+    *,
+    anchor: str,
+    citation_url: str,
+    bbox: list[float],
+) -> list[dict[str, Any]]:
+    return [
+        {
+            "source_id": str(source.id),
+            "page": chunk.page_number,
+            "quote": chunk.text,
+            "bbox": bbox,
+            "resolved": True,
+            "issues": [],
+            "citation_anchor": anchor,
+            "citation_url": citation_url,
+            "source": _evidence_source(source),
+            "source_page_id": None,
+        }
+    ]
 
 
 def _plain_snippet(text: str, term: str) -> str:
@@ -179,6 +227,13 @@ def _source_payload(
         "format": source_format,
         "status": source.status,
         "source": source_summary(source),
+        "evidence": _source_evidence(
+            chunk,
+            source,
+            anchor=anchor,
+            citation_url=citation_url,
+            bbox=bbox,
+        ),
     }
 
 
@@ -224,6 +279,8 @@ def _fts_chunk_statement(
     english_rank = func.ts_rank_cd(Chunk.tsv_english, english_query)
     rank = func.greatest(french_rank, english_rank)
 
+    # Ticket 10 keeps personal and restricted sources out of shared search and
+    # embeddings; owner-local retrieval arrives with a later ticket.
     statement = (
         select(
             Chunk,
@@ -400,9 +457,75 @@ async def hybrid_search(
     embedding: EmbeddingService | None = getattr(request.app.state, "embedding", None)
     model = await embedding.active_model(db) if embedding is not None else settings.embedding_model
     candidate_limit = max(settings.hybrid_candidate_limit, limit)
-    degraded = False
-    degraded_reason: str | None = None
+    degraded_error: _Diagnostic | None = None
     query_vector: list[float] | None = None
+
+    chunk_vector_rows: list[Any] = []
+    wiki_vector_rows: list[Any] = []
+    if embedding is None:
+        degraded_error = _Diagnostic(
+            "embedding.unavailable",
+            "Semantic search is unavailable right now.",
+        )
+    else:
+        try:
+            indexed = await embedding.count_indexed(db, model=model)
+            if indexed == 0:
+                degraded_error = _Diagnostic(
+                    "embedding.index_empty",
+                    "No semantic index is available yet.",
+                )
+            else:
+                vectors = await embedding.embed_texts(
+                    db,
+                    [term],
+                    model=model,
+                    expected_dimension=await embedding.active_dimension(db),
+                )
+                query_vector = vectors[0]
+        except EmbeddingError as exc:
+            degraded_error = _Diagnostic(exc.code, exc.message, exc.params)
+        except Exception:
+            logger.exception("query embedding failed")
+            await db.rollback()
+            degraded_error = _Diagnostic(
+                "embedding.unavailable",
+                "Semantic search is unavailable right now.",
+            )
+
+    if query_vector is not None:
+        try:
+            chunk_vector_result = await db.execute(
+                _vector_chunk_statement(
+                    query_vector,
+                    model=model,
+                    max_distance=settings.hybrid_max_cosine_distance,
+                    course=course,
+                    kind=kind,
+                    format_filter=format_filter,
+                    limit=candidate_limit,
+                )
+            )
+            chunk_vector_rows = list(chunk_vector_result.all())
+            wiki_vector_result = await db.execute(
+                _vector_wiki_statement(
+                    query_vector,
+                    model=model,
+                    max_distance=settings.hybrid_max_cosine_distance,
+                    course=course,
+                    limit=candidate_limit,
+                )
+            )
+            wiki_vector_rows = list(wiki_vector_result.all())
+        except Exception:
+            logger.exception("vector search failed")
+            degraded_error = _Diagnostic(
+                "embedding.index_unavailable",
+                "Semantic search could not read its index.",
+            )
+            await db.rollback()
+            chunk_vector_rows = []
+            wiki_vector_rows = []
 
     chunk_fts_rows = (
         await db.execute(
@@ -418,57 +541,6 @@ async def hybrid_search(
     wiki_fts_rows = (
         await db.execute(_fts_wiki_statement(term, course=course, limit=candidate_limit))
     ).all()
-
-    chunk_vector_rows: list[Any] = []
-    wiki_vector_rows: list[Any] = []
-    if embedding is None:
-        degraded = True
-        degraded_reason = "embedding.unavailable"
-    else:
-        try:
-            indexed = await embedding.count_indexed(db, model=model)
-            if indexed == 0:
-                degraded = True
-                degraded_reason = "embedding.index_empty"
-            else:
-                vectors = await embedding.embed_texts(
-                    db,
-                    [term],
-                    model=model,
-                    expected_dimension=await embedding.active_dimension(db),
-                )
-                query_vector = vectors[0]
-        except EmbeddingError as exc:
-            degraded = True
-            degraded_reason = exc.code
-        except Exception:
-            logger.exception("query embedding failed")
-            degraded = True
-            degraded_reason = "embedding.unavailable"
-
-    if query_vector is not None:
-        chunk_vector_result = await db.execute(
-            _vector_chunk_statement(
-                query_vector,
-                model=model,
-                max_distance=settings.hybrid_max_cosine_distance,
-                course=course,
-                kind=kind,
-                format_filter=format_filter,
-                limit=candidate_limit,
-            )
-        )
-        chunk_vector_rows = list(chunk_vector_result.all())
-        wiki_vector_result = await db.execute(
-            _vector_wiki_statement(
-                query_vector,
-                model=model,
-                max_distance=settings.hybrid_max_cosine_distance,
-                course=course,
-                limit=candidate_limit,
-            )
-        )
-        wiki_vector_rows = list(wiki_vector_result.all())
 
     candidates: dict[str, _Candidate] = {}
     chunk_fts_keys: list[str] = []
@@ -606,8 +678,9 @@ async def hybrid_search(
 
     return {
         "query": term,
-        "degraded": degraded,
-        "degraded_reason": degraded_reason,
+        "degraded": degraded_error is not None,
+        "degraded_reason": degraded_error.code if degraded_error is not None else None,
+        "degraded_error": degraded_error.as_dict() if degraded_error is not None else None,
         "embedding_model": model,
         "items": items,
     }

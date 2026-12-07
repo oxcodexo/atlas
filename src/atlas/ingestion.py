@@ -246,19 +246,22 @@ class IngestionService:
             return
         try:
             async with self.db.session() as session:
-                await self.embedding.index_source(session, source_id)
+                try:
+                    await self.embedding.index_source(session, source_id)
+                except Exception:
+                    # Embeddings are an enhancement. The source stays usable
+                    # through full-text search and a background job backfills
+                    # the vectors.
+                    logger.exception(
+                        "source embedding failed",
+                        extra={"source_id": str(source_id)},
+                    )
+                    await self.embedding.queue_missing_after_failure(session)
         except Exception:
-            # Embeddings are an enhancement. The source stays usable through
-            # full-text search and a background job backfills the vectors.
-            logger.exception("source embedding failed", extra={"source_id": str(source_id)})
-            try:
-                async with self.db.session() as session:
-                    await self.embedding.enqueue_missing(session)
-            except Exception:
-                logger.exception(
-                    "embedding backfill job could not be queued",
-                    extra={"source_id": str(source_id)},
-                )
+            logger.exception(
+                "source embedding session failed",
+                extra={"source_id": str(source_id)},
+            )
 
     async def _publish_source_page(self, source_id: uuid.UUID) -> None:
         # Wiki publication needs Git and the wiki directory. A failure there must
@@ -275,13 +278,7 @@ class IngestionService:
                             "source page embedding failed",
                             extra={"source_id": str(source_id), "page_id": page.id},
                         )
-                        try:
-                            await self.embedding.enqueue_missing(session)
-                        except Exception:
-                            logger.exception(
-                                "source page embedding backfill could not be queued",
-                                extra={"source_id": str(source_id)},
-                            )
+                        await self.embedding.queue_missing_after_failure(session)
         except Exception:
             logger.exception(
                 "source page publication failed",

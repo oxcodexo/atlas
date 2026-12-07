@@ -62,7 +62,11 @@ def reciprocal_rank_fusion(
 
 
 def ranking_boost(signals: RankingSignals, *, now: datetime | None = None) -> float:
-    """Return the additive trust, exam, and recency boost for one result."""
+    """Return a relative trust, exam, and recency boost for one result.
+
+    The boost is applied as ``fused_score * (1 + boost)`` so fusion remains the
+    primary signal and trust only reorders results that were already retrieved.
+    """
 
     moment = now or datetime.now(UTC)
     boost = STATUS_BOOST.get(signals.status, 0.0)

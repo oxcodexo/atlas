@@ -236,22 +236,23 @@ are excluded from lint and search.
 
 `GET /api/search` merges source chunks and wiki pages. PostgreSQL full-text
 search (`french` and `english`) and pgvector cosine similarity are fused with
-reciprocal rank fusion, then boosted for approved status, official or external
-origin, exam relevance, and recency. Draft pages remain visible but rank lower
-than approved pages. `GET /api/search/sources` remains the source-only
-full-text endpoint.
+reciprocal rank fusion, then a relative trust and recency boost reorders the
+fused results. Draft pages remain visible but rank lower than approved pages.
+`GET /api/search/sources` remains the source-only full-text endpoint.
 
 - Course chunks and approved wiki pages are embedded through 9Router with the
   pinned embedding model. `personal` and `restricted` sources are never
-  embedded and never appear in search.
+  embedded and never appear in shared search; owner-local retrieval is a later
+  ticket.
 - Vectors are cached in `embedding_cache` by content hash and model, so an
   unchanged chunk or page is not sent to the provider again.
 - Chunk and wiki-page vectors are stored per model. Changing
   `ATLAS_EMBEDDING_MODEL` queues an `embedding.reembed` job; the previous
   model's index stays queryable until the new index is complete and pinned.
 - If the query embedding fails or no index exists, the response sets
-  `degraded: true`, includes a stable `degraded_reason`, and returns full-text
-  results only. There is no silent model fallback.
+  `degraded: true`, includes a stable `degraded_error` (`code`, `message`, and
+  `details`), and returns full-text results only. There is no silent model
+  fallback.
 - Re-indexing unchanged text backfills missing vectors with a `missing`
   re-embed job; ingestion itself still succeeds when the embedding provider is
   unavailable.

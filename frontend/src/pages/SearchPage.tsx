@@ -8,7 +8,7 @@ import {
   type HybridSourceSearchResult,
   type HybridWikiSearchResult,
 } from "../api";
-import { translateApiError } from "../errors";
+import { translateApiError, translateCode } from "../errors";
 import { formatNumber } from "../format";
 import {
   COURSE_CODES,
@@ -354,7 +354,14 @@ export function SearchPage() {
 
       {response?.degraded ? (
         <article className="panel note" data-testid="search-degraded">
-          <p className="muted">{t("search.degraded")}</p>
+          <p className="muted">
+            {translateCode(
+              response.degraded_error?.code ?? response.degraded_reason,
+              response.degraded_error?.details,
+              response.degraded_error?.message ?? t("search.degraded"),
+              t,
+            )}
+          </p>
         </article>
       ) : null}
 

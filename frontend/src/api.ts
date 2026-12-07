@@ -381,11 +381,6 @@ export interface SourceSearchResult {
   source: SourceSearchSummary;
 }
 
-export interface SourceSearchResponse {
-  query: string;
-  items: SourceSearchResult[];
-}
-
 export interface SourceSearchInput {
   q: string;
   course?: SourceCourse | "all";
@@ -394,33 +389,19 @@ export interface SourceSearchInput {
   limit?: number;
 }
 
-export async function searchSources(
-  input: SourceSearchInput,
-): Promise<SourceSearchResponse> {
-  const params = new URLSearchParams({ q: input.q });
-  if (input.course && input.course !== "all") {
-    params.set("course", input.course);
-  }
-  if (input.kind && input.kind !== "all") {
-    params.set("kind", input.kind);
-  }
-  if (input.format && input.format !== "all") {
-    params.set("format", input.format);
-  }
-  if (input.limit) {
-    params.set("limit", String(input.limit));
-  }
-  return request<SourceSearchResponse>(
-    `/api/search/sources?${params.toString()}`,
-  );
-}
-
 export type SearchMatch = "fulltext" | "vector";
+
+export interface Diagnostic {
+  code: string;
+  message: string;
+  details: Record<string, unknown>;
+}
 
 export interface HybridSourceSearchResult extends SourceSearchResult {
   result_type: "source";
   result_id: string;
   status: SourceStatus;
+  evidence: WikiResolvedEvidence[];
   matched_by: SearchMatch[];
   rrf_score: number;
   boost: number;
@@ -455,6 +436,7 @@ export interface HybridSearchResponse {
   query: string;
   degraded: boolean;
   degraded_reason: string | null;
+  degraded_error: Diagnostic | null;
   embedding_model: string;
   items: HybridSearchResult[];
 }

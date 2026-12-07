@@ -87,13 +87,7 @@ async def _refresh_embedding(
         await embedding.index_page(db, page_id)
     except Exception:
         logger.exception("wiki page embedding failed", extra={"page_id": page_id})
-        try:
-            await embedding.enqueue_missing(db)
-        except Exception:
-            logger.exception(
-                "wiki page embedding backfill could not be queued",
-                extra={"page_id": page_id},
-            )
+        await embedding.queue_missing_after_failure(db)
 
 
 @router.post("/notes", status_code=201)
@@ -248,11 +242,15 @@ async def reindex_wiki(
     await service.sync(db)
     embedding = _embedding(request)
     pages = await embedding.eligible_wiki_pages(db)
-    await embedding.index_wiki_pages(
-        db,
-        pages,
-        model=await embedding.active_model(db),
-    )
+    try:
+        await embedding.sync_wiki_pages(
+            db,
+            pages,
+            model=await embedding.active_model(db),
+        )
+    except Exception:
+        logger.exception("wiki reindex embedding failed")
+        await embedding.queue_missing_after_failure(db)
     return {"status": "ok"}
 
 

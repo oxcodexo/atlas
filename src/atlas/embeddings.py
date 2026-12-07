@@ -15,7 +15,6 @@ import hashlib
 import logging
 import uuid
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from typing import Any, Literal
 
 import httpx
@@ -61,25 +60,7 @@ class EmbeddingError(Exception):
 class EmbeddingIndexState:
     active_model: str
     configured_model: str
-    dimension: int | None
-    missing_chunks: int
-    missing_pages: int
-    reembed_job_id: str | None
-    missing_job_id: str | None
-
-    @property
-    def reembed_pending(self) -> bool:
-        return self.reembed_job_id is not None
-
-    def as_dict(self) -> dict[str, Any]:
-        return {
-            "model": self.active_model,
-            "configured_model": self.configured_model,
-            "dimension": self.dimension,
-            "reembed_pending": self.reembed_pending,
-            "missing_chunks": self.missing_chunks,
-            "missing_pages": self.missing_pages,
-        }
+    reembed_pending: bool
 
 
 @dataclass(frozen=True)
@@ -244,16 +225,29 @@ class EmbeddingService:
         return pinned_dimension or self.settings.embedding_dimension
 
     async def pin(self, session: AsyncSession, *, model: str, dimension: int | None) -> None:
-        values: dict[str, Any] = {"embedding_model": model}
-        if dimension is not None:
-            values["embedding_dimension"] = dimension
-        for key, value in values.items():
+        statement = (
+            pg_insert(SystemConfig)
+            .values(key="embedding_model", value=model)
+            .on_conflict_do_update(
+                index_elements=[SystemConfig.key],
+                set_={"value": model, "updated_at": utcnow()},
+            )
+        )
+        await session.execute(statement)
+        if dimension is None:
+            # A dimension without its model is stale. Clearing it lets the
+            # next indexing pass measure the new model instead of comparing
+            # against the previous model's dimension.
+            await session.execute(
+                delete(SystemConfig).where(SystemConfig.key == "embedding_dimension")
+            )
+        else:
             statement = (
                 pg_insert(SystemConfig)
-                .values(key=key, value=value)
+                .values(key="embedding_dimension", value=dimension)
                 .on_conflict_do_update(
                     index_elements=[SystemConfig.key],
-                    set_={"value": value, "updated_at": utcnow()},
+                    set_={"value": dimension, "updated_at": utcnow()},
                 )
             )
             await session.execute(statement)
@@ -402,7 +396,7 @@ class EmbeddingService:
         await session.commit()
         return len(chunks)
 
-    async def index_wiki_pages(
+    async def sync_wiki_pages(
         self,
         session: AsyncSession,
         pages: list[WikiPage],
@@ -410,6 +404,7 @@ class EmbeddingService:
         model: str,
         only_missing: bool = False,
     ) -> int:
+        """Index approved pages and drop vectors for pages that lost approval."""
         approved = [page for page in pages if page.status == "approved"]
         skipped = [page.id for page in pages if page.status != "approved"]
         if skipped:
@@ -508,7 +503,7 @@ class EmbeddingService:
         page = await session.get(WikiPage, page_id)
         if page is None:
             return 0
-        return await self.index_wiki_pages(
+        return await self.sync_wiki_pages(
             session,
             [page],
             model=model or await self.active_model(session),
@@ -585,26 +580,21 @@ class EmbeddingService:
         )
 
     async def ensure_index(self, session: AsyncSession) -> EmbeddingIndexState:
-        pinned_model, pinned_dimension = await self.pinned(session)
+        pinned_model, _ = await self.pinned(session)
         configured = self.settings.embedding_model
         active = pinned_model or configured
         missing_chunks, missing_pages = await self.missing_counts(session, model=active)
 
         reembed_job: Job | None = None
-        missing_job: Job | None = None
         if pinned_model is not None and pinned_model != configured:
             reembed_job = await self._enqueue(session, model=configured, mode="full")
         elif missing_chunks or missing_pages:
-            missing_job = await self._enqueue(session, model=active, mode="missing")
+            await self._enqueue(session, model=active, mode="missing")
 
         return EmbeddingIndexState(
             active_model=active,
             configured_model=configured,
-            dimension=pinned_dimension or self.settings.embedding_dimension,
-            missing_chunks=missing_chunks,
-            missing_pages=missing_pages,
-            reembed_job_id=str(reembed_job.id) if reembed_job is not None else None,
-            missing_job_id=str(missing_job.id) if missing_job is not None else None,
+            reembed_pending=reembed_job is not None,
         )
 
     async def enqueue_missing(
@@ -618,6 +608,17 @@ class EmbeddingService:
         if not missing_chunks and not missing_pages:
             return None
         return await self._enqueue(session, model=target, mode="missing")
+
+    async def queue_missing_after_failure(self, session: AsyncSession) -> None:
+        """Recover a failed indexing pass and queue a background backfill."""
+        try:
+            await session.rollback()
+        except Exception:
+            logger.exception("embedding session rollback failed")
+        try:
+            await self.enqueue_missing(session)
+        except Exception:
+            logger.exception("embedding backfill job could not be queued")
 
     async def _enqueue(
         self,
@@ -664,7 +665,7 @@ class EmbeddingService:
             only_missing=mode == "missing",
         )
         pages = await self.eligible_wiki_pages(session)
-        page_count = await self.index_wiki_pages(
+        page_count = await self.sync_wiki_pages(
             session,
             pages,
             model=target_model,
@@ -728,9 +729,3 @@ def _validate_vectors(vectors: list[list[float]]) -> int:
             "9Router returned empty embedding vectors.",
         )
     return dimension
-
-
-def isoformat(moment: datetime | None) -> str | None:
-    if moment is None:
-        return None
-    return moment.astimezone(UTC).isoformat().replace("+00:00", "Z")

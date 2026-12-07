@@ -361,6 +361,83 @@ async def test_embedding_failure_during_ingestion_keeps_the_source_usable(
     assert job is not None and job.payload == {"model": settings.embedding_model, "mode": "missing"}
 
 
+async def test_reindex_wiki_survives_an_embedding_failure(
+    client, login, settings, database: Database, fake_upstream: FakeUpstream
+) -> None:
+    fake_upstream.embedding_fn = keyword_embedding
+    headers = await authenticate(client, login)
+    response = await client.post(
+        "/api/wiki/notes",
+        json={
+            "course": "ada",
+            "title": "Récursivité",
+            "body": "La récursivité s'appelle elle-même.",
+            "tags": [],
+            "concepts": [],
+        },
+        headers=headers,
+    )
+    assert response.status_code == 201, response.text
+    page_id = response.json()["page"]["id"]
+    approved = await client.post(f"/api/wiki/pages/{page_id}/approve", headers=headers)
+    assert approved.status_code == 200, approved.text
+
+    async with database.session() as session:
+        for row in list(await session.scalars(select(WikiPageEmbedding))):
+            await session.delete(row)
+        for row in list(await session.scalars(select(EmbeddingCache))):
+            await session.delete(row)
+        await session.commit()
+
+    fake_upstream.embedding_status = 502
+    reindex = await client.post("/api/wiki/reindex", headers=headers)
+    assert reindex.status_code == 200, reindex.text
+
+    async with database.session() as session:
+        job = await session.scalar(
+            select(Job).where(Job.kind == "embedding.reembed").order_by(Job.created_at.desc())
+        )
+    assert job is not None
+    assert job.payload == {"model": settings.embedding_model, "mode": "missing"}
+
+
+async def test_reembedding_an_empty_corpus_clears_the_old_pinned_dimension(
+    settings, database: Database, fake_upstream: FakeUpstream, monkeypatch
+) -> None:
+    monkeypatch.setattr(settings, "embedding_model", "model-a")
+    async with database.session() as session:
+        await EmbeddingService(settings, http_transport=fake_upstream.transport).pin(
+            session, model="model-a", dimension=3
+        )
+
+    monkeypatch.setattr(settings, "embedding_model", "model-b")
+    async with database.session() as session:
+        state = await EmbeddingService(
+            settings, http_transport=fake_upstream.transport
+        ).ensure_index(session)
+    assert state.reembed_pending is True
+
+    worker = Worker(
+        settings,
+        database,
+        worker_id="embedding-test",
+        converter=FakeConverter(ConvertedDocument(pages=[])),
+        embedding=EmbeddingService(settings, http_transport=fake_upstream.transport),
+    )
+    assert await worker.run_once() is True
+
+    async with database.session() as session:
+        values = {
+            row.key: row.value
+            for row in await session.scalars(
+                select(SystemConfig).where(
+                    SystemConfig.key.in_(("embedding_model", "embedding_dimension"))
+                )
+            )
+        }
+    assert values == {"embedding_model": "model-b"}
+
+
 async def test_approved_wiki_pages_are_embedded_and_drafts_are_not(
     client, login, settings, database: Database, fake_upstream: FakeUpstream
 ) -> None:

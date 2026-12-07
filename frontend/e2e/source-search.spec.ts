@@ -86,6 +86,20 @@ const resultFor = (
   format: source.format,
   status: source.status,
   source,
+  evidence: [
+    {
+      source_id: source.id,
+      page,
+      quote: snippet.replace(/<\/?mark>/g, ""),
+      bbox,
+      resolved: true,
+      issues: [],
+      citation_anchor: `/sources/${source.id}?page=${page}&bbox=${bbox.join(",")}`,
+      citation_url: `http://127.0.0.1:8010/sources/${source.id}?page=${page}&bbox=${bbox.join(",")}`,
+      source,
+      source_page_id: null,
+    },
+  ],
 });
 
 const pdfResult = resultFor(
@@ -133,6 +147,7 @@ test("search filters by course, kind, and format and opens the cited passage", a
         query: url.searchParams.get("q"),
         degraded: false,
         degraded_reason: null,
+        degraded_error: null,
         embedding_model: "openai/text-embedding-3-small",
         items,
       },

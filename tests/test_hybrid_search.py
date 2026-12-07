@@ -4,7 +4,9 @@ from datetime import UTC, datetime
 
 import httpx
 import pytest
+from sqlalchemy import select
 
+from atlas.models import ChunkEmbedding
 from atlas.search import RankingSignals, ranking_boost, reciprocal_rank_fusion
 from tests.test_embeddings import ingest, keyword_embedding
 from tests.test_sources import authenticate
@@ -153,6 +155,12 @@ async def test_hybrid_search_returns_merged_source_and_wiki_results(
     assert source["citation_anchor"].startswith(f"/sources/{created['id']}")
     assert source["citation_url"].endswith(source["citation_anchor"])
     assert set(source["matched_by"]) == {"fulltext", "vector"}
+    assert source["score"] == pytest.approx(source["rrf_score"] * (1.0 + source["boost"]))
+    assert len(source["evidence"]) == 1
+    assert source["evidence"][0]["citation_anchor"] == source["citation_anchor"]
+    assert source["evidence"][0]["quote"] == source["text"]
+    assert source["evidence"][0]["resolved"] is True
+    assert source["evidence"][0]["issues"] == []
 
     wiki = by_type["wiki"]
     assert wiki["id"] == note_id
@@ -196,6 +204,90 @@ async def test_hybrid_search_keeps_drafts_visible_but_below_approved_pages(
     assert draft["status"] == "draft"
     assert "vector" in approved["matched_by"]
     assert draft["matched_by"] == ["fulltext"]
+
+
+async def test_hybrid_search_boost_orders_equal_fulltext_matches(
+    client: httpx.AsyncClient, login, settings, database, fake_upstream
+) -> None:
+    fake_upstream.embedding_fn = keyword_embedding
+    headers = await authenticate(client, login)
+    approved_id = await create_note(
+        client,
+        headers,
+        title="Récursivité identique",
+        body="La récursivité est identique dans les deux pages.",
+    )
+    await approve_note(client, headers, approved_id)
+    draft_id = await create_note(
+        client,
+        headers,
+        title="Récursivité identique",
+        body="La récursivité est identique dans les deux pages.",
+    )
+
+    # Disable the vector query so both pages have exactly the same lexical
+    # rank. Only the trust boost can decide the order.
+    fake_upstream.embedding_status = 502
+    response = await client.get("/api/search", params={"q": "récursivité"})
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["degraded"] is True
+    items = body["items"]
+    approved = next(item for item in items if item.get("id") == approved_id)
+    draft = next(item for item in items if item.get("id") == draft_id)
+    assert approved["matched_by"] == ["fulltext"]
+    assert draft["matched_by"] == ["fulltext"]
+    assert approved["score"] > draft["score"]
+    assert approved["boost"] > draft["boost"]
+
+
+async def test_hybrid_search_reports_degraded_when_the_index_is_empty(
+    client: httpx.AsyncClient, login, settings, database, fake_upstream
+) -> None:
+    await authenticate(client, login)
+
+    response = await client.get("/api/search", params={"q": "récursivité"})
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["degraded"] is True
+    assert body["degraded_reason"] == "embedding.index_empty"
+    assert body["degraded_error"]["code"] == "embedding.index_empty"
+    assert body["items"] == []
+
+
+async def test_hybrid_search_degrades_when_the_vector_lookup_fails(
+    client: httpx.AsyncClient, login, settings, database, fake_upstream
+) -> None:
+    fake_upstream.embedding_fn = keyword_embedding
+    headers = await authenticate(client, login)
+    await ingest(
+        client,
+        headers,
+        settings,
+        database,
+        fake_upstream,
+        title="Récursivité",
+        text="La récursivité est une technique fondamentale.",
+    )
+
+    # A vector with the wrong dimension makes the pgvector query fail at the
+    # database, after the query embedding succeeded.
+    async with database.session() as session:
+        rows = list(await session.scalars(select(ChunkEmbedding)))
+        assert rows
+        for row in rows:
+            row.embedding = [1.0, 0.0]
+            row.dimension = 2
+        await session.commit()
+
+    response = await client.get("/api/search", params={"q": "récursivité"})
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["degraded"] is True
+    assert body["degraded_reason"] == "embedding.index_unavailable"
+    assert body["degraded_error"]["code"] == "embedding.index_unavailable"
+    assert body["items"]
+    assert all(item["matched_by"] == ["fulltext"] for item in body["items"])
 
 
 async def test_hybrid_search_recalls_a_paraphrase_through_the_vector_index(
@@ -249,6 +341,11 @@ async def test_hybrid_search_degrades_to_full_text_when_the_query_embedding_fail
     body = response.json()
     assert body["degraded"] is True
     assert body["degraded_reason"] == "embedding.request_failed"
+    assert body["degraded_error"] == {
+        "code": "embedding.request_failed",
+        "message": "The embeddings call failed (HTTP 502).",
+        "details": {"http_status": 502},
+    }
     assert body["items"]
     assert all(item["matched_by"] == ["fulltext"] for item in body["items"])
 
