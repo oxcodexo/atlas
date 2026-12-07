@@ -22,6 +22,7 @@ import {
   WIKI_ORIGIN_CLASS,
   WIKI_TYPES,
   originLabel,
+  splitList,
   statusLabel,
   translateLintCode,
   typeLabel,
@@ -87,13 +88,6 @@ export function WikiIndexPage() {
   useEffect(() => {
     void loadLint();
   }, [loadLint]);
-
-  function splitList(value: string): string[] {
-    return value
-      .split(",")
-      .map((item) => item.trim())
-      .filter(Boolean);
-  }
 
   async function handleCreate(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();

@@ -67,6 +67,7 @@ async def test_creating_a_student_note_writes_frontmatter_indexes_and_a_git_comm
     assert page["origin"] == "student"
     assert page["ai_generated"] is False
     assert page["status"] == "draft"
+    assert page["editable"] is True
     assert page["path"] == "ada/notes/recursion-notes.md"
     assert page["body"] == "A recursive function calls itself."
     assert page["tags"] == ["python"]
@@ -321,6 +322,7 @@ async def test_approved_pages_reject_direct_edits_and_reverts(
     )
     assert approved.status_code == 200
     assert approved.json()["page"]["status"] == "approved"
+    assert approved.json()["page"]["editable"] is False
     assert approved.json()["page"]["reviewed_at"]
 
     update = await client.put(

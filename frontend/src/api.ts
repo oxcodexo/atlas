@@ -494,6 +494,7 @@ export interface WikiPageSummary {
 
 export interface WikiPage extends WikiPageSummary {
   body: string;
+  editable: boolean;
   frontmatter: Record<string, unknown>;
   reviewed_by: string | null;
   reviewed_at: string | null;
@@ -659,8 +660,4 @@ export async function getWikiHistory(
 
 export async function getWikiLint(): Promise<WikiLintReport> {
   return request<WikiLintReport>("/api/wiki/lint");
-}
-
-export async function reindexWiki(): Promise<{ status: string }> {
-  return request<{ status: string }>("/api/wiki/reindex", { method: "POST" });
 }

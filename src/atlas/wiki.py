@@ -14,7 +14,7 @@ import posixpath
 import re
 import subprocess
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal, cast
@@ -351,6 +351,15 @@ def ensure_valid_page(page: WikiPageRecord) -> None:
     errors = validate_frontmatter(page.frontmatter)
     if errors:
         raise WikiValidationError(errors)
+
+
+def is_editable_page(page: WikiPageRecord) -> bool:
+    return (
+        page.status == "draft"
+        and page.type == "note"
+        and page.origin == "student"
+        and not page.ai_generated
+    )
 
 
 def extract_links(page: WikiPageRecord) -> list[dict[str, Any]]:
@@ -965,6 +974,28 @@ class WikiService:
             await session.execute(delete(WikiPageRow).where(WikiPageRow.id == stale_id))
         await session.commit()
 
+    async def _persist(
+        self,
+        session: AsyncSession,
+        page: WikiPageRecord,
+        *,
+        actor: str,
+        action: str,
+    ) -> tuple[dict[str, Any], str | None]:
+        ensure_valid_page(page)
+        self.repository.write_page(page)
+        current, _ = self.repository.read_all()
+        self.repository.generate_support_files(current)
+        commit = self.repository.commit(
+            actor=actor,
+            action=action,
+            page_id=page.id,
+            status=page.status,
+        )
+        report = self.repository.lint()
+        await self._sync(session)
+        return report, commit
+
     async def create_note(
         self,
         session: AsyncSession,
@@ -1008,18 +1039,7 @@ class WikiService:
                     "updated_at": isoformat(moment),
                 },
             )
-            ensure_valid_page(page)
-            self.repository.write_page(page)
-            current, _ = self.repository.read_all()
-            self.repository.generate_support_files(current)
-            commit = self.repository.commit(
-                actor=actor,
-                action="create",
-                page_id=page.id,
-                status=page.status,
-            )
-            report = self.repository.lint()
-            await self._sync(session)
+            report, commit = await self._persist(session, page, actor=actor, action="create")
             return page, report, commit
 
     async def update_page(
@@ -1037,7 +1057,7 @@ class WikiService:
             page = self.repository.find(page_id)
             if page.status != "draft":
                 raise WikiPageLocked(page.id, page.status)
-            if page.type != "note" or page.origin != "student" or page.ai_generated:
+            if not is_editable_page(page):
                 raise WikiNotEditable(page.id)
 
             frontmatter = dict(page.frontmatter)
@@ -1048,30 +1068,13 @@ class WikiService:
             if concepts is not None:
                 frontmatter["concepts"] = concepts
             frontmatter["updated_at"] = isoformat(utcnow())
-            updated = WikiPageRecord(
-                id=page.id,
-                course=page.course,
-                type=page.type,
+            updated = replace(
+                page,
                 title=str(frontmatter["title"]),
-                origin=page.origin,
-                ai_generated=page.ai_generated,
-                status=page.status,
-                path=page.path,
                 body=(body.strip() if body is not None else page.body),
                 frontmatter=frontmatter,
             )
-            ensure_valid_page(updated)
-            self.repository.write_page(updated)
-            current, _ = self.repository.read_all()
-            self.repository.generate_support_files(current)
-            commit = self.repository.commit(
-                actor=actor,
-                action="update",
-                page_id=updated.id,
-                status=updated.status,
-            )
-            report = self.repository.lint()
-            await self._sync(session)
+            report, commit = await self._persist(session, updated, actor=actor, action="update")
             return updated, report, commit
 
     async def review_page(
@@ -1100,30 +1103,13 @@ class WikiService:
             frontmatter["reviewed_by"] = actor
             frontmatter["reviewed_at"] = isoformat(utcnow())
             frontmatter["updated_at"] = isoformat(utcnow())
-            reviewed = WikiPageRecord(
-                id=page.id,
-                course=page.course,
-                type=page.type,
-                title=page.title,
-                origin=page.origin,
-                ai_generated=page.ai_generated,
-                status=status,
-                path=page.path,
-                body=page.body,
-                frontmatter=frontmatter,
-            )
-            ensure_valid_page(reviewed)
-            self.repository.write_page(reviewed)
-            current, _ = self.repository.read_all()
-            self.repository.generate_support_files(current)
-            commit = self.repository.commit(
+            reviewed = replace(page, status=status, frontmatter=frontmatter)
+            report, commit = await self._persist(
+                session,
+                reviewed,
                 actor=actor,
                 action="approve" if status == "approved" else "deprecate",
-                page_id=reviewed.id,
-                status=reviewed.status,
             )
-            report = self.repository.lint()
-            await self._sync(session)
             return reviewed, report, commit
 
     async def revert_page(
@@ -1157,30 +1143,17 @@ class WikiService:
             frontmatter["reviewed_by"] = page.reviewed_by
             frontmatter["reviewed_at"] = isoformat(page.reviewed_at)
             frontmatter["updated_at"] = isoformat(utcnow())
-            reverted = WikiPageRecord(
-                id=page.id,
-                course=page.course,
-                type=page.type,
+            reverted = replace(
+                page,
                 title=restored.title,
                 origin=restored.origin,
                 ai_generated=restored.ai_generated,
-                status=page.status,
-                path=page.path,
                 body=restored.body,
                 frontmatter=frontmatter,
             )
-            ensure_valid_page(reverted)
-            self.repository.write_page(reverted)
-            current, _ = self.repository.read_all()
-            self.repository.generate_support_files(current)
-            new_commit = self.repository.commit(
-                actor=actor,
-                action="revert",
-                page_id=reverted.id,
-                status=reverted.status,
+            report, new_commit = await self._persist(
+                session, reverted, actor=actor, action="revert"
             )
-            report = self.repository.lint()
-            await self._sync(session)
             return reverted, report, new_commit
 
     async def get_page(self, page_id: str) -> WikiPageRecord:
@@ -1296,6 +1269,7 @@ def page_dict(page: WikiPageRecord) -> dict[str, Any]:
     return {
         **page_summary(page, snippet=_snippet(page.body, "")),
         "body": page.body,
+        "editable": is_editable_page(page),
         "frontmatter": json_safe(page.frontmatter),
         "reviewed_by": page.reviewed_by,
         "reviewed_at": isoformat(page.reviewed_at),

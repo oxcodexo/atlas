@@ -20,6 +20,13 @@ export const WIKI_ORIGINS: WikiOrigin[] = [
 
 export const WIKI_STATUSES: WikiStatus[] = ["draft", "approved", "deprecated"];
 
+export function splitList(value: string): string[] {
+  return value
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
 export const WIKI_STATUS_CLASS: Record<WikiStatus, string> = {
   draft: "pending",
   approved: "ok",

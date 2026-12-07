@@ -21,6 +21,7 @@ import {
   WIKI_ORIGIN_CLASS,
   WIKI_STATUS_CLASS,
   originLabel,
+  splitList,
   statusLabel,
   translateLintCode,
   typeLabel,
@@ -75,13 +76,6 @@ export function WikiPageView() {
   useEffect(() => {
     void load();
   }, [load]);
-
-  function splitList(value: string): string[] {
-    return value
-      .split(",")
-      .map((item) => item.trim())
-      .filter(Boolean);
-  }
 
   async function applyWrite(result: WikiWriteResponse) {
     setPage(result.page);
@@ -193,11 +187,7 @@ export function WikiPageView() {
     );
   }
 
-  const editable =
-    page.status === "draft" &&
-    page.type === "note" &&
-    page.origin === "student" &&
-    !page.ai_generated;
+  const editable = page.editable;
 
   return (
     <section className="page-section" data-testid="wiki-page">
