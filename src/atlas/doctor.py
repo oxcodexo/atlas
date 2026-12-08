@@ -151,12 +151,14 @@ class ModelDoctor:
             "messages": [
                 {
                     "role": "system",
-                    "content": "You are a diagnostic test. Reply only with OK.",
+                    "content": (
+                        "You are a diagnostic test. Do not call any tools. Reply only with OK."
+                    ),
                 },
                 {"role": "user", "content": "Reply OK."},
             ],
             "temperature": 0,
-            "max_tokens": 16,
+            "max_tokens": 128,
         }
         try:
             response = await self._post(client, "/chat/completions", payload)
@@ -233,7 +235,7 @@ class ModelDoctor:
             ],
             "tool_choice": "auto",
             "temperature": 0,
-            "max_tokens": 128,
+            "max_tokens": 512,
         }
         try:
             response = await self._post(client, "/chat/completions", payload)
@@ -327,7 +329,7 @@ class ModelDoctor:
                     "role": "user",
                     "content": (
                         'Return exactly one JSON object with status="ok" and count=1. '
-                        "No text around it."
+                        "Do not call any tools. No text around it."
                     ),
                 }
             ],
@@ -340,7 +342,7 @@ class ModelDoctor:
                 },
             },
             "temperature": 0,
-            "max_tokens": 64,
+            "max_tokens": 1024,
         }
         try:
             response = await self._post(client, "/chat/completions", payload)
