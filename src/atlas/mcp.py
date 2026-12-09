@@ -65,8 +65,9 @@ from atlas.sensitivity import (
     COURSE_SENSITIVITY,
     SENSITIVE,
     audit_blocked,
+    frontmatter_sensitivity,
     is_sensitive,
-    may_reach_agent,
+    may_leave_machine,
 )
 from atlas.serialization import page_dict as source_page_dict
 from atlas.serialization import source_summary
@@ -473,6 +474,33 @@ def _error_result(error: MCPToolError) -> types.CallToolResult:
     )
 
 
+async def _mcp_sensitivity_blocked(
+    session: AsyncSession,
+    *,
+    target_type: str,
+    target_id: str,
+    sensitivity: str,
+    message: str,
+    **extra: Any,
+) -> MCPToolError:
+    """Audit one blocked MCP read and build its stable structured error."""
+
+    await audit_blocked(
+        session,
+        actor="mcp",
+        boundary="mcp",
+        target_type=target_type,
+        target_id=target_id,
+        sensitivity=sensitivity,
+        **extra,
+    )
+    return MCPToolError(
+        "mcp.sensitivity_blocked",
+        message,
+        details={"boundary": "mcp", "sensitivity": sensitivity, **extra},
+    )
+
+
 def _success_result(output: BaseModel) -> types.CallToolResult:
     payload = output.model_dump(mode="json")
     return types.CallToolResult(
@@ -540,7 +568,7 @@ def _referenced_source_ids(page: WikiPageRecord | WikiPageRow) -> set[str]:
 
 def _page_frontmatter_visible(page: WikiPageRecord | WikiPageRow, sensitive_ids: set[str]) -> bool:
     frontmatter = page.frontmatter or {}
-    if is_sensitive(str(frontmatter.get("sensitivity") or "").lower()):
+    if is_sensitive(frontmatter_sensitivity(frontmatter)):
         return False
     return not (_referenced_source_ids(page) & sensitive_ids)
 
@@ -841,26 +869,18 @@ class MCPTools:
     async def _wiki_get(self, arguments: WikiGetInput) -> WikiGetOutput:
         wiki: WikiService = self.app.state.wiki
         page, links = await wiki.get_page(arguments.page_id)
-        declared_sensitivity = str((page.frontmatter or {}).get("sensitivity") or "").lower()
+        declared_sensitivity = frontmatter_sensitivity(page.frontmatter)
         async with self.app.state.db.session() as session:
             if is_sensitive(declared_sensitivity):
-                await audit_blocked(
+                raise await _mcp_sensitivity_blocked(
                     session,
-                    actor="mcp",
-                    boundary="mcp",
                     target_type="wiki_page",
                     target_id=page.id,
                     sensitivity=declared_sensitivity,
+                    message=(
+                        "The requested wiki page is local-only and cannot be read through MCP."
+                    ),
                     page_id=page.id,
-                )
-                raise MCPToolError(
-                    "mcp.sensitivity_blocked",
-                    "The requested wiki page is local-only and cannot be read through MCP.",
-                    details={
-                        "boundary": "mcp",
-                        "sensitivity": declared_sensitivity,
-                        "page_id": page.id,
-                    },
                 )
             sensitive_ids = await _sensitive_source_ids(session)
             sensitive_pages = await _sensitive_evidence_pages(session, sensitive_ids)
@@ -1030,26 +1050,15 @@ class MCPTools:
                     "The requested source page was not found.",
                     details={"source_id": arguments.source_id, "page": arguments.page},
                 )
-            if not may_reach_agent(source.sensitivity):
-                await audit_blocked(
+            if not may_leave_machine(source.sensitivity):
+                raise await _mcp_sensitivity_blocked(
                     session,
-                    actor="mcp",
-                    boundary="mcp",
                     target_type="source",
                     target_id=str(source.id),
                     sensitivity=source.sensitivity,
+                    message=("The requested source is local-only and cannot be read through MCP."),
                     source_id=str(source.id),
                     page=arguments.page,
-                )
-                raise MCPToolError(
-                    "mcp.sensitivity_blocked",
-                    "The requested source is local-only and cannot be read through MCP.",
-                    details={
-                        "boundary": "mcp",
-                        "sensitivity": source.sensitivity,
-                        "source_id": str(source.id),
-                        "page": arguments.page,
-                    },
                 )
             page = await session.scalar(
                 select(SourcePage).where(

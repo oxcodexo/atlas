@@ -291,7 +291,7 @@ The study service exposes Streamable HTTP MCP endpoints at `/mcp/{scope}`. Each 
 
 The server derives the allowed course from the token and enforces it on every write. The model cannot claim another scope. OpenClaw agents receive only their own MCP server prefix. `user_profile` returns only the account's UI language; it is the fallback when a chat request is linguistically ambiguous. `exec`, shell, browser-control, and config tools are denied to all agents; external web research is allowed through a read-only search/fetch tool and is marked `external`.
 
-MCP errors are structured and stable: validation error, forbidden scope, not found, conflict, unsupported, and internal error.
+MCP errors are structured and stable: validation error, forbidden scope, not found, conflict, unsupported, sensitivity blocked, and internal error.
 
 ### Agent topology and tutoring flow
 

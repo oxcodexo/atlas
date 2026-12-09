@@ -27,9 +27,10 @@ seven scopes: `atlas`, `ada`, `euler`, `turing`, `codd`, `shannon`, and `berners
 - Agents receive only their own MCP server prefix. They have no `exec`, shell,
   browser-control, or config tools. External research goes through a read-only
   search/fetch tool and is marked `external`.
-- `personal` and `restricted` content never appears in MCP results.
+- `personal` and `restricted` content never appears in MCP results. An explicit
+  attempt to read it returns `mcp.sensitivity_blocked`.
 - MCP errors are structured: validation, forbidden scope, not found, conflict,
-  unsupported, and internal error.
+  unsupported, sensitivity blocked, and internal error.
 
 The contract is specified in the product spec and covered by contract tests:
 tool listing, schemas, structured errors, and a token for one course that cannot

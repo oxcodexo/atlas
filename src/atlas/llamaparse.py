@@ -71,7 +71,7 @@ class LlamaParseClient:
         *,
         filename: str | None = None,
         media_type: str | None = None,
-        sensitivity: str = "course",
+        sensitivity: str,
     ) -> dict[int, FallbackPage]:
         if not may_leave_machine(sensitivity):
             raise LlamaParseSensitivityError(

@@ -38,7 +38,9 @@ from atlas.sensitivity import (
     COURSE_SENSITIVITY,
     audit_blocked,
     blocked_details,
-    may_be_embedded,
+    frontmatter_sensitivity,
+    is_sensitive,
+    may_leave_machine,
 )
 
 logger = logging.getLogger("atlas.embeddings")
@@ -411,8 +413,13 @@ class EmbeddingService:
         only_missing: bool = False,
     ) -> int:
         """Index approved pages and drop vectors for pages that lost approval."""
-        approved = [page for page in pages if page.status == "approved"]
-        skipped = [page.id for page in pages if page.status != "approved"]
+        approved: list[WikiPage] = []
+        skipped: list[str] = []
+        for page in pages:
+            if page.status != "approved" or is_sensitive(frontmatter_sensitivity(page.frontmatter)):
+                skipped.append(page.id)
+            else:
+                approved.append(page)
         if skipped:
             await session.execute(
                 delete(WikiPageEmbedding).where(WikiPageEmbedding.page_id.in_(skipped))
@@ -488,7 +495,7 @@ class EmbeddingService:
         source = await session.get(Source, source_id)
         if source is None or source.status != "ready":
             return 0
-        if not may_be_embedded(source.sensitivity):
+        if not may_leave_machine(source.sensitivity):
             await audit_blocked(
                 session,
                 actor="system",
@@ -528,6 +535,26 @@ class EmbeddingService:
         page = await session.get(WikiPage, page_id)
         if page is None:
             return 0
+        declared_sensitivity = frontmatter_sensitivity(page.frontmatter)
+        if is_sensitive(declared_sensitivity):
+            await audit_blocked(
+                session,
+                actor="system",
+                boundary="embedding",
+                target_type="wiki_page",
+                target_id=page.id,
+                sensitivity=declared_sensitivity,
+                page_id=page.id,
+            )
+            raise EmbeddingError(
+                "embedding.sensitivity_blocked",
+                "Personal and restricted wiki pages stay local and cannot be embedded.",
+                blocked_details(
+                    boundary="embedding",
+                    sensitivity=declared_sensitivity,
+                    page_id=page.id,
+                ),
+            )
         return await self.sync_wiki_pages(
             session,
             [page],
@@ -550,11 +577,14 @@ class EmbeddingService:
         )
 
     async def eligible_wiki_pages(self, session: AsyncSession) -> list[WikiPage]:
-        return list(
+        pages = list(
             await session.scalars(
                 select(WikiPage).where(WikiPage.status == "approved").order_by(WikiPage.id)
             )
         )
+        return [
+            page for page in pages if not is_sensitive(frontmatter_sensitivity(page.frontmatter))
+        ]
 
     async def missing_counts(
         self,

@@ -244,9 +244,8 @@ fused results. Draft pages remain visible but rank lower than approved pages.
   pinned embedding model. `personal` and `restricted` sources are never
   embedded and never appear in MCP results; the owner can still find them
   through the local full-text side of `/api/search` and read them in the study
-  UI. An explicit attempt to embed or read sensitive material through those
-  boundaries returns a structured error and writes a `sensitivity.blocked`
-  audit row.
+  UI. An explicit attempt to embed a sensitive source or read one through MCP
+  returns a structured error and writes a `sensitivity.blocked` audit row.
 - Vectors are cached in `embedding_cache` by content hash and model, so an
   unchanged chunk or page is not sent to the provider again.
 - Chunk and wiki-page vectors are stored per model. Changing

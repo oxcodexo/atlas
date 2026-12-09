@@ -19,7 +19,7 @@ from atlas.llamaparse import FallbackPage, LlamaParseClient
 from atlas.models import Chunk, Job, Source, SourcePage, utcnow
 from atlas.quality import assess_page
 from atlas.runtime_settings import IngestionRuntimeSettings
-from atlas.sensitivity import may_be_embedded, may_leave_machine, may_publish_to_agents
+from atlas.sensitivity import may_leave_machine
 from atlas.storage import SourceStorage
 from atlas.wiki import WikiService
 
@@ -249,7 +249,7 @@ class IngestionService:
         try:
             async with self.db.session() as session:
                 source = await session.get(Source, source_id)
-                if source is None or not may_be_embedded(source.sensitivity):
+                if source is None or not may_leave_machine(source.sensitivity):
                     return
                 try:
                     await self.embedding.index_source(session, source_id)
@@ -275,7 +275,7 @@ class IngestionService:
         try:
             async with self.db.session() as session:
                 source = await session.get(Source, source_id)
-                if source is None or not may_publish_to_agents(source.sensitivity):
+                if source is None or not may_leave_machine(source.sensitivity):
                     return
                 page = await self.wiki.publish_source(session, source_id)
                 if page is not None and self.embedding is not None:

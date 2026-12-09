@@ -18,44 +18,41 @@ cannot accidentally invent its own rule.
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Mapping
+from typing import Any, Literal
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from atlas.models import AuditLog
 
-Sensitivity = str
-SENSITIVITIES: tuple[str, ...] = ("course", "personal", "restricted")
+Sensitivity = Literal["course", "personal", "restricted"]
 SENSITIVE: tuple[str, ...] = ("personal", "restricted")
 COURSE_SENSITIVITY = "course"
 
 
 def is_sensitive(sensitivity: str) -> bool:
-    """Return whether a sensitivity value is local-only."""
+    """Return whether a sensitivity value is local-only.
 
-    return sensitivity in SENSITIVE
+    Unknown values fail closed: only a blank frontmatter value (treated as
+    ``course``) and the explicit ``course`` value are non-sensitive.
+    """
+
+    return sensitivity not in ("", COURSE_SENSITIVITY)
+
+
+def frontmatter_sensitivity(frontmatter: Mapping[str, Any] | None) -> str:
+    """Read the normalized sensitivity declared by wiki frontmatter."""
+
+    value = (frontmatter or {}).get("sensitivity")
+    return str(value or "").lower()
 
 
 def may_leave_machine(sensitivity: str) -> bool:
-    """Cloud chat, embeddings, and LlamaParse may receive only course material."""
+    """Only course material may cross any cloud or agent boundary.
 
-    return sensitivity == COURSE_SENSITIVITY
-
-
-def may_reach_agent(sensitivity: str) -> bool:
-    """MCP and agent prompts may receive only course material."""
-
-    return sensitivity == COURSE_SENSITIVITY
-
-
-def may_be_embedded(sensitivity: str) -> bool:
-    """Only course chunks and pages may be embedded through 9Router."""
-
-    return sensitivity == COURSE_SENSITIVITY
-
-
-def may_publish_to_agents(sensitivity: str) -> bool:
-    """Only course sources may be published into the agent-readable wiki."""
+    That includes 9Router chat and embeddings, LlamaParse, evidence placed in
+    a draft prompt, publication into the agent-readable wiki, and MCP reads.
+    """
 
     return sensitivity == COURSE_SENSITIVITY
 

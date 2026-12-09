@@ -381,6 +381,49 @@ async def test_search_result_citation_anchor_resolves_to_the_page_and_bbox(
     assert second.json()["items"][0]["citation_anchor"] == result["citation_anchor"]
 
 
+async def test_source_search_keeps_sensitive_sources_visible_to_the_local_owner(
+    client: httpx.AsyncClient, login, settings, database: Database
+) -> None:
+    headers = await authenticate(client, login)
+    course = await ingest(
+        client,
+        headers,
+        settings,
+        database,
+        title="Cours récursif",
+        text=FRENCH_TEXT,
+        filename="ada_sample.pdf",
+    )
+    personal = await ingest(
+        client,
+        headers,
+        settings,
+        database,
+        title="Notes personnelles",
+        text=FRENCH_TEXT,
+        filename="ada_td.docx",
+        sensitivity="personal",
+    )
+    restricted = await ingest(
+        client,
+        headers,
+        settings,
+        database,
+        title="Corrigé restreint",
+        text=FRENCH_TEXT,
+        filename="ada_slides.pptx",
+        sensitivity="restricted",
+    )
+
+    response = await client.get("/api/search/sources", params={"q": "récursivité"})
+    assert response.status_code == 200, response.text
+    items = {item["source_id"]: item for item in response.json()["items"]}
+    assert set(items) == {course["id"], personal["id"], restricted["id"]}
+    assert items[course["id"]]["source"]["sensitivity"] == "course"
+    assert items[personal["id"]]["source"]["sensitivity"] == "personal"
+    assert items[restricted["id"]]["source"]["sensitivity"] == "restricted"
+
+
 async def test_search_rejects_an_empty_query_and_returns_no_results_for_unknown_terms(
     client: httpx.AsyncClient, login
 ) -> None:

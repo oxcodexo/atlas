@@ -12,14 +12,16 @@ from sqlalchemy import select
 from atlas.db import Database
 from atlas.embeddings import EmbeddingError, EmbeddingService
 from atlas.llamaparse import LlamaParseClient, LlamaParseSensitivityError
-from atlas.models import AuditLog, Chunk, ChunkEmbedding, Source, SourcePage, WikiPage
-from atlas.sensitivity import (
-    is_sensitive,
-    may_be_embedded,
-    may_leave_machine,
-    may_publish_to_agents,
-    may_reach_agent,
+from atlas.models import (
+    AuditLog,
+    Chunk,
+    ChunkEmbedding,
+    Source,
+    SourcePage,
+    WikiPage,
+    utcnow,
 )
+from atlas.sensitivity import is_sensitive, may_leave_machine
 from atlas.worker import Worker
 from tests.conftest import FakeUpstream
 from tests.fakes import FakeConverter
@@ -31,10 +33,8 @@ def test_sensitivity_policy_allows_only_course_content_across_every_boundary() -
     for sensitivity in ("course", "personal", "restricted"):
         expected = sensitivity == "course"
         assert may_leave_machine(sensitivity) is expected
-        assert may_reach_agent(sensitivity) is expected
-        assert may_be_embedded(sensitivity) is expected
-        assert may_publish_to_agents(sensitivity) is expected
         assert is_sensitive(sensitivity) is (not expected)
+    assert is_sensitive("unknown-sensitivity") is True
 
 
 async def seed_source(
@@ -131,6 +131,65 @@ async def test_embedding_a_sensitive_source_is_blocked_with_a_structured_error_a
 
 
 @pytest.mark.parametrize("sensitivity", ["personal", "restricted"])
+async def test_embedding_a_sensitive_wiki_page_is_blocked_with_a_structured_error_and_audit(
+    settings,
+    database: Database,
+    fake_upstream: FakeUpstream,
+    sensitivity: str,
+) -> None:
+    page_id = f"ada.concept.private-{sensitivity}"
+    async with database.session() as session:
+        session.add(
+            WikiPage(
+                id=page_id,
+                course="ada",
+                type="concept",
+                title="Private wiki page",
+                origin="official",
+                ai_generated=False,
+                status="approved",
+                path=f"ada/concepts/private-{sensitivity}.md",
+                content_hash=hashlib.sha256(page_id.encode()).hexdigest(),
+                body="PRIVATE-WIKI-PAGE-MARKER",
+                frontmatter={"sensitivity": sensitivity},
+                created_at=utcnow(),
+                updated_at=utcnow(),
+            )
+        )
+        await session.commit()
+
+    service = EmbeddingService(settings, http_transport=fake_upstream.transport)
+    async with database.session() as session:
+        with pytest.raises(EmbeddingError) as raised:
+            await service.index_page(session, page_id)
+
+    assert raised.value.code == "embedding.sensitivity_blocked"
+    assert raised.value.params == {
+        "page_id": page_id,
+        "sensitivity": sensitivity,
+        "boundary": "embedding",
+    }
+    assert fake_upstream.embedding_inputs == []
+
+    async with database.session() as session:
+        rows = list(
+            await session.scalars(
+                select(AuditLog).where(
+                    AuditLog.action == "sensitivity.blocked",
+                    AuditLog.target_type == "wiki_page",
+                    AuditLog.target_id == page_id,
+                )
+            )
+        )
+    assert len(rows) == 1
+    assert rows[0].details == {
+        "boundary": "embedding",
+        "sensitivity": sensitivity,
+        "page_id": page_id,
+    }
+
+
+@pytest.mark.parametrize("sensitivity", ["personal", "restricted"])
 async def test_llamaparse_client_refuses_sensitive_content_before_any_request(
     settings,
     sensitivity: str,
@@ -147,6 +206,45 @@ async def test_llamaparse_client_refuses_sensitive_content_before_any_request(
             sensitivity=sensitivity,
         )
     assert llama.requests == []
+
+
+@pytest.mark.parametrize("sensitivity", ["personal", "restricted"])
+async def test_drafting_never_sends_sensitive_evidence_to_cloud_chat(
+    client,
+    login,
+    app,
+    database: Database,
+    fake_upstream: FakeUpstream,
+    sensitivity: str,
+) -> None:
+    source, _page = await seed_source(
+        database,
+        sensitivity=sensitivity,
+        text="A private recursion note.",
+    )
+    async with app.state.db.session() as session:
+        loaded_source = await session.get(Source, source.id)
+        loaded_page = await session.scalar(
+            select(SourcePage).where(SourcePage.source_id == source.id)
+        )
+        assert loaded_source is not None
+        assert loaded_page is not None
+        await app.state.wiki.upsert_source_page(
+            session,
+            source=loaded_source,
+            pages=[loaded_page],
+        )
+
+    headers = await authenticate(client, login)
+    response = await client.post(
+        "/api/wiki/concepts/draft",
+        json={"course": "ada", "topic": "recursion"},
+        headers=headers,
+    )
+    assert response.status_code == 409, response.text
+    assert response.json()["error"]["code"] == "drafting.evidence_unavailable"
+    assert fake_upstream.drafting_requests == []
+    assert fake_upstream.chat_requests == []
 
 
 @pytest.mark.parametrize("sensitivity", ["personal", "restricted"])

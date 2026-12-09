@@ -24,7 +24,7 @@ from atlas.evidence import EvidenceRecord, EvidenceResolver, ResolvedEvidence
 from atlas.language import LanguageSource, UserLanguage
 from atlas.models import WikiEvidence, WikiPage, utcnow
 from atlas.review import ReviewService
-from atlas.sensitivity import may_reach_agent
+from atlas.sensitivity import may_leave_machine
 from atlas.wiki import (
     OFFICIAL_SOURCE_KINDS,
     PAGE_ID_RE,
@@ -387,7 +387,7 @@ class DraftingService:
                     or item.source is None
                     or not item.quote.strip()
                     or item.source.status != "ready"
-                    or not may_reach_agent(item.source.sensitivity)
+                    or not may_leave_machine(item.source.sensitivity)
                     or (require_official and item.source.kind not in OFFICIAL_SOURCE_KINDS)
                 ):
                     continue

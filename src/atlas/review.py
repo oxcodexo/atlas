@@ -24,7 +24,7 @@ from atlas.evidence import (
     has_valid_bbox,
 )
 from atlas.models import AuditLog, ReviewItem, utcnow
-from atlas.sensitivity import may_reach_agent
+from atlas.sensitivity import may_leave_machine
 from atlas.wiki import (
     EVIDENCE_TYPES,
     OFFICIAL_SOURCE_KINDS,
@@ -670,7 +670,7 @@ class ReviewService:
             and not item.issues
             and item.source is not None
             and item.source.kind in OFFICIAL_SOURCE_KINDS
-            and may_reach_agent(item.source.sensitivity)
+            and may_leave_machine(item.source.sensitivity)
         )
         resolved_count = sum(1 for item in resolved if item.resolved)
         clean_count = sum(1 for item in resolved if item.resolved and not item.issues)
