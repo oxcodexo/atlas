@@ -11,12 +11,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from atlas.api.common import actor_name, refresh_embedding
 from atlas.api.deps import get_current_session, get_db, require_session_csrf
-from atlas.api.sources import Course
 from atlas.drafting import DraftingService
 from atlas.embeddings import EmbeddingService
 from atlas.language import UserLanguage, ui_language_or_default
 from atlas.models import AuthSession, User
 from atlas.review import ReviewService
+from atlas.scopes import Course
 from atlas.wiki import WikiPageRecord, WikiService, page_dict
 
 PageType = Literal["concept", "source", "synthesis", "report", "note"]

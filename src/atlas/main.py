@@ -14,6 +14,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.routing import Route
 
 from atlas.api import auth, review, search, sources, system, wiki
 from atlas.api import settings as settings_api
@@ -24,6 +25,7 @@ from atlas.embeddings import EmbeddingService
 from atlas.errors import ApiError, error_payload
 from atlas.health import HealthChecker
 from atlas.logging import configure_logging
+from atlas.mcp import MCPEndpoint
 from atlas.middleware import CsrfMiddleware, SecurityHeadersMiddleware
 from atlas.review import ReviewError
 from atlas.security import Security
@@ -68,7 +70,8 @@ def create_app(
                 except Exception:
                     logger.exception("embedding index check failed")
             logger.info("study service started", extra={"service": "study"})
-            yield
+            async with app.state.mcp.manager.run():
+                yield
         finally:
             await db.dispose()
             logger.info("study service stopped", extra={"service": "study"})
@@ -92,6 +95,10 @@ def create_app(
     app.include_router(wiki.router)
     app.include_router(review.router)
     app.include_router(system.router)
+
+    mcp = MCPEndpoint(app)
+    app.state.mcp = mcp
+    app.router.routes.append(Route("/mcp/{scope}", endpoint=mcp, include_in_schema=False))
 
     @app.get("/health", tags=["system"])
     async def liveness() -> dict[str, str]:

@@ -11,9 +11,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from atlas.api.common import actor_name, refresh_embedding
 from atlas.api.deps import get_current_session, get_db, require_session_csrf
-from atlas.api.sources import Course
 from atlas.models import AuthSession
 from atlas.review import ReviewError, ReviewService
+from atlas.scopes import Course
 from atlas.wiki import WikiService
 
 ReviewKind = Literal["wiki_page", "quiz_item", "exam_simulation"]

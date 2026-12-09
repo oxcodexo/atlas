@@ -67,6 +67,27 @@ To change the local password:
 docker compose run --rm study atlas user-set-password
 ```
 
+### MCP read surface
+
+Read-only Streamable HTTP MCP is available at
+`http://127.0.0.1:8000/mcp/{scope}` for the seven scopes: `atlas`, `ada`,
+`euler`, `turing`, `codd`, `shannon`, and `berners`. Each scope has its own
+bearer token, stored only as a hash. Issue or rotate tokens without redeploying
+the study service:
+
+```bash
+docker compose run --rm study atlas mcp-token-rotate --scope ada
+docker compose run --rm study atlas mcp-token-rotate --scope all
+docker compose run --rm study atlas mcp-token-status
+```
+
+The rotate command prints each plaintext token once. Configure the matching
+token in the agent as `Authorization: Bearer <token>`. A token only works at its
+own `/mcp/{scope}` URL, and a rotation invalidates the old token on the next
+request. The read tools are `wiki_index`, `wiki_search`, `wiki_get`,
+`source_search`, `source_get_page`, `wiki_lint`, and `user_profile`.
+`personal` and `restricted` source material is excluded from every result.
+
 ### 9Router and OpenClaw
 
 - 9Router dashboard: <http://127.0.0.1:20128>. The initial dashboard password is
@@ -317,6 +338,7 @@ filters and citation deep links, and logout.
 - `POST /api/review/items` — submit a page, quiz item, or exam simulation for review (CSRF required).
 - `POST /api/review/items/{id}/decide` — approve, reject, or request changes; decisions are audited and page approvals commit to Git (CSRF required).
 - `POST /api/review/seed` — create or reuse the seeded demo draft for the review queue (CSRF required).
+- `POST /mcp/{scope}` — Streamable HTTP MCP with a per-scope bearer token; exposes the seven read tools and rejects `personal`/`restricted` content.
 
 Every state-changing request under `/api` requires a `X-CSRF-Token` header that
 matches the CSRF cookie. Login failures are rate-limited per username and IP in
@@ -326,8 +348,8 @@ rows and logout deletes the row immediately.
 ## Project layout
 
 ```text
-src/atlas/          FastAPI app, auth, health, model doctor, ingestion, wiki, worker, CLI
-migrations/         Alembic migrations (auth, model doctor, sources, pages, chunks, wiki index)
+src/atlas/          FastAPI app, auth, health, model doctor, ingestion, wiki, MCP, worker, CLI
+migrations/         Alembic migrations (auth, model doctor, sources, pages, chunks, wiki index, MCP tokens)
 frontend/           React + Vite study shell and Playwright smoke tests
 docs/adr/           architecture decision records
 docs/operations.md  setup, health, storage, Git history, and secret-handling notes
@@ -337,7 +359,7 @@ compose.yaml        loopback-only local stack
 
 ## Out of scope for this ticket
 
-MCP, quizzes, mastery, backups, and Tailscale arrive in later tickets. The
-schema and service boundaries here are deliberately small so those features can
-land without reshaping auth, the worker, the source pipeline, or the wiki write
-path.
+Quizzes, mastery, backups, and Tailscale arrive in later tickets. The schema and
+service boundaries here are deliberately small so those features can land
+without reshaping auth, the worker, the source pipeline, the wiki write path, or
+the MCP read surface.

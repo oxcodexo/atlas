@@ -312,6 +312,17 @@ gateway token, 9Router dashboard password, 9Router JWT secret, the optional
 router API key, and the optional `LLAMA_CLOUD_API_KEY`. Docker secrets hold the
 database password, the application secret key, and the initial admin password.
 
+MCP bearer tokens are not stored in `.env` or Docker secrets. They live in
+PostgreSQL as SHA-256 hashes. Issue or rotate them with the operator CLI; the
+plaintext value is printed once and a rotation takes effect on the next request
+without restarting the study service:
+
+```bash
+docker compose run --rm study atlas mcp-token-rotate --scope ada
+docker compose run --rm study atlas mcp-token-rotate --scope all
+docker compose run --rm study atlas mcp-token-status
+```
+
 The init script sets:
 
 ```text
@@ -511,8 +522,8 @@ non-loopback address.
 
 ## Out of scope for this slice
 
-Backups and restore drills, Tailscale, the sandbox runner, embeddings and hybrid
-search, wiki proposals and the review queue, MCP endpoints, quizzes, and mastery
-UI arrive in later tickets. The health page, model doctor, source storage,
-ingestion pipeline, full-text source and wiki search, wiki notes and Git history,
-and worker heartbeat are the operational hooks those features will extend.
+Backups and restore drills, Tailscale, the sandbox runner, quizzes, mastery UI,
+and write-capable MCP tools arrive in later tickets. The health page, model
+doctor, source storage, ingestion pipeline, full-text and hybrid source and wiki
+search, wiki notes and Git history, review queue, read-only MCP surface, and
+worker heartbeat are the operational hooks those features will extend.

@@ -52,12 +52,13 @@ async def test_migrations_are_idempotent_and_record_the_revision(postgres_url: s
     finally:
         await engine.dispose()
 
-    assert revision == "0008_review_queue"
+    assert revision == "0009_mcp_tokens"
     assert vector == "vector"
     assert {
         "users",
         "auth_sessions",
         "login_attempts",
+        "mcp_tokens",
         "jobs",
         "worker_heartbeats",
         "doctor_runs",
@@ -90,7 +91,7 @@ async def test_a_fresh_database_can_run_the_whole_migration_chain(postgres_url: 
             revision = await connection.scalar(text("SELECT version_num FROM alembic_version"))
     finally:
         await engine.dispose()
-    assert revision == "0008_review_queue"
+    assert revision == "0009_mcp_tokens"
 
 
 async def test_chunk_migration_backfills_existing_source_pages(postgres_url: str) -> None:

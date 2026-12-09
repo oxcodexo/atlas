@@ -37,11 +37,11 @@ from atlas.evidence import (
 from atlas.formats import format_for_media_type
 from atlas.models import Source, SourcePage, WikiEvidence, WikiLink, utcnow
 from atlas.models import WikiPage as WikiPageRow
+from atlas.scopes import COURSE_CODES
 
 logger = logging.getLogger("atlas.wiki")
 
 WIKI_SCHEMA = "atlas/wiki/v1"
-COURSE_CODES = ("ada", "euler", "turing", "codd", "shannon", "berners")
 COURSE_TITLES = {
     "ada": "Python Programming & Data Structures",
     "euler": "Applied Mathematics for AI",

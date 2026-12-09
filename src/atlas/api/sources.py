@@ -15,6 +15,7 @@ from atlas.api.deps import get_current_session, get_db, require_session_csrf
 from atlas.config import Settings
 from atlas.errors import ApiError
 from atlas.models import AuthSession, Job, Source, SourcePage, utcnow
+from atlas.scopes import Course, SourceKind
 from atlas.serialization import page_dict, source_dict
 from atlas.storage import (
     SUPPORTED_MEDIA_TYPES,
@@ -26,8 +27,6 @@ from atlas.storage import (
     safe_filename,
 )
 
-Course = Literal["ada", "euler", "turing", "codd", "shannon", "berners"]
-SourceKind = Literal["slides", "td", "exam", "external", "notes"]
 Sensitivity = Literal["course", "personal", "restricted"]
 
 router = APIRouter(prefix="/api/sources", tags=["sources"])

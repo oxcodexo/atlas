@@ -27,6 +27,7 @@ from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 from atlas.language import DEFAULT_LANGUAGE
+from atlas.scopes import MCP_SCOPES
 
 
 def utcnow() -> datetime:
@@ -77,6 +78,25 @@ class AuthSession(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
 
     user: Mapped[User] = relationship(back_populates="sessions")
+
+
+class McpToken(Base):
+    """One active bearer token per MCP scope, stored as a SHA-256 hash."""
+
+    __tablename__ = "mcp_tokens"
+    __table_args__ = (
+        CheckConstraint(
+            "scope IN (" + ", ".join(f"'{scope}'" for scope in MCP_SCOPES) + ")",
+            name="ck_mcp_tokens_scope",
+        ),
+    )
+
+    scope: Mapped[str] = mapped_column(String(16), primary_key=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, server_default=func.now()
+    )
+    rotated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class LoginAttempt(Base):

@@ -17,7 +17,9 @@ from atlas.auth_service import set_user_password
 from atlas.config import Settings, get_settings
 from atlas.db import Database
 from atlas.doctor import DoctorRunner
+from atlas.mcp_tokens import McpTokenError, rotate_mcp_token, token_status
 from atlas.models import WorkerHeartbeat
+from atlas.scopes import MCP_SCOPES
 from atlas.security import Security
 
 DOCTOR_CHECK_LABELS = {
@@ -51,6 +53,22 @@ def main(argv: list[str] | None = None) -> None:
     )
     doctor.add_argument("--json", action="store_true", dest="as_json")
 
+    rotate = subparsers.add_parser(
+        "mcp-token-rotate",
+        help="issue a new bearer token for one MCP scope or all scopes",
+    )
+    rotate.add_argument("--scope", choices=(*MCP_SCOPES, "all"), required=True)
+    rotate.add_argument(
+        "--token",
+        help="use a supplied token instead of generating one (single scope only)",
+    )
+
+    status = subparsers.add_parser(
+        "mcp-token-status",
+        help="show which MCP scopes have a token without revealing it",
+    )
+    status.add_argument("--json", action="store_true", dest="as_json")
+
     subparsers.add_parser("version", help="print the version")
 
     args = parser.parse_args(argv)
@@ -62,6 +80,10 @@ def main(argv: list[str] | None = None) -> None:
         raise SystemExit(asyncio.run(_worker_health(settings, args.max_age)))
     elif args.command == "doctor":
         raise SystemExit(asyncio.run(run_doctor_cli(settings, as_json=args.as_json)))
+    elif args.command == "mcp-token-rotate":
+        raise SystemExit(asyncio.run(_rotate_tokens(settings, args.scope, args.token)))
+    elif args.command == "mcp-token-status":
+        raise SystemExit(asyncio.run(_print_token_status(settings, as_json=args.as_json)))
     elif args.command == "version":
         print(settings.version)
 
@@ -99,6 +121,58 @@ async def _worker_health(settings: Settings, max_age: float | None) -> int:
         print(f"worker heartbeat stale ({age:.1f}s > {limit:.1f}s)", file=sys.stderr)
         return 1
     print(f"worker healthy ({age:.1f}s)")
+    return 0
+
+
+async def _rotate_tokens(settings: Settings, scope: str, token: str | None) -> int:
+    if scope == "all" and token is not None:
+        print("--token can only be used with a single scope.", file=sys.stderr)
+        return 1
+    scopes = MCP_SCOPES if scope == "all" else (scope,)
+    db = Database(settings.database_dsn)
+    try:
+        async with db.session() as session:
+            for current in scopes:
+                value = await rotate_mcp_token(session, current, token=token)
+                print(f"MCP token for {current!r}: {value}")
+    except McpTokenError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    except Exception as exc:
+        print(f"Could not rotate the MCP token: {exc}", file=sys.stderr)
+        return 1
+    finally:
+        await db.dispose()
+    return 0
+
+
+async def _print_token_status(settings: Settings, *, as_json: bool) -> int:
+    db = Database(settings.database_dsn)
+    try:
+        async with db.session() as session:
+            items = await token_status(session)
+    finally:
+        await db.dispose()
+
+    def serializable(item: dict[str, object]) -> dict[str, object]:
+        body = dict(item)
+        for key in ("created_at", "rotated_at"):
+            moment = body.get(key)
+            if isinstance(moment, datetime):
+                body[key] = moment.astimezone(UTC).isoformat().replace("+00:00", "Z")
+        return body
+
+    rows = [serializable(item) for item in items]
+    if as_json:
+        print(json.dumps(rows, ensure_ascii=False, indent=2))
+        return 0
+    print("SCOPE       CONFIGURED  ROTATED AT")
+    for row in rows:
+        print(
+            f"{row['scope']!s:<11} "
+            f"{'yes' if row['configured'] else 'no':<11}  "
+            f"{row['rotated_at'] or '-'}"
+        )
     return 0
 
 

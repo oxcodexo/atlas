@@ -1,0 +1,520 @@
+"""MCP contract tests: tools, schemas, auth, scope, and sensitivity."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import uuid
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime
+from typing import Any, cast
+
+import httpx2
+import pytest
+from mcp import ClientSession
+from mcp.client.streamable_http import streamable_http_client
+from sqlalchemy import select
+
+from atlas.db import Database
+from atlas.mcp_tokens import rotate_mcp_token
+from atlas.models import Chunk, McpToken, Source, SourcePage, User
+from atlas.security import Security
+from atlas.wiki import WikiPageRecord, isoformat, page_id_for, page_path_for
+
+READ_TOOLS = {
+    "wiki_index",
+    "wiki_search",
+    "wiki_get",
+    "source_search",
+    "source_get_page",
+    "wiki_lint",
+    "user_profile",
+}
+
+
+async def issue_token(
+    database: Database,
+    scope: str,
+    *,
+    token: str | None = None,
+) -> str:
+    async with database.session() as session:
+        return await rotate_mcp_token(session, scope, token=token)
+
+
+@asynccontextmanager
+async def mcp_session(
+    app: Any,
+    scope: str,
+    token: str,
+) -> AsyncIterator[ClientSession]:
+    transport = httpx2.ASGITransport(app=app)
+    async with (
+        httpx2.AsyncClient(
+            transport=transport,
+            base_url="http://testserver",
+            headers={"Authorization": f"Bearer {token}"},
+        ) as http,
+        streamable_http_client(f"http://testserver/mcp/{scope}", http_client=http) as (read, write),
+        ClientSession(read, write) as session,
+    ):
+        await session.initialize()
+        yield session
+
+
+async def post_jsonrpc(
+    app: Any,
+    path: str,
+    *,
+    token: str | None = None,
+) -> httpx2.Response:
+    transport = httpx2.ASGITransport(app=app)
+    headers = {"Authorization": f"Bearer {token}"} if token is not None else {}
+    async with httpx2.AsyncClient(transport=transport, base_url="http://testserver") as http:
+        return await http.post(
+            path,
+            headers=headers,
+            json={
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {
+                    "protocolVersion": "2025-11-25",
+                    "capabilities": {},
+                    "clientInfo": {"name": "contract-test", "version": "1"},
+                },
+            },
+        )
+
+
+async def seed_source(
+    database: Database,
+    *,
+    course: str,
+    sensitivity: str,
+    title: str,
+    text: str,
+) -> tuple[str, str]:
+    async with database.session() as session:
+        source = Source(
+            document_id=uuid.uuid4(),
+            course=course,
+            kind="slides",
+            sensitivity=sensitivity,
+            title=title,
+            filename=f"{title.casefold().replace(' ', '-')}.pdf",
+            media_type="application/pdf",
+            sha256=hashlib.sha256(f"{title}:{uuid.uuid4()}".encode()).hexdigest(),
+            size_bytes=len(text),
+            version=1,
+            status="ready",
+            storage_path="",
+            page_count=1,
+        )
+        session.add(source)
+        await session.flush()
+        page = SourcePage(
+            source_id=source.id,
+            page_number=1,
+            engine="docling",
+            markdown=text,
+            text=text,
+            quality_score=1.0,
+            quality_status="ok",
+            language="en",
+            width=595.0,
+            height=842.0,
+            blocks=[
+                {
+                    "kind": "text",
+                    "text": text,
+                    "markdown": text,
+                    "bbox": [0.1, 0.1, 0.9, 0.2],
+                }
+            ],
+        )
+        session.add(page)
+        await session.flush()
+        session.add(
+            Chunk(
+                source_id=source.id,
+                source_page_id=page.id,
+                page_number=1,
+                chunk_index=0,
+                text=text,
+                content_hash=hashlib.sha256(text.encode()).hexdigest(),
+                token_count=len(text.split()),
+                bbox=[0.1, 0.1, 0.9, 0.2],
+            )
+        )
+        await session.commit()
+        return str(source.id), str(page.id)
+
+
+def seed_wiki_page(
+    app: Any,
+    *,
+    course: str,
+    page_type: str,
+    slug: str,
+    title: str,
+    body: str,
+    status: str = "approved",
+    sensitivity: str | None = None,
+    sources: list[dict[str, Any]] | None = None,
+) -> str:
+    moment = isoformat(datetime.now(UTC))
+    page_id = page_id_for(course, page_type, slug)
+    frontmatter: dict[str, Any] = {
+        "schema": "atlas/wiki/v1",
+        "id": page_id,
+        "course": course,
+        "type": page_type,
+        "title": title,
+        "origin": "official",
+        "ai_generated": False,
+        "status": status,
+        "reviewed_by": None,
+        "reviewed_at": None,
+        "sources": sources or [],
+        "concepts": [],
+        "tags": [],
+        "created_at": moment,
+        "updated_at": moment,
+    }
+    if sensitivity is not None:
+        frontmatter["sensitivity"] = sensitivity
+    page = WikiPageRecord(
+        id=page_id,
+        course=course,
+        type=page_type,
+        title=title,
+        origin="official",
+        ai_generated=False,
+        status=status,
+        path=page_path_for(course, page_type, slug),
+        body=body,
+        frontmatter=frontmatter,
+    )
+    app.state.wiki.repository.write_page(page)
+    return page_id
+
+
+async def sync_wiki(app: Any, database: Database) -> None:
+    async with database.session() as session:
+        await app.state.wiki.sync(session)
+
+
+def error_payload(result: Any) -> dict[str, Any]:
+    assert result.is_error is True
+    structured = cast(dict[str, Any], result.structured_content)
+    assert set(structured) == {"error"}
+    assert json.loads(result.content[0].text) == structured
+    return cast(dict[str, Any], structured["error"])
+
+
+async def test_mcp_rejects_missing_invalid_and_mismatched_tokens(
+    app: Any, database: Database
+) -> None:
+    ada_token = await issue_token(database, "ada")
+    await issue_token(database, "euler")
+
+    missing = await post_jsonrpc(app, "/mcp/ada")
+    assert missing.status_code == 401
+    assert missing.json() == {
+        "error": {
+            "code": "mcp.unauthorized",
+            "message": "A bearer token is required.",
+            "details": {},
+        }
+    }
+
+    invalid = await post_jsonrpc(app, "/mcp/ada", token="not-a-real-token")
+    assert invalid.status_code == 401
+    assert invalid.json()["error"]["code"] == "mcp.unauthorized"
+
+    mismatched = await post_jsonrpc(app, "/mcp/euler", token=ada_token)
+    assert mismatched.status_code == 403
+    assert mismatched.json() == {
+        "error": {
+            "code": "mcp.forbidden_scope",
+            "message": "This token is not valid for the requested MCP scope.",
+            "details": {},
+        }
+    }
+
+    unknown = await post_jsonrpc(app, "/mcp/unknown", token=ada_token)
+    assert unknown.status_code == 404
+    assert unknown.json()["error"]["code"] == "mcp.not_found"
+
+
+async def test_mcp_tokens_are_hashed_and_rotate_without_restart(
+    app: Any, database: Database
+) -> None:
+    first = await issue_token(database, "ada", token="first-token-long-enough")
+    second = await issue_token(database, "ada", token="second-token-long-enough")
+
+    async with database.session() as session:
+        row = await session.get(McpToken, "ada")
+        assert row is not None
+        assert row.token_hash == Security.token_hash(second)
+        assert first not in row.token_hash
+        assert row.rotated_at is not None
+
+    old = await post_jsonrpc(app, "/mcp/ada", token=first)
+    assert old.status_code == 401
+
+    async with mcp_session(app, "ada", second) as session:
+        tools = await session.list_tools()
+        assert {tool.name for tool in tools.tools} == READ_TOOLS
+
+
+async def test_mcp_exposes_stable_read_tool_schemas(app: Any, database: Database) -> None:
+    token = await issue_token(database, "atlas")
+    async with mcp_session(app, "atlas", token) as session:
+        result = await session.list_tools()
+
+    tools = {tool.name: tool for tool in result.tools}
+    assert set(tools) == READ_TOOLS
+    for tool in tools.values():
+        assert tool.input_schema["type"] == "object"
+        assert tool.output_schema is not None
+        assert tool.output_schema["type"] == "object"
+        assert tool.annotations is not None
+        assert tool.annotations.read_only_hint is True
+        assert tool.annotations.destructive_hint is False
+
+    assert tools["wiki_search"].input_schema["required"] == ["query"]
+    assert tools["source_get_page"].input_schema["required"] == ["source_id", "page"]
+    assert tools["user_profile"].input_schema.get("required", []) == []
+    assert "username" not in tools["user_profile"].output_schema["properties"]
+    assert "token" not in tools["user_profile"].output_schema["properties"]
+
+
+async def test_mcp_reads_across_courses_but_filters_sensitive_pages(
+    app: Any, database: Database
+) -> None:
+    secret_source, _ = await seed_source(
+        database,
+        course="euler",
+        sensitivity="restricted",
+        title="Euler restricted answer key",
+        text="Secret graph answer key",
+    )
+    seed_wiki_page(
+        app,
+        course="ada",
+        page_type="concept",
+        slug="recursion",
+        title="Ada recursion",
+        body="Recursive functions call themselves.",
+    )
+    seed_wiki_page(
+        app,
+        course="euler",
+        page_type="concept",
+        slug="graphs",
+        title="Euler graphs",
+        body="Graph traversal and Euler cycles.",
+    )
+    hidden_by_sensitivity = seed_wiki_page(
+        app,
+        course="euler",
+        page_type="concept",
+        slug="private-graph",
+        title="Private Euler graph",
+        body="A restricted graph note.",
+        sensitivity="restricted",
+    )
+    hidden_by_evidence = seed_wiki_page(
+        app,
+        course="euler",
+        page_type="concept",
+        slug="answer-key",
+        title="Euler answer key",
+        body="Evidence from a restricted source.",
+        sources=[
+            {
+                "source_id": secret_source,
+                "page": 1,
+                "quote": "Secret graph answer key",
+                "bbox": [0.1, 0.1, 0.9, 0.2],
+            }
+        ],
+    )
+    await sync_wiki(app, database)
+
+    token = await issue_token(database, "ada")
+    async with mcp_session(app, "ada", token) as session:
+        root = await session.call_tool("wiki_index", {})
+        assert root.is_error is False
+        root_payload = cast(dict[str, Any], root.structured_content)
+        courses = {item["course"]: item for item in root_payload["root"]["courses"]}
+        assert courses["ada"]["page_count"] == 1
+        assert courses["euler"]["page_count"] == 1
+
+        course_index = await session.call_tool("wiki_index", {"course": "euler"})
+        assert course_index.is_error is False
+        course_payload = cast(dict[str, Any], course_index.structured_content)
+        assert [page["id"] for page in course_payload["course"]["pages"]] == [
+            "euler.concept.graphs"
+        ]
+
+        search = await session.call_tool("wiki_search", {"query": "graph"})
+        assert search.is_error is False
+        search_payload = cast(dict[str, Any], search.structured_content)
+        ids = {item["id"] for item in search_payload["items"]}
+        assert "euler.concept.graphs" in ids
+        assert hidden_by_sensitivity not in ids
+        assert hidden_by_evidence not in ids
+
+        visible = await session.call_tool("wiki_get", {"page_id": "euler.concept.graphs"})
+        assert visible.is_error is False
+        visible_payload = cast(dict[str, Any], visible.structured_content)
+        assert visible_payload["id"] == "euler.concept.graphs"
+
+        for page_id in (hidden_by_sensitivity, hidden_by_evidence):
+            hidden = await session.call_tool("wiki_get", {"page_id": page_id})
+            error = error_payload(hidden)
+            assert error["code"] == "mcp.not_found"
+
+        lint = await session.call_tool("wiki_lint", {"course": "euler"})
+        assert lint.is_error is False
+        lint_payload = cast(dict[str, Any], lint.structured_content)
+        finding_pages = {
+            finding["page_id"]
+            for finding in lint_payload["findings"]
+            if finding["page_id"] is not None
+        }
+        assert hidden_by_sensitivity not in finding_pages
+        assert hidden_by_evidence not in finding_pages
+
+
+async def test_mcp_source_search_and_page_reads_exclude_sensitive_sources(
+    app: Any, database: Database
+) -> None:
+    course_source, course_page = await seed_source(
+        database,
+        course="euler",
+        sensitivity="course",
+        title="Euler course slides",
+        text="Graph traversal and Euler cycles",
+    )
+    restricted_source, _restricted_page = await seed_source(
+        database,
+        course="euler",
+        sensitivity="restricted",
+        title="Euler restricted slides",
+        text="Secret graph answer key",
+    )
+    await seed_source(
+        database,
+        course="ada",
+        sensitivity="course",
+        title="Ada course slides",
+        text="Recursive function invariants",
+    )
+
+    token = await issue_token(database, "ada")
+    async with mcp_session(app, "ada", token) as session:
+        search = await session.call_tool("source_search", {"query": "graph"})
+        assert search.is_error is False
+        search_payload = cast(dict[str, Any], search.structured_content)
+        source_ids = {item["source_id"] for item in search_payload["items"]}
+        assert course_source in source_ids
+        assert restricted_source not in source_ids
+
+        secret = await session.call_tool("source_search", {"query": "secret"})
+        assert secret.is_error is False
+        assert cast(dict[str, Any], secret.structured_content)["items"] == []
+
+        page = await session.call_tool("source_get_page", {"source_id": course_source, "page": 1})
+        assert page.is_error is False
+        page_payload = cast(dict[str, Any], page.structured_content)
+        assert page_payload["page"]["id"] == course_page
+        assert page_payload["citation_anchor"].startswith(f"/sources/{course_source}?page=1")
+        assert page_payload["page"]["chunks"][0]["bbox"] == [0.1, 0.1, 0.9, 0.2]
+
+        hidden = await session.call_tool(
+            "source_get_page", {"source_id": restricted_source, "page": 1}
+        )
+        error = error_payload(hidden)
+        assert error["code"] == "mcp.not_found"
+        assert error["details"] == {
+            "source_id": restricted_source,
+            "page": 1,
+        }
+
+        unknown_page = await session.call_tool(
+            "source_get_page", {"source_id": course_source, "page": 2}
+        )
+        assert error_payload(unknown_page)["code"] == "mcp.not_found"
+
+
+async def test_mcp_errors_have_stable_structured_shapes(
+    app: Any, database: Database, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    token = await issue_token(database, "ada")
+    async with mcp_session(app, "ada", token) as session:
+        validation = await session.call_tool(
+            "source_get_page", {"source_id": "not-a-uuid", "page": 0}
+        )
+        validation_error = error_payload(validation)
+        assert validation_error["code"] == "mcp.validation_error"
+        assert validation_error["message"] == "The tool arguments are invalid."
+        assert validation_error["details"]["errors"]
+
+        blank = await session.call_tool("wiki_search", {"query": "   "})
+        blank_error = error_payload(blank)
+        assert blank_error["code"] == "mcp.validation_error"
+        assert blank_error["details"]["errors"][0]["loc"] == ["query"]
+
+        missing = await session.call_tool("wiki_get", {"page_id": "ada.concept.missing"})
+        missing_error = error_payload(missing)
+        assert missing_error["code"] == "mcp.not_found"
+        assert missing_error["details"] == {"page_id": "ada.concept.missing"}
+
+        unsupported = await session.call_tool("quiz_generate", {})
+        unsupported_error = error_payload(unsupported)
+        assert unsupported_error["code"] == "mcp.unsupported_tool"
+        assert unsupported_error["details"] == {"tool": "quiz_generate"}
+
+        async def fail(_arguments: Any) -> Any:
+            raise RuntimeError("simulated failure")
+
+        monkeypatch.setattr(app.state.mcp.tools, "_user_profile", fail)
+        internal = await session.call_tool("user_profile", {})
+        internal_error = error_payload(internal)
+        assert internal_error["code"] == "mcp.internal_error"
+        assert internal_error["message"] == "The MCP tool failed."
+
+
+async def test_user_profile_returns_only_the_account_language(app: Any, database: Database) -> None:
+    token = await issue_token(database, "atlas")
+    async with database.session() as session:
+        user = await session.scalar(select(User).order_by(User.id).limit(1))
+        assert user is not None
+        user.language = "fr"
+        await session.commit()
+
+    async with mcp_session(app, "atlas", token) as session:
+        profile = await session.call_tool("user_profile", {})
+        assert profile.is_error is False
+        assert profile.structured_content == {"language": "fr"}
+
+        listing = await session.call_tool("wiki_index", {})
+        assert listing.is_error is False
+
+
+async def test_mcp_http_auth_does_not_accept_the_browser_session(client: Any, login: Any) -> None:
+    response = await login(client)
+    assert response.status_code == 200
+    assert client.cookies.get("atlas_session")
+
+    rejected = await client.post(
+        "/mcp/ada",
+        json={"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}},
+    )
+    assert rejected.status_code == 401
+    assert rejected.json()["error"]["code"] == "mcp.unauthorized"
