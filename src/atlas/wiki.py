@@ -1485,6 +1485,46 @@ class WikiService:
                 )
         return published
 
+    @staticmethod
+    def _patched_draft(
+        page: WikiPageRecord,
+        *,
+        title: str | None,
+        body: str | None,
+        tags: list[str] | None,
+        concepts: list[str] | None,
+        sources: list[dict[str, Any]] | None = None,
+        origin: str | None = None,
+        ai_generated: bool | None = None,
+        exam_critical: bool | None = None,
+    ) -> WikiPageRecord:
+        frontmatter = dict(page.frontmatter)
+        if title is not None:
+            frontmatter["title"] = title.strip()
+        if tags is not None:
+            frontmatter["tags"] = tags
+        if concepts is not None:
+            frontmatter["concepts"] = concepts
+        if sources is not None:
+            frontmatter["sources"] = sources
+        if origin is not None:
+            frontmatter["origin"] = origin
+        if ai_generated is not None:
+            frontmatter["ai_generated"] = ai_generated
+        if exam_critical is True:
+            frontmatter["exam_critical"] = True
+        elif exam_critical is False:
+            frontmatter.pop("exam_critical", None)
+        frontmatter["updated_at"] = isoformat(utcnow())
+        return replace(
+            page,
+            title=str(frontmatter["title"]),
+            body=(body.strip() if body is not None else page.body),
+            origin=str(frontmatter["origin"]),
+            ai_generated=bool(frontmatter["ai_generated"]),
+            frontmatter=frontmatter,
+        )
+
     async def update_page(
         self,
         session: AsyncSession,
@@ -1503,19 +1543,12 @@ class WikiService:
             if not is_editable_page(page):
                 raise WikiNotEditable(page.id)
 
-            frontmatter = dict(page.frontmatter)
-            if title is not None:
-                frontmatter["title"] = title.strip()
-            if tags is not None:
-                frontmatter["tags"] = tags
-            if concepts is not None:
-                frontmatter["concepts"] = concepts
-            frontmatter["updated_at"] = isoformat(utcnow())
-            updated = replace(
+            updated = self._patched_draft(
                 page,
-                title=str(frontmatter["title"]),
-                body=(body.strip() if body is not None else page.body),
-                frontmatter=frontmatter,
+                title=title,
+                body=body,
+                tags=tags,
+                concepts=concepts,
             )
             report, commit = await self._persist(session, updated, actor=actor, action="update")
             return updated, report, commit
@@ -1544,32 +1577,16 @@ class WikiService:
             if page.type == "source":
                 raise WikiNotEditable(page.id)
 
-            frontmatter = dict(page.frontmatter)
-            if title is not None:
-                frontmatter["title"] = title.strip()
-            if tags is not None:
-                frontmatter["tags"] = tags
-            if concepts is not None:
-                frontmatter["concepts"] = concepts
-            if sources is not None:
-                frontmatter["sources"] = sources
-            if origin is not None:
-                frontmatter["origin"] = origin
-            if ai_generated is not None:
-                frontmatter["ai_generated"] = ai_generated
-            if exam_critical is True:
-                frontmatter["exam_critical"] = True
-            elif exam_critical is False:
-                frontmatter.pop("exam_critical", None)
-            frontmatter["updated_at"] = isoformat(utcnow())
-
-            updated = replace(
+            updated = self._patched_draft(
                 page,
-                title=str(frontmatter["title"]),
-                body=(body.strip() if body is not None else page.body),
-                origin=str(frontmatter["origin"]),
-                ai_generated=bool(frontmatter["ai_generated"]),
-                frontmatter=frontmatter,
+                title=title,
+                body=body,
+                tags=tags,
+                concepts=concepts,
+                sources=sources,
+                origin=origin,
+                ai_generated=ai_generated,
+                exam_critical=exam_critical,
             )
             report, commit = await self._persist(session, updated, actor=actor, action="update")
             return updated, report, commit

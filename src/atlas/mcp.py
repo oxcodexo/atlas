@@ -1550,12 +1550,20 @@ class MCPTools:
                         "page_id": page.id,
                     },
                 )
-            _require_page_write(scope, page, action="wiki_apply")
-            if page.status != "draft":
+            if arguments.type is not None and arguments.type != page.type:
                 raise MCPToolError(
-                    "mcp.conflict",
-                    "Only draft pages can be updated through MCP; use wiki_propose.",
-                    details={"page_id": page.id, "status": page.status},
+                    "mcp.validation_error",
+                    "type cannot be changed when updating a page.",
+                    details={
+                        "errors": [
+                            {
+                                "loc": ["type"],
+                                "msg": "must match the page type",
+                                "type": "value_error",
+                            }
+                        ],
+                        "page_id": page.id,
+                    },
                 )
             updates = {
                 "title": arguments.title,
@@ -1583,6 +1591,13 @@ class MCPTools:
                 )
             async with self.app.state.db.session() as session:
                 await self._guard_page_write(session, page, scope=scope)
+                _require_page_write(scope, page, action="wiki_apply")
+                if page.status != "draft":
+                    raise MCPToolError(
+                        "mcp.conflict",
+                        "Only draft pages can be updated through MCP; use wiki_propose.",
+                        details={"page_id": page.id, "status": page.status},
+                    )
                 await self._guard_evidence_sources(session, sources, scope=scope)
                 updated, _lint, commit = await wiki.update_draft_page(
                     session,
@@ -1618,7 +1633,10 @@ class MCPTools:
                 page=self._apply_page(updated),
             )
 
-        if arguments.course is None or arguments.type is None or arguments.title is None:
+        course = arguments.course
+        if course is None and scope in COURSE_CODES:
+            course = cast(Course, scope)
+        if course is None or arguments.type is None or arguments.title is None:
             raise MCPToolError(
                 "mcp.validation_error",
                 "course, type, and title are required when page_id is not supplied.",
@@ -1630,7 +1648,7 @@ class MCPTools:
                             "type": "missing",
                         }
                         for field, value in (
-                            ("course", arguments.course),
+                            ("course", course),
                             ("type", arguments.type),
                             ("title", arguments.title),
                         )
@@ -1638,13 +1656,13 @@ class MCPTools:
                     ]
                 },
             )
-        _require_create_write(scope, arguments.course, arguments.type)
+        _require_create_write(scope, course, arguments.type)
         async with self.app.state.db.session() as session:
             await self._guard_evidence_sources(session, sources, scope=scope)
             page, _lint, commit = await wiki.create_draft_page(
                 session,
                 actor=scope,
-                course=arguments.course,
+                course=course,
                 page_type=arguments.type,
                 title=arguments.title,
                 body=arguments.body or "",
@@ -1784,6 +1802,8 @@ class MCPTools:
                 )
             raw_course = arguments.course or proposal.get("course")
             course = str(raw_course) if isinstance(raw_course, str) else None
+            if course is None and scope in COURSE_CODES:
+                course = scope
             if course is None:
                 raise MCPToolError(
                     "mcp.validation_error",

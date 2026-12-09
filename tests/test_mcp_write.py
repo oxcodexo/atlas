@@ -33,7 +33,6 @@ async def test_wiki_apply_creates_and_updates_a_draft_with_git_history_and_audit
             session,
             "wiki_apply",
             {
-                "course": "ada",
                 "type": "concept",
                 "title": "Agent recursion",
                 "body": "Recursion needs a base case.",
@@ -401,7 +400,6 @@ async def test_review_submit_creates_a_tiered_item_and_review_status_respects_sc
                 "target_id": "ada-quiz-1",
                 "tier": "exam-critical",
                 "title": "Exam question on recursion",
-                "course": "ada",
                 "reason": "Check the answer key.",
                 "proposal": {"question": "What stops a recursive function?"},
             },
@@ -581,6 +579,15 @@ async def test_mcp_write_errors_have_stable_shapes(app: Any, database: Database)
         body="Approved body.",
         status="approved",
     )
+    draft = seed_wiki_page(
+        app,
+        course="ada",
+        page_type="concept",
+        slug="error-draft",
+        title="Error draft",
+        body="Draft body.",
+        status="draft",
+    )
     await sync_wiki(app, database)
     token = await issue_token(database, "ada")
 
@@ -614,6 +621,14 @@ async def test_mcp_write_errors_have_stable_shapes(app: Any, database: Database)
         )
         assert error_payload(unknown_update)["code"] == "mcp.not_found"
 
+        type_change = await session.call_tool(
+            "wiki_apply",
+            {"page_id": draft, "type": "synthesis", "body": "Type change."},
+        )
+        type_change_error = error_payload(type_change)
+        assert type_change_error["code"] == "mcp.validation_error"
+        assert type_change_error["details"]["errors"][0]["loc"] == ["type"]
+
         no_change = await session.call_tool(
             "wiki_propose",
             {"page_id": approved},
@@ -627,18 +642,6 @@ async def test_mcp_write_errors_have_stable_shapes(app: Any, database: Database)
             {"kind": "wiki_page", "target_id": "ada.concept.missing"},
         )
         assert error_payload(unknown_submit)["code"] == "mcp.not_found"
-
-        missing_course = await session.call_tool(
-            "review_submit",
-            {
-                "kind": "quiz_item",
-                "target_id": "ada-quiz-missing-course",
-                "title": "Quiz",
-            },
-        )
-        missing_course_error = error_payload(missing_course)
-        assert missing_course_error["code"] == "mcp.validation_error"
-        assert missing_course_error["details"]["errors"][0]["loc"] == ["course"]
 
         first = await call_tool(
             session,
@@ -665,6 +668,45 @@ async def test_mcp_write_errors_have_stable_shapes(app: Any, database: Database)
         duplicate_error = error_payload(duplicate)
         assert duplicate_error["code"] == "mcp.conflict"
         assert duplicate_error["details"]["kind"] == "quiz_item"
+
+
+async def test_mcp_writes_refuse_sensitive_pages(app: Any, database: Database) -> None:
+    page_id = seed_wiki_page(
+        app,
+        course="ada",
+        page_type="concept",
+        slug="local-only-write-target",
+        title="Local-only write target",
+        body="Local-only body.",
+        status="approved",
+        sensitivity="personal",
+    )
+    await sync_wiki(app, database)
+    token = await issue_token(database, "ada")
+
+    async with mcp_session(app, "ada", token) as session:
+        attempts = [
+            ("wiki_apply", {"page_id": page_id, "body": "A silent overwrite."}),
+            ("wiki_propose", {"page_id": page_id, "body": "A silent proposal."}),
+            ("review_submit", {"kind": "wiki_page", "target_id": page_id}),
+        ]
+        for tool, arguments in attempts:
+            result = await session.call_tool(tool, arguments)
+            error = error_payload(result)
+            assert error["code"] == "mcp.sensitivity_blocked"
+            assert error["details"]["sensitivity"] == "personal"
+            assert error["details"]["page_id"] == page_id
+
+    async with database.session() as db:
+        audits = list(
+            await db.scalars(
+                select(AuditLog).where(
+                    AuditLog.action == "sensitivity.blocked",
+                    AuditLog.target_id == page_id,
+                )
+            )
+        )
+    assert len(audits) == len(attempts)
 
 
 async def test_wiki_apply_rejects_an_approved_page_instead_of_overwriting_it(
