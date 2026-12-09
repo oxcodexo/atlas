@@ -61,6 +61,7 @@ COLLECTIONS = {
 ORIGINS = ("official", "external", "student", "ai", "mixed")
 STATUSES = ("draft", "approved", "deprecated")
 EVIDENCE_TYPES = ("concept", "source", "synthesis", "report")
+OFFICIAL_SOURCE_KINDS = ("slides", "td", "exam", "external")
 PAGE_ID_RE = re.compile(
     r"^(?P<course>[a-z]+)\.(?P<type>concept|source|synthesis|report|note)\."
     r"(?P<slug>[a-z0-9][a-z0-9-]*)$"
@@ -386,11 +387,15 @@ def apply_proposal(page: WikiPageRecord, proposal: dict[str, Any]) -> WikiPageRe
 
 
 def is_editable_page(page: WikiPageRecord) -> bool:
+    if page.status != "draft":
+        return False
+    if page.type == "note" and page.origin == "student" and not page.ai_generated:
+        return True
+    drafting = page.frontmatter.get("drafting")
     return (
-        page.status == "draft"
-        and page.type == "note"
-        and page.origin == "student"
-        and not page.ai_generated
+        page.type in EVIDENCE_TYPES
+        and isinstance(drafting, dict)
+        and drafting.get("status") == "failed"
     )
 
 

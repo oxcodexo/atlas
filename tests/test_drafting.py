@@ -179,9 +179,76 @@ async def test_explicit_request_language_overrides_detection(
         headers=headers,
     )
     assert response.status_code == 201, response.text
-    assert response.json()["language"] == "en"
+    body = response.json()
+    assert body["language"] == "en"
+    assert "Une fonction récursive s'appelle elle-même." in body["page"]["body"]
     prompt = fake_upstream.drafting_requests[-1]["messages"][-1]["content"]
     assert "English" in prompt
+
+
+async def test_accentless_french_signal_words_detect_the_request_language(
+    client: httpx.AsyncClient,
+    login,
+    app,
+    database: Database,
+    fake_upstream,
+) -> None:
+    headers = await authenticate(client, login)
+    await publish_source(app, database)
+    fake_upstream.drafting_content = drafting_body()
+
+    response = await client.post(
+        "/api/wiki/concepts/draft",
+        json={"course": "ada", "topic": "une fonction"},
+        headers=headers,
+    )
+    assert response.status_code == 201, response.text
+    assert response.json()["language"] == "fr"
+    assert response.json()["language_source"] == "request"
+
+
+async def test_an_ambiguous_english_name_falls_back_to_the_ui_language(
+    client: httpx.AsyncClient,
+    login,
+    app,
+    database: Database,
+    fake_upstream,
+) -> None:
+    headers = await authenticate(client, login)
+    await publish_source(
+        app,
+        database,
+        title="De Morgan slides",
+        text="De Morgan's laws describe set complement.",
+    )
+    fake_upstream.drafting_content = drafting_body(title="De Morgan's laws")
+
+    response = await client.post(
+        "/api/wiki/concepts/draft",
+        json={"course": "ada", "topic": "De Morgan's laws"},
+        headers=headers,
+    )
+    assert response.status_code == 201, response.text
+    assert response.json()["language"] == "en"
+    assert response.json()["language_source"] == "ui"
+
+
+async def test_drafting_without_approved_evidence_is_refused_before_the_router(
+    client: httpx.AsyncClient,
+    login,
+    fake_upstream,
+) -> None:
+    headers = await authenticate(client, login)
+
+    response = await client.post(
+        "/api/wiki/concepts/draft",
+        json={"course": "ada", "topic": "Récursion"},
+        headers=headers,
+    )
+    assert response.status_code == 409, response.text
+    error = response.json()["error"]
+    assert error["code"] == "drafting.evidence_unavailable"
+    assert fake_upstream.drafting_requests == []
 
 
 async def test_uncited_or_invented_citations_are_rejected_before_review(
@@ -198,7 +265,7 @@ async def test_uncited_or_invented_citations_are_rejected_before_review(
         fake_upstream.drafting_mode = mode
         response = await client.post(
             "/api/wiki/concepts/draft",
-            json={"course": "ada", "topic": f"Récursion {mode}"},
+            json={"course": "ada", "topic": "Récursion"},
             headers=headers,
         )
         assert response.status_code == 422, response.text
@@ -240,12 +307,21 @@ async def test_router_failure_saves_a_retryable_draft_and_reports_a_clear_error(
     assert saved["status"] == "draft"
     assert saved["ai_generated"] is True
     assert saved["sources"] == []
-    assert "could not be generated" in saved["body"]
+    assert "n'a pas encore pu être généré" in saved["body"]
     assert saved["frontmatter"]["drafting"]["status"] == "failed"
+    assert saved["frontmatter"]["drafting"]["language"] == "fr"
     assert saved["frontmatter"]["drafting"]["error_code"] == "drafting.router_error"
 
     review = (await client.get("/api/review/items", params={"status": "pending"})).json()["items"]
     assert review == []
+
+    edited = await client.put(
+        f"/api/wiki/pages/{page_id}",
+        json={"body": "A student revision of the saved request."},
+        headers=headers,
+    )
+    assert edited.status_code == 200, edited.text
+    assert edited.json()["page"]["body"] == "A student revision of the saved request."
 
     fake_upstream.drafting_status = 200
     fake_upstream.drafting_content = drafting_body()
@@ -286,6 +362,43 @@ async def test_an_uncited_ai_concept_cannot_be_approved(
     assert (await client.get(f"/api/wiki/pages/{page.id}")).json()["page"]["status"] == "draft"
 
 
+async def test_an_ai_concept_with_invalid_evidence_cannot_be_approved(
+    client: httpx.AsyncClient,
+    login,
+    app,
+    database: Database,
+) -> None:
+    headers = await authenticate(client, login)
+    source, _source_page_id = await publish_source(app, database)
+    async with app.state.db.session() as session:
+        page, _lint, _commit = await app.state.wiki.create_draft_page(
+            session,
+            actor="atlas",
+            course="ada",
+            page_type="concept",
+            title="Invalidly cited recursion",
+            body="A recursive function calls itself.",
+            origin="official",
+            ai_generated=True,
+            sources=[
+                {
+                    "source_id": str(source.id),
+                    "page": 1,
+                    "quote": "This quote is not on the source page.",
+                    "bbox": [0.0, 0.0, 1.0, 1.0],
+                }
+            ],
+        )
+
+    blocked = await client.post(f"/api/wiki/pages/{page.id}/approve", headers=headers)
+    assert blocked.status_code == 409, blocked.text
+    error = blocked.json()["error"]
+    assert error["code"] == "review.evidence_required"
+    assert error["details"]["satisfied"] is False
+    assert error["details"]["clean"] == 0
+    assert error["details"]["block_reason"] == "review.evidence.invalid"
+
+
 async def test_exam_critical_drafts_enter_the_exam_critical_tier(
     client: httpx.AsyncClient,
     login,
@@ -308,6 +421,28 @@ async def test_exam_critical_drafts_enter_the_exam_critical_tier(
     assert body["review_item"]["tier"] == "exam-critical"
     assert body["review_item"]["evidence"]["required"] is True
     assert body["review_item"]["evidence"]["satisfied"] is True
+
+
+async def test_exam_critical_drafting_requires_official_or_external_evidence(
+    client: httpx.AsyncClient,
+    login,
+    app,
+    database: Database,
+    fake_upstream,
+) -> None:
+    headers = await authenticate(client, login)
+    await publish_source(app, database, kind="notes", title="Student notes")
+
+    response = await client.post(
+        "/api/wiki/concepts/draft",
+        json={"course": "ada", "topic": "Récursion", "exam_critical": True},
+        headers=headers,
+    )
+    assert response.status_code == 409, response.text
+    error = response.json()["error"]
+    assert error["code"] == "drafting.evidence_unavailable"
+    assert error["details"]["requires_official"] is True
+    assert fake_upstream.drafting_requests == []
 
 
 async def test_approval_commits_the_draft_and_updates_the_canonical_index(
@@ -358,6 +493,9 @@ async def test_approval_commits_the_draft_and_updates_the_canonical_index(
     history = (await client.get(f"/api/wiki/pages/{page_id}/history")).json()["items"]
     assert history[0]["action"] == "approve"
 
+    approved_index = (app.state.settings.wiki_dir / "ada" / "index.md").read_text(encoding="utf-8")
+    assert page["title"] in approved_index
+
 
 async def test_rejection_keeps_the_draft_out_of_canonical_retrieval(
     client: httpx.AsyncClient,
@@ -372,7 +510,7 @@ async def test_rejection_keeps_the_draft_out_of_canonical_retrieval(
 
     created = await client.post(
         "/api/wiki/concepts/draft",
-        json={"course": "ada", "topic": "Récursion rejetée"},
+        json={"course": "ada", "topic": "Récursion"},
         headers=headers,
     )
     assert created.status_code == 201, created.text

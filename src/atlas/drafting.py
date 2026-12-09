@@ -21,10 +21,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from atlas.config import Settings
 from atlas.evidence import EvidenceRecord, EvidenceResolver, ResolvedEvidence
-from atlas.language import DEFAULT_LANGUAGE, UserLanguage
+from atlas.language import LanguageSource, UserLanguage
 from atlas.models import WikiEvidence, WikiPage, utcnow
 from atlas.review import ReviewService
 from atlas.wiki import (
+    OFFICIAL_SOURCE_KINDS,
+    PAGE_ID_RE,
     WikiError,
     WikiPageRecord,
     WikiService,
@@ -35,6 +37,33 @@ from atlas.wiki import (
 logger = logging.getLogger("atlas.drafting")
 
 DRAFT_SCHEMA_NAME = "atlas_concept_draft"
+MAX_EVIDENCE_PER_SOURCE_PAGE = 2
+ROUTER_FAILURE_CODES = {
+    "drafting.router_timeout",
+    "drafting.router_unreachable",
+    "drafting.router_auth_failed",
+    "drafting.router_error",
+}
+FAILED_DRAFT_BODY: dict[UserLanguage, str] = {
+    "en": (
+        "The concept draft could not be generated yet. The request is saved so it "
+        "can be retried without losing the topic."
+    ),
+    "fr": (
+        "Le brouillon de concept n'a pas encore pu être généré. La demande est "
+        "enregistrée afin de pouvoir réessayer sans perdre le sujet."
+    ),
+}
+FAILED_DRAFT_FOOTER: dict[UserLanguage, str] = {
+    "en": (
+        "This page has no evidence and cannot be approved until a new draft is "
+        "generated from approved source material."
+    ),
+    "fr": (
+        "Cette page n'a aucune preuve et ne peut pas être approuvée tant qu'un "
+        "nouveau brouillon n'est pas généré à partir de sources approuvées."
+    ),
+}
 LANGUAGE_NAMES: dict[UserLanguage, str] = {"en": "English", "fr": "French"}
 FRENCH_ACCENTS = re.compile(r"[àâçéèêëîïôûùüÿœæ]", re.IGNORECASE)
 FRENCH_WORDS = {
@@ -60,6 +89,7 @@ FRENCH_WORDS = {
     "pour",
     "que",
     "qui",
+    "recursive",
     "récursion",
     "récursive",
     "sur",
@@ -135,7 +165,7 @@ class ConceptDraft:
     commit: str | None
     review_item: dict[str, Any]
     language: UserLanguage
-    language_source: str
+    language_source: LanguageSource
     evidence: list[ResolvedEvidence]
 
 
@@ -152,9 +182,11 @@ def detect_language(text: str) -> UserLanguage | None:
     if FRENCH_ACCENTS.search(folded):
         return "fr"
     words = set(re.findall(r"[a-zà-ÿ]+", folded))
-    if words & FRENCH_WORDS:
+    french_score = len(words & FRENCH_WORDS)
+    english_score = len(words & ENGLISH_WORDS)
+    if french_score >= 2 and french_score > english_score:
         return "fr"
-    if words & ENGLISH_WORDS:
+    if english_score > french_score:
         return "en"
     return None
 
@@ -163,7 +195,7 @@ def resolve_request_language(
     text: str,
     requested: UserLanguage | None,
     ui_language: UserLanguage,
-) -> tuple[UserLanguage, str]:
+) -> tuple[UserLanguage, LanguageSource]:
     if requested is not None:
         return requested, "request"
     detected = detect_language(text)
@@ -211,13 +243,22 @@ class DraftingService:
             requested_language,
             ui_language,
         )
-        evidence = await self._retrieve_evidence(session, course, clean_topic)
+        evidence = await self._retrieve_evidence(
+            session,
+            course,
+            clean_topic,
+            require_official=exam_critical,
+        )
         if not evidence:
             raise DraftingError(
                 "drafting.evidence_unavailable",
                 "No approved source evidence is available for that course topic.",
                 status_code=409,
-                details={"course": course, "topic": clean_topic},
+                details={
+                    "course": course,
+                    "topic": clean_topic,
+                    "requires_official": exam_critical,
+                },
             )
 
         evidence_by_id = {f"E{index}": item for index, item in enumerate(evidence, start=1)}
@@ -225,7 +266,7 @@ class DraftingService:
             content = await self._generate(clean_topic, course, language, evidence_by_id)
             title, claims, concepts, tags = self._parse_draft(content, evidence_by_id)
         except DraftingError as exc:
-            if exc.code.startswith("drafting.citations"):
+            if exc.code not in ROUTER_FAILURE_CODES:
                 raise
             logger.warning(
                 "concept draft failed course=%s code=%s topic=%r",
@@ -241,6 +282,7 @@ class DraftingService:
                 language=language,
                 language_source=language_source,
                 error=exc,
+                exam_critical=exam_critical,
             )
             exc.details = {
                 **exc.details,
@@ -311,6 +353,8 @@ class DraftingService:
         session: AsyncSession,
         course: str,
         topic: str,
+        *,
+        require_official: bool = False,
     ) -> list[ResolvedEvidence]:
         pages = await self._candidate_source_pages(session, course, topic)
         resolver = EvidenceResolver(session, public_base_url=self.settings.public_base_url)
@@ -343,11 +387,15 @@ class DraftingService:
                     or not item.quote.strip()
                     or item.source.status != "ready"
                     or item.source.sensitivity != "course"
+                    or (require_official and item.source.kind not in OFFICIAL_SOURCE_KINDS)
                 ):
                     continue
                 evidence.append(item)
                 accepted += 1
-                if len(evidence) >= self.settings.drafting_max_evidence or accepted >= 2:
+                if (
+                    len(evidence) >= self.settings.drafting_max_evidence
+                    or accepted >= MAX_EVIDENCE_PER_SOURCE_PAGE
+                ):
                     break
             if len(evidence) >= self.settings.drafting_max_evidence:
                 break
@@ -364,39 +412,28 @@ class DraftingService:
             WikiPage.type == "source",
             WikiPage.status == "approved",
         )
-        matched: list[WikiPage] = []
         term = topic.strip()
-        if term:
-            french_query = func.websearch_to_tsquery("french", term)
-            english_query = func.websearch_to_tsquery("english", term)
-            rank = func.greatest(
-                func.ts_rank_cd(WikiPage.tsv_french, french_query),
-                func.ts_rank_cd(WikiPage.tsv_english, english_query),
-            )
-            matched = list(
-                await session.scalars(
-                    base.where(
-                        or_(
-                            WikiPage.tsv_french.op("@@")(french_query),
-                            WikiPage.tsv_english.op("@@")(english_query),
-                            WikiPage.title.ilike(f"%{term}%"),
-                        )
-                    )
-                    .order_by(rank.desc(), WikiPage.updated_at.desc(), WikiPage.id)
-                    .limit(6)
-                )
-            )
-        latest = list(
-            await session.scalars(base.order_by(WikiPage.updated_at.desc(), WikiPage.id).limit(6))
+        if not term:
+            return []
+        french_query = func.websearch_to_tsquery("french", term)
+        english_query = func.websearch_to_tsquery("english", term)
+        rank = func.greatest(
+            func.ts_rank_cd(WikiPage.tsv_french, french_query),
+            func.ts_rank_cd(WikiPage.tsv_english, english_query),
         )
-        seen: set[str] = set()
-        candidates: list[WikiPage] = []
-        for page in [*matched, *latest]:
-            if page.id in seen:
-                continue
-            seen.add(page.id)
-            candidates.append(page)
-        return candidates
+        return list(
+            await session.scalars(
+                base.where(
+                    or_(
+                        WikiPage.tsv_french.op("@@")(french_query),
+                        WikiPage.tsv_english.op("@@")(english_query),
+                        WikiPage.title.ilike(f"%{term}%"),
+                    )
+                )
+                .order_by(rank.desc(), WikiPage.updated_at.desc(), WikiPage.id)
+                .limit(6)
+            )
+        )
 
     async def _generate(
         self,
@@ -694,7 +731,13 @@ class DraftingService:
     def _normalize_concepts(concepts: list[str], course: str, fallback: str) -> list[str]:
         normalized: list[str] = []
         for concept in concepts:
-            if re.fullmatch(r"[a-z]+\.(concept|synthesis|report|note)\.[a-z0-9-]+", concept):
+            match = PAGE_ID_RE.fullmatch(concept)
+            if match is not None and match.group("type") in (
+                "concept",
+                "synthesis",
+                "report",
+                "note",
+            ):
                 normalized.append(concept)
             else:
                 normalized.append(f"{course}.concept.{slugify(concept)}")
@@ -715,16 +758,15 @@ class DraftingService:
         course: str,
         topic: str,
         language: UserLanguage,
-        language_source: str,
+        language_source: LanguageSource,
         error: DraftingError,
+        exam_critical: bool,
     ) -> WikiPageRecord:
         body = (
             f"# {topic}\n\n"
-            "The concept draft could not be generated yet. The request is saved so it "
-            "can be retried without losing the topic.\n\n"
+            f"{FAILED_DRAFT_BODY[language]}\n\n"
             f"> {error.message}\n\n"
-            "This page has no evidence and cannot be approved until a new draft is "
-            "generated from approved source material."
+            f"{FAILED_DRAFT_FOOTER[language]}"
         )
         page, _lint, _commit = await self.wiki.create_draft_page(
             session,
@@ -738,6 +780,7 @@ class DraftingService:
             sources=[],
             concepts=[f"{course}.concept.{slugify(topic)}"],
             tags=["ai", "draft"],
+            exam_critical=exam_critical,
             extra_frontmatter={
                 "drafting": {
                     "topic": topic,
@@ -772,10 +815,6 @@ class DraftingService:
         return text[:300] if text else "no detail"
 
 
-def ui_language_or_default(value: str | None) -> UserLanguage:
-    return cast(UserLanguage, value if value in ("en", "fr") else DEFAULT_LANGUAGE)
-
-
 __all__ = [
     "DRAFT_SCHEMA",
     "DRAFT_SCHEMA_NAME",
@@ -784,5 +823,4 @@ __all__ = [
     "DraftingService",
     "detect_language",
     "resolve_request_language",
-    "ui_language_or_default",
 ]

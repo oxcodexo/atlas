@@ -579,5 +579,6 @@
   "drafting.router_auth_failed": "9Router a refusé la clé API. Vérifiez ATLAS_ROUTER_API_KEY.",
   "drafting.router_error": "L'appel de rédaction a échoué. La demande de brouillon a été enregistrée ; réessayez lorsque le routeur est opérationnel.",
   "drafting.invalid_response": "Le modèle n'a pas renvoyé un JSON structuré valide. La demande de brouillon a été enregistrée ; réessayez avec un modèle compatible.",
-  "drafting.citations_invalid": "Le brouillon a été rejeté : chaque affirmation doit citer une preuve fournie."
+  "drafting.citations_invalid": "Le brouillon a été rejeté : chaque affirmation doit citer une preuve fournie.",
+  "review.evidence.invalid": "La preuve citée est résolue, mais sa citation ou sa zone de délimitation est invalide."
 }

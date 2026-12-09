@@ -34,7 +34,7 @@ async def latest_doctor(
     runner = DoctorRunner(
         request.app.state.settings,
         request.app.state.db,
-        http_transport=request.app.state.doctor_transport,
+        http_transport=request.app.state.router_transport,
     )
     return await runner.latest()
 
@@ -57,6 +57,6 @@ async def run_doctor(
     runner = DoctorRunner(
         request.app.state.settings,
         request.app.state.db,
-        http_transport=request.app.state.doctor_transport,
+        http_transport=request.app.state.router_transport,
     )
     return await runner.run()

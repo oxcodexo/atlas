@@ -822,6 +822,7 @@ export interface ReviewEvidenceSummary {
   requires_official: boolean;
   official_external: number;
   resolved: number;
+  clean: number;
   broken: number;
   total: number;
   block_reason: string | null;

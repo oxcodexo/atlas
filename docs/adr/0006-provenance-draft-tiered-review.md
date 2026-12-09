@@ -30,7 +30,8 @@ Review tiers:
   false`) and practice quiz items that pass validation. These keep provenance
   and an AI-generated badge where applicable.
 - **Normal review:** AI-written concept and synthesis pages, and pages whose
-  evidence is incomplete or ambiguous.
+  evidence is incomplete or ambiguous. AI-written concept, synthesis, and
+  report pages require at least one valid evidence record before approval.
 - **Exam-critical review:** exam simulations, items tied to exam-critical
   concepts, and pages explicitly marked exam-critical. These require human
   approval and at least one official or external evidence record; an AI page

@@ -106,7 +106,8 @@ decision, timestamp, and reason are recorded.
 **Tiered review** — Auto-approved source pages and validated practice quizzes;
 normal review for AI-written concept and synthesis pages; exam-critical review
 for exam simulations, pages marked `exam_critical` in frontmatter, and
-exam-critical claims. Exam-critical approval requires at least one official or
+exam-critical claims. AI-written knowledge pages require at least one valid
+evidence record; exam-critical approval requires at least one official or
 external evidence record.
 
 **Audit record** — An append-only row recording the actor, action, target,

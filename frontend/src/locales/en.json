@@ -579,5 +579,6 @@
   "drafting.router_auth_failed": "9Router rejected the API key. Check ATLAS_ROUTER_API_KEY.",
   "drafting.router_error": "The drafting call failed. The draft request was saved; retry when the router is healthy.",
   "drafting.invalid_response": "The model did not return valid structured JSON. The draft request was saved; retry with a compatible model.",
-  "drafting.citations_invalid": "The draft was rejected because every claim must cite supplied evidence."
+  "drafting.citations_invalid": "The draft was rejected because every claim must cite supplied evidence.",
+  "review.evidence.invalid": "The cited evidence resolves, but its quote or bounding box is invalid."
 }

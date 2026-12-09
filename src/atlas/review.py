@@ -25,6 +25,8 @@ from atlas.evidence import (
 )
 from atlas.models import AuditLog, ReviewItem, utcnow
 from atlas.wiki import (
+    EVIDENCE_TYPES,
+    OFFICIAL_SOURCE_KINDS,
     WikiConflict,
     WikiError,
     WikiNotFound,
@@ -46,6 +48,9 @@ WIKI_PROPOSAL_KEYS = {"title", "body", "tags", "concepts", "sources"}
 EVIDENCE_BLOCK_MESSAGES = {
     "review.evidence.missing": "No evidence records were supplied.",
     "review.evidence.broken": ("None of the supplied evidence records resolve to a source page."),
+    "review.evidence.invalid": (
+        "The cited evidence resolves, but its quote or bounding box is invalid."
+    ),
     "review.evidence.not_official": (
         "Evidence resolves, but none of it comes from an official course "
         "source or an external reference."
@@ -661,27 +666,27 @@ class ReviewService:
             1
             for item in resolved
             if item.resolved
+            and not item.issues
             and item.source is not None
-            and item.source.kind in ("slides", "td", "exam", "external")
+            and item.source.kind in OFFICIAL_SOURCE_KINDS
             and item.source.sensitivity == "course"
         )
         resolved_count = sum(1 for item in resolved if item.resolved)
+        clean_count = sum(1 for item in resolved if item.resolved and not item.issues)
         broken_count = len(resolved) - resolved_count
         page_exam_critical = page is not None and page.frontmatter.get("exam_critical") is True
-        generated_knowledge = (
-            page is not None
-            and page.ai_generated
-            and page.type in ("concept", "synthesis", "report")
-        )
+        generated_knowledge = page is not None and page.ai_generated and page.type in EVIDENCE_TYPES
         requires_official = row.tier == "exam-critical" or page_exam_critical
         required = requires_official or generated_knowledge
-        satisfied = official_external > 0 if requires_official else resolved_count > 0
+        satisfied = official_external > 0 if requires_official else clean_count > 0
         if not required or satisfied:
             block_reason = None
         elif not records:
             block_reason = "review.evidence.missing"
-        elif broken_count == len(records):
+        elif resolved_count == 0:
             block_reason = "review.evidence.broken"
+        elif not requires_official and clean_count == 0:
+            block_reason = "review.evidence.invalid"
         else:
             block_reason = "review.evidence.not_official"
 
@@ -691,6 +696,7 @@ class ReviewService:
             "requires_official": requires_official,
             "official_external": official_external,
             "resolved": resolved_count,
+            "clean": clean_count,
             "broken": broken_count,
             "total": len(records),
             "block_reason": block_reason,

@@ -46,7 +46,7 @@ def create_app(
         security = Security(app_settings)
         app.state.db = db
         app.state.security = security
-        app.state.doctor_transport = http_transport
+        app.state.router_transport = http_transport
         app.state.health_checker = HealthChecker(app_settings, db, http_transport=http_transport)
         app.state.wiki = WikiService(app_settings)
         app.state.embedding = EmbeddingService(app_settings, http_transport=http_transport)
