@@ -35,6 +35,7 @@ from atlas.models import (
 )
 from atlas.scopes import Course, SourceKind
 from atlas.search import RankingSignals, ranking_boost
+from atlas.sensitivity import COURSE_SENSITIVITY
 from atlas.serialization import source_summary
 
 logger = logging.getLogger("atlas.retrieval")
@@ -253,6 +254,7 @@ def fts_chunk_statement(
     kind: SourceKind | None,
     format_filter: SourceFormat | None,
     limit: int,
+    include_sensitive: bool = False,
 ) -> Any:
     french_query = func.websearch_to_tsquery("french", term)
     english_query = func.websearch_to_tsquery("english", term)
@@ -262,8 +264,10 @@ def fts_chunk_statement(
     english_rank = func.ts_rank_cd(Chunk.tsv_english, english_query)
     rank = func.greatest(french_rank, english_rank)
 
-    # Ticket 10 keeps personal and restricted sources out of shared search and
-    # embeddings; owner-local retrieval arrives with a later ticket.
+    # Agent-facing callers leave ``include_sensitive`` false. The authenticated
+    # owner search sets it true so personal and restricted material remains
+    # findable locally without ever entering the MCP surface. Sensitive chunks
+    # are never embedded, so this only affects the full-text ranking.
     statement = (
         select(
             Chunk,
@@ -283,10 +287,11 @@ def fts_chunk_statement(
         .join(Source, Source.id == Chunk.source_id)
         .where(
             Source.status == "ready",
-            Source.sensitivity == "course",
             or_(french_match, english_match),
         )
     )
+    if not include_sensitive:
+        statement = statement.where(Source.sensitivity == COURSE_SENSITIVITY)
     if course is not None:
         statement = statement.where(Source.course == course)
     if kind is not None:
@@ -358,7 +363,7 @@ def vector_chunk_statement(
         .where(
             ChunkEmbedding.model == model,
             Source.status == "ready",
-            Source.sensitivity == "course",
+            Source.sensitivity == COURSE_SENSITIVITY,
             distance <= max_distance,
         )
     )

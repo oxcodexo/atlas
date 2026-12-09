@@ -61,6 +61,13 @@ from atlas.retrieval import (
 )
 from atlas.scopes import COURSE_CODES, MCP_SCOPES, Course, SourceKind
 from atlas.search import reciprocal_rank_fusion
+from atlas.sensitivity import (
+    COURSE_SENSITIVITY,
+    SENSITIVE,
+    audit_blocked,
+    is_sensitive,
+    may_reach_agent,
+)
 from atlas.serialization import page_dict as source_page_dict
 from atlas.serialization import source_summary
 from atlas.wiki import (
@@ -77,7 +84,6 @@ from atlas.wiki import (
 
 logger = logging.getLogger("atlas.mcp")
 
-SENSITIVE = ("personal", "restricted")
 READ_ONLY_ANNOTATIONS = types.ToolAnnotations(
     read_only_hint=True,
     destructive_hint=False,
@@ -378,7 +384,10 @@ TOOL_DEFINITIONS = [
     types.Tool(
         name="wiki_get",
         title="Read a wiki page",
-        description="Read one wiki page with provenance and resolved evidence.",
+        description=(
+            "Read one wiki page with provenance and resolved evidence. "
+            "Local-only pages return mcp.sensitivity_blocked."
+        ),
         input_schema=WikiGetInput.model_json_schema(),
         output_schema=WikiGetOutput.model_json_schema(),
         annotations=READ_ONLY_ANNOTATIONS,
@@ -399,7 +408,7 @@ TOOL_DEFINITIONS = [
         title="Read a source page",
         description=(
             "Read one course source page, its blocks, bounding boxes, and chunks. "
-            "Personal and restricted sources are not readable."
+            "Personal and restricted sources return mcp.sensitivity_blocked."
         ),
         input_schema=SourceGetPageInput.model_json_schema(),
         output_schema=SourceGetPageOutput.model_json_schema(),
@@ -482,7 +491,7 @@ def _visible_wiki_clause() -> Any:
         ~exists(
             select(Source.id).where(
                 func.cast(Source.id, Text) == WikiPageRow.frontmatter["source_id"].astext,
-                Source.sensitivity != "course",
+                Source.sensitivity != COURSE_SENSITIVITY,
             )
         ),
         ~exists(
@@ -493,14 +502,14 @@ def _visible_wiki_clause() -> Any:
             )
             .where(
                 WikiEvidence.page_id == WikiPageRow.id,
-                Source.sensitivity != "course",
+                Source.sensitivity != COURSE_SENSITIVITY,
             )
         ),
     )
 
 
 async def _sensitive_source_ids(session: AsyncSession) -> set[str]:
-    rows = await session.scalars(select(Source.id).where(Source.sensitivity != "course"))
+    rows = await session.scalars(select(Source.id).where(Source.sensitivity != COURSE_SENSITIVITY))
     return {str(value) for value in rows}
 
 
@@ -531,7 +540,7 @@ def _referenced_source_ids(page: WikiPageRecord | WikiPageRow) -> set[str]:
 
 def _page_frontmatter_visible(page: WikiPageRecord | WikiPageRow, sensitive_ids: set[str]) -> bool:
     frontmatter = page.frontmatter or {}
-    if str(frontmatter.get("sensitivity") or "").lower() in SENSITIVE:
+    if is_sensitive(str(frontmatter.get("sensitivity") or "").lower()):
         return False
     return not (_referenced_source_ids(page) & sensitive_ids)
 
@@ -832,7 +841,27 @@ class MCPTools:
     async def _wiki_get(self, arguments: WikiGetInput) -> WikiGetOutput:
         wiki: WikiService = self.app.state.wiki
         page, links = await wiki.get_page(arguments.page_id)
+        declared_sensitivity = str((page.frontmatter or {}).get("sensitivity") or "").lower()
         async with self.app.state.db.session() as session:
+            if is_sensitive(declared_sensitivity):
+                await audit_blocked(
+                    session,
+                    actor="mcp",
+                    boundary="mcp",
+                    target_type="wiki_page",
+                    target_id=page.id,
+                    sensitivity=declared_sensitivity,
+                    page_id=page.id,
+                )
+                raise MCPToolError(
+                    "mcp.sensitivity_blocked",
+                    "The requested wiki page is local-only and cannot be read through MCP.",
+                    details={
+                        "boundary": "mcp",
+                        "sensitivity": declared_sensitivity,
+                        "page_id": page.id,
+                    },
+                )
             sensitive_ids = await _sensitive_source_ids(session)
             sensitive_pages = await _sensitive_evidence_pages(session, sensitive_ids)
             if page.id in sensitive_pages or not _page_frontmatter_visible(page, sensitive_ids):
@@ -995,11 +1024,32 @@ class MCPTools:
             ) from exc
         async with self.app.state.db.session() as session:
             source = await session.get(Source, source_id)
-            if source is None or source.sensitivity != "course":
+            if source is None:
                 raise MCPToolError(
                     "mcp.not_found",
                     "The requested source page was not found.",
                     details={"source_id": arguments.source_id, "page": arguments.page},
+                )
+            if not may_reach_agent(source.sensitivity):
+                await audit_blocked(
+                    session,
+                    actor="mcp",
+                    boundary="mcp",
+                    target_type="source",
+                    target_id=str(source.id),
+                    sensitivity=source.sensitivity,
+                    source_id=str(source.id),
+                    page=arguments.page,
+                )
+                raise MCPToolError(
+                    "mcp.sensitivity_blocked",
+                    "The requested source is local-only and cannot be read through MCP.",
+                    details={
+                        "boundary": "mcp",
+                        "sensitivity": source.sensitivity,
+                        "source_id": str(source.id),
+                        "page": arguments.page,
+                    },
                 )
             page = await session.scalar(
                 select(SourcePage).where(

@@ -19,6 +19,7 @@ from atlas.llamaparse import FallbackPage, LlamaParseClient
 from atlas.models import Chunk, Job, Source, SourcePage, utcnow
 from atlas.quality import assess_page
 from atlas.runtime_settings import IngestionRuntimeSettings
+from atlas.sensitivity import may_be_embedded, may_leave_machine, may_publish_to_agents
 from atlas.storage import SourceStorage
 from atlas.wiki import WikiService
 
@@ -153,7 +154,7 @@ class IngestionService:
         failed = [page.page_number for page in document.pages if page.quality_status == "failed"]
         if (
             not failed
-            or source.sensitivity != "course"
+            or not may_leave_machine(source.sensitivity)
             or not self.runtime_settings.llamaparse_fallback_enabled
             or not self.llamaparse.configured
         ):
@@ -165,6 +166,7 @@ class IngestionService:
                 failed,
                 filename=source.filename,
                 media_type=source.media_type,
+                sensitivity=source.sensitivity,
             )
         except Exception:
             logger.exception("llamaparse fallback failed", extra={"source_id": str(source.id)})
@@ -246,6 +248,9 @@ class IngestionService:
             return
         try:
             async with self.db.session() as session:
+                source = await session.get(Source, source_id)
+                if source is None or not may_be_embedded(source.sensitivity):
+                    return
                 try:
                     await self.embedding.index_source(session, source_id)
                 except Exception:
@@ -269,6 +274,9 @@ class IngestionService:
         # startup backfills any missing source page.
         try:
             async with self.db.session() as session:
+                source = await session.get(Source, source_id)
+                if source is None or not may_publish_to_agents(source.sensitivity):
+                    return
                 page = await self.wiki.publish_source(session, source_id)
                 if page is not None and self.embedding is not None:
                     try:

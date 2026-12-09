@@ -18,7 +18,7 @@ from sqlalchemy import select
 
 from atlas.db import Database
 from atlas.mcp_tokens import rotate_mcp_token
-from atlas.models import Chunk, McpToken, Source, SourcePage, User
+from atlas.models import AuditLog, Chunk, McpToken, Source, SourcePage, User
 from atlas.scopes import MCP_SCOPES
 from atlas.security import Security
 from atlas.wiki import WikiPageRecord, isoformat, page_id_for, page_path_for
@@ -395,10 +395,18 @@ async def test_mcp_reads_across_courses_but_filters_sensitive_pages(
         visible_payload = cast(dict[str, Any], visible.structured_content)
         assert visible_payload["id"] == "euler.concept.graphs"
 
-        for page_id in (hidden_by_sensitivity, hidden_by_evidence):
-            hidden = await session.call_tool("wiki_get", {"page_id": page_id})
-            error = error_payload(hidden)
-            assert error["code"] == "mcp.not_found"
+        filtered = await session.call_tool("wiki_get", {"page_id": hidden_by_sensitivity})
+        filtered_error = error_payload(filtered)
+        assert filtered_error["code"] == "mcp.sensitivity_blocked"
+        assert filtered_error["details"] == {
+            "boundary": "mcp",
+            "sensitivity": "personal",
+            "page_id": hidden_by_sensitivity,
+        }
+
+        hidden = await session.call_tool("wiki_get", {"page_id": hidden_by_evidence})
+        hidden_error = error_payload(hidden)
+        assert hidden_error["code"] == "mcp.not_found"
 
         lint = await session.call_tool("wiki_lint", {"course": "euler"})
         assert lint.is_error is False
@@ -410,6 +418,24 @@ async def test_mcp_reads_across_courses_but_filters_sensitive_pages(
         }
         assert hidden_by_sensitivity not in finding_pages
         assert hidden_by_evidence not in finding_pages
+
+    async with database.session() as db:
+        audit_rows = list(
+            await db.scalars(
+                select(AuditLog).where(
+                    AuditLog.action == "sensitivity.blocked",
+                    AuditLog.target_type == "wiki_page",
+                    AuditLog.target_id == hidden_by_sensitivity,
+                )
+            )
+        )
+    assert len(audit_rows) == 1
+    assert audit_rows[0].actor == "mcp"
+    assert audit_rows[0].details == {
+        "boundary": "mcp",
+        "sensitivity": "personal",
+        "page_id": hidden_by_sensitivity,
+    }
 
 
 async def test_mcp_source_search_and_page_reads_exclude_sensitive_sources(
@@ -473,8 +499,10 @@ async def test_mcp_source_search_and_page_reads_exclude_sensitive_sources(
             "source_get_page", {"source_id": restricted_source, "page": 1}
         )
         error = error_payload(hidden)
-        assert error["code"] == "mcp.not_found"
+        assert error["code"] == "mcp.sensitivity_blocked"
         assert error["details"] == {
+            "boundary": "mcp",
+            "sensitivity": "restricted",
             "source_id": restricted_source,
             "page": 1,
         }
@@ -482,12 +510,32 @@ async def test_mcp_source_search_and_page_reads_exclude_sensitive_sources(
         hidden_personal = await session.call_tool(
             "source_get_page", {"source_id": personal_source, "page": 1}
         )
-        assert error_payload(hidden_personal)["code"] == "mcp.not_found"
+        personal_error = error_payload(hidden_personal)
+        assert personal_error["code"] == "mcp.sensitivity_blocked"
+        assert personal_error["details"]["sensitivity"] == "personal"
 
         unknown_page = await session.call_tool(
             "source_get_page", {"source_id": course_source, "page": 2}
         )
         assert error_payload(unknown_page)["code"] == "mcp.not_found"
+
+    async with database.session() as db:
+        audit_rows = list(
+            await db.scalars(
+                select(AuditLog)
+                .where(
+                    AuditLog.action == "sensitivity.blocked",
+                    AuditLog.target_type == "source",
+                )
+                .order_by(AuditLog.target_id)
+            )
+        )
+    assert {row.target_id for row in audit_rows} == {restricted_source, personal_source}
+    for row in audit_rows:
+        assert row.actor == "mcp"
+        assert row.details["boundary"] == "mcp"
+        assert row.details["source_id"] == row.target_id
+        assert row.details["page"] == 1
 
 
 async def test_mcp_errors_have_stable_structured_shapes(

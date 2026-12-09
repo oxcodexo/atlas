@@ -15,6 +15,7 @@ import { TechnicalDetails } from "../components/TechnicalDetails";
 import { translateApiError } from "../errors";
 import { formatDate, formatNumber } from "../format";
 import {
+  SENSITIVITY_CLASS,
   SOURCE_STATUS_CLASS,
   blockKindLabel,
   courseDescription,
@@ -23,6 +24,7 @@ import {
   isSourceInFlight,
   jobStatusLabel,
   kindLabel,
+  sensitivityLabel,
   stageLabel,
   statusLabel,
 } from "../sources";
@@ -270,6 +272,12 @@ export function SourceViewerPage() {
             <span className="badge neutral" data-testid="viewer-source-format">
               {formatLabel(t, source.format)}
             </span>{" "}
+            <span
+              className={`badge ${SENSITIVITY_CLASS[source.sensitivity]}`}
+              data-testid="viewer-source-sensitivity"
+            >
+              {sensitivityLabel(t, source.sensitivity)}
+            </span>{" "}
             <span className={`badge ${SOURCE_STATUS_CLASS[source.status]}`}>
               {statusLabel(t, source.status)}
             </span>
@@ -309,6 +317,16 @@ export function SourceViewerPage() {
         <p className="form-error" role="alert">
           {error}
         </p>
+      ) : null}
+
+      {source.sensitivity !== "course" ? (
+        <article
+          className="panel note sensitivity-warning"
+          data-testid="viewer-sensitivity-warning"
+        >
+          <h2>{t("sensitivity.localTitle")}</h2>
+          <p className="muted">{t("sensitivity.localOnlyWarning")}</p>
+        </article>
       ) : null}
 
       {job ? (

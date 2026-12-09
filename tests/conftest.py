@@ -71,6 +71,7 @@ class FakeUpstream:
         self.embedding_dimension = 3
         self.embedding_fn: Callable[[str], list[float]] | None = None
         self.embedding_inputs: list[list[str]] = []
+        self.chat_requests: list[dict[str, Any]] = []
         self.chat_response_model = "openai/gpt-4o-mini"
         self.embedding_response_model = "openai/text-embedding-3-small"
         self.requests: list[httpx.Request] = []
@@ -105,6 +106,7 @@ class FakeUpstream:
                 return self._api_error(self.embedding_status)
             return self._embedding(body)
         if path == "/v1/chat/completions":
+            self.chat_requests.append(body)
             if "tools" in body:
                 if self.tool_status >= 400:
                     return self._api_error(self.tool_status)

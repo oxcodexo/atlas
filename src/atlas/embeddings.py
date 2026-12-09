@@ -34,6 +34,12 @@ from atlas.models import (
     WikiPageEmbedding,
     utcnow,
 )
+from atlas.sensitivity import (
+    COURSE_SENSITIVITY,
+    audit_blocked,
+    blocked_details,
+    may_be_embedded,
+)
 
 logger = logging.getLogger("atlas.embeddings")
 
@@ -480,8 +486,27 @@ class EmbeddingService:
         model: str | None = None,
     ) -> int:
         source = await session.get(Source, source_id)
-        if source is None or source.sensitivity != "course" or source.status != "ready":
+        if source is None or source.status != "ready":
             return 0
+        if not may_be_embedded(source.sensitivity):
+            await audit_blocked(
+                session,
+                actor="system",
+                boundary="embedding",
+                target_type="source",
+                target_id=str(source.id),
+                sensitivity=source.sensitivity,
+                source_id=str(source.id),
+            )
+            raise EmbeddingError(
+                "embedding.sensitivity_blocked",
+                "Personal and restricted sources stay local and cannot be embedded.",
+                blocked_details(
+                    boundary="embedding",
+                    sensitivity=source.sensitivity,
+                    source_id=str(source.id),
+                ),
+            )
         chunks = list(
             await session.scalars(
                 select(Chunk).where(Chunk.source_id == source_id).order_by(Chunk.id)
@@ -517,7 +542,7 @@ class EmbeddingService:
                 select(Chunk)
                 .join(Source, Source.id == Chunk.source_id)
                 .where(
-                    Source.sensitivity == "course",
+                    Source.sensitivity == COURSE_SENSITIVITY,
                     Source.status == "ready",
                 )
                 .order_by(Chunk.id)

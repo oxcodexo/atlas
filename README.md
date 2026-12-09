@@ -86,7 +86,9 @@ token in the agent as `Authorization: Bearer <token>`. A token only works at its
 own `/mcp/{scope}` URL, and a rotation invalidates the old token on the next
 request. The read tools are `wiki_index`, `wiki_search`, `wiki_get`,
 `source_search`, `source_get_page`, `wiki_lint`, and `user_profile`.
-`personal` and `restricted` source material is excluded from every result.
+`personal` and `restricted` source material is excluded from every MCP result;
+an explicit read attempt returns the structured `mcp.sensitivity_blocked` error
+and writes a `sensitivity.blocked` audit row.
 
 ### 9Router and OpenClaw
 
@@ -324,7 +326,7 @@ filters and citation deep links, and logout.
 - `POST /api/sources/{id}/versions` — upload a replacement file as a new version.
 - `POST /api/sources/{id}/reingest` — queue a fresh ingestion job from the stored file.
 - `POST /api/sources/{id}/archive` — hide the source from new searches.
-- `GET /api/search` — hybrid source-and-wiki search with reciprocal rank fusion, trust/recency boosts, `degraded` fallback metadata, evidence, and citation links.
+- `GET /api/search` — hybrid source-and-wiki search with reciprocal rank fusion, trust/recency boosts, `degraded` fallback metadata, evidence, and citation links. The authenticated owner's search also includes `personal` and `restricted` sources through full-text matching; they are never embedded or exposed through MCP.
 - `GET /api/search/sources` — source-only French/English full-text chunks with source, page, bounding box, snippet, and citation link; filter with `course`, `kind`, and `format`.
 - `GET /api/wiki/pages` — browse and rank wiki pages with `q`, `course`, `type`, and `status` filters; approved pages rank above drafts.
 - `POST /api/wiki/notes` — create a student note in `ADA`-style course namespaces, commit it to Git, and regenerate the indexes (CSRF required).

@@ -18,10 +18,15 @@ from typing import Any
 import httpx
 
 from atlas.config import Settings
+from atlas.sensitivity import may_leave_machine
 
 
 class LlamaParseError(Exception):
     pass
+
+
+class LlamaParseSensitivityError(LlamaParseError):
+    """Raised when a caller tries to send local-only material to the cloud."""
 
 
 class LlamaParseNotConfigured(LlamaParseError):
@@ -66,7 +71,12 @@ class LlamaParseClient:
         *,
         filename: str | None = None,
         media_type: str | None = None,
+        sensitivity: str = "course",
     ) -> dict[int, FallbackPage]:
+        if not may_leave_machine(sensitivity):
+            raise LlamaParseSensitivityError(
+                f"LlamaParse cannot receive {sensitivity} content; it stays local."
+            )
         if not self.configured:
             raise LlamaParseNotConfigured("LlamaParse fallback is disabled or not configured.")
         if not page_numbers:

@@ -38,6 +38,7 @@ from atlas.formats import format_for_media_type
 from atlas.models import Source, SourcePage, WikiEvidence, WikiLink, utcnow
 from atlas.models import WikiPage as WikiPageRow
 from atlas.scopes import COURSE_CODES
+from atlas.sensitivity import COURSE_SENSITIVITY, may_publish_to_agents
 
 logger = logging.getLogger("atlas.wiki")
 
@@ -1437,7 +1438,11 @@ class WikiService:
         """Publish the current version of one course source, if it is eligible."""
 
         source = await session.get(Source, source_id)
-        if source is None or source.status != "ready" or source.sensitivity != "course":
+        if (
+            source is None
+            or source.status != "ready"
+            or not may_publish_to_agents(source.sensitivity)
+        ):
             return None
         latest_version = await session.scalar(
             select(func.max(Source.version)).where(Source.document_id == source.document_id)
@@ -1467,7 +1472,7 @@ class WikiService:
         source_ids = list(
             await session.scalars(
                 select(Source.id)
-                .where(Source.status == "ready", Source.sensitivity == "course")
+                .where(Source.status == "ready", Source.sensitivity == COURSE_SENSITIVITY)
                 .order_by(Source.created_at, Source.id)
             )
         )

@@ -149,6 +149,7 @@ async def hybrid_search(
                 kind=kind,
                 format_filter=format_filter,
                 limit=candidate_limit,
+                include_sensitive=True,
             )
         )
     ).all()
@@ -305,6 +306,7 @@ async def search_sources(
                 kind=kind,
                 format_filter=format_filter,
                 limit=limit,
+                include_sensitive=True,
             )
         )
     ).all()

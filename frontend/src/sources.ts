@@ -37,6 +37,12 @@ export const SOURCE_STATUS_CLASS: Record<SourceStatus, string> = {
   archived: "neutral",
 };
 
+export const SENSITIVITY_CLASS: Record<SourceSensitivity, string> = {
+  course: "neutral",
+  personal: "pending",
+  restricted: "down",
+};
+
 export function isSourceInFlight(status: SourceStatus): boolean {
   return status === "queued" || status === "processing";
 }

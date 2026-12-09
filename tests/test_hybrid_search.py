@@ -350,7 +350,7 @@ async def test_hybrid_search_degrades_to_full_text_when_the_query_embedding_fail
     assert all(item["matched_by"] == ["fulltext"] for item in body["items"])
 
 
-async def test_hybrid_search_excludes_personal_and_restricted_sources(
+async def test_hybrid_search_includes_sensitive_sources_for_the_local_owner(
     client: httpx.AsyncClient, login, settings, database, fake_upstream
 ) -> None:
     fake_upstream.embedding_fn = keyword_embedding
@@ -364,7 +364,7 @@ async def test_hybrid_search_excludes_personal_and_restricted_sources(
         title="Cours",
         text="La récursivité est une technique fondamentale.",
     )
-    await ingest(
+    personal = await ingest(
         client,
         headers,
         settings,
@@ -375,7 +375,7 @@ async def test_hybrid_search_excludes_personal_and_restricted_sources(
         filename="ada_sample.pdf",
         sensitivity="personal",
     )
-    await ingest(
+    restricted = await ingest(
         client,
         headers,
         settings,
@@ -389,7 +389,12 @@ async def test_hybrid_search_excludes_personal_and_restricted_sources(
 
     response = await client.get("/api/search", params={"q": "récursivité"})
     assert response.status_code == 200, response.text
-    source_ids = {
-        item["source_id"] for item in response.json()["items"] if item["result_type"] == "source"
+    source_items = {
+        item["source_id"]: item
+        for item in response.json()["items"]
+        if item["result_type"] == "source"
     }
-    assert source_ids == {course["id"]}
+    assert set(source_items) == {course["id"], personal["id"], restricted["id"]}
+    assert source_items[course["id"]]["source"]["sensitivity"] == "course"
+    assert source_items[personal["id"]]["source"]["sensitivity"] == "personal"
+    assert source_items[restricted["id"]]["source"]["sensitivity"] == "restricted"

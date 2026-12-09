@@ -21,6 +21,7 @@ import {
   FORMATS,
   KINDS,
   SENSITIVITIES,
+  SENSITIVITY_CLASS,
   SOURCE_STATUS_CLASS,
   courseDescription,
   formatLabel,
@@ -207,6 +208,14 @@ export function SourcesPage() {
               ))}
             </select>
           </label>
+          {sensitivity !== "course" ? (
+            <p
+              className="form-span sensitivity-note"
+              data-testid="sources-sensitivity-warning"
+            >
+              {t("sensitivity.uploadWarning")}
+            </p>
+          ) : null}
           {formError ? (
             <p className="form-error form-span" role="alert">
               {formError}
@@ -338,6 +347,12 @@ function SourceCard({
             >
               {formatLabel(t, source.format)}
             </span>
+            <span
+              className={`badge ${SENSITIVITY_CLASS[source.sensitivity]}`}
+              data-testid={`source-sensitivity-${source.id}`}
+            >
+              {sensitivityLabel(t, source.sensitivity)}
+            </span>
             <span className={`badge ${SOURCE_STATUS_CLASS[source.status]}`}>
               {statusLabel(t, source.status)}
             </span>
@@ -349,8 +364,6 @@ function SourceCard({
           </div>
           <p className="muted source-meta">
             {courseDescription(t, source.course)}
-            {" · "}
-            {sensitivityLabel(t, source.sensitivity)}
             {" · "}
             {formatBytes(source.size_bytes, i18n.language, t)}
             {source.page_count !== null

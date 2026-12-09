@@ -37,6 +37,9 @@ export function DashboardPage() {
         <article className="panel">
           <h2>{t("dashboard.surfaces")}</h2>
           <p>{t("dashboard.surfaces.body")}</p>
+          <p className="sensitivity-note" data-testid="chat-cloud-warning">
+            {t("sensitivity.chatWarning")}
+          </p>
           <div className="link-stack">
             <a href="http://127.0.0.1:18789" target="_blank" rel="noreferrer">
               {t("dashboard.openControl")}

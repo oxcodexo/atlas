@@ -14,9 +14,11 @@ import {
   COURSE_CODES,
   FORMATS,
   KINDS,
+  SENSITIVITY_CLASS,
   courseDescription,
   formatLabel,
   kindLabel,
+  sensitivityLabel,
 } from "../sources";
 import {
   WIKI_ORIGIN_CLASS,
@@ -86,6 +88,12 @@ function SourceResultCard({ result }: { result: HybridSourceSearchResult }) {
               data-testid={`search-result-format-${result.chunk_id}`}
             >
               {formatLabel(t, result.source.format)}
+            </span>
+            <span
+              className={`badge ${SENSITIVITY_CLASS[result.source.sensitivity]}`}
+              data-testid={`search-result-sensitivity-${result.chunk_id}`}
+            >
+              {sensitivityLabel(t, result.source.sensitivity)}
             </span>
             <span className="badge neutral">
               {t("search.page", {
