@@ -309,8 +309,13 @@ filters and citation deep links, and logout.
 - `POST /api/wiki/notes` — create a student note in `ADA`-style course namespaces, commit it to Git, and regenerate the indexes (CSRF required).
 - `GET /api/wiki/pages/{id}` and `GET /api/wiki/pages/{id}/history` — page content, provenance, evidence, and Git history.
 - `PUT /api/wiki/pages/{id}` and `POST /api/wiki/pages/{id}/revert` — edit or revert a draft note (CSRF required); approved pages return `wiki.page_locked`.
-- `POST /api/wiki/pages/{id}/approve` and `/deprecate` — record a review decision and commit it (CSRF required).
+- `POST /api/wiki/pages/{id}/approve` and `/deprecate` — approve a draft through the review rules or deprecate a page, committing the result to Git (CSRF required).
 - `GET /api/wiki/lint` and `POST /api/wiki/reindex` — lint findings on demand and rebuild the database index from Markdown.
+- `GET /api/review/items` — list review items with `kind`, `tier`, `status`, and `course` filters.
+- `GET /api/review/items/{id}` — review detail with the current/proposed diff, evidence status, and audit trail.
+- `POST /api/review/items` — submit a page, quiz item, or exam simulation for review (CSRF required).
+- `POST /api/review/items/{id}/decide` — approve, reject, or request changes; decisions are audited and page approvals commit to Git (CSRF required).
+- `POST /api/review/seed` — create or reuse the seeded demo draft for the review queue (CSRF required).
 
 Every state-changing request under `/api` requires a `X-CSRF-Token` header that
 matches the CSRF cookie. Login failures are rate-limited per username and IP in
@@ -331,7 +336,7 @@ compose.yaml        loopback-only local stack
 
 ## Out of scope for this ticket
 
-Wiki proposals and the review queue, MCP, quizzes, mastery, backups, and
-Tailscale arrive in later tickets. The schema and service boundaries here are
-deliberately small so those features can land without reshaping auth, the
-worker, the source pipeline, or the wiki write path.
+MCP, quizzes, mastery, backups, and Tailscale arrive in later tickets. The
+schema and service boundaries here are deliberately small so those features can
+land without reshaping auth, the worker, the source pipeline, or the wiki write
+path.

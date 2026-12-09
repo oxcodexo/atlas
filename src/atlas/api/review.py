@@ -9,9 +9,10 @@ from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from atlas.api.common import actor_name, refresh_embedding
 from atlas.api.deps import get_current_session, get_db, require_session_csrf
 from atlas.api.sources import Course
-from atlas.models import AuthSession, User
+from atlas.models import AuthSession
 from atlas.review import ReviewError, ReviewService
 from atlas.wiki import WikiService
 
@@ -55,11 +56,6 @@ def _review(request: Request) -> ReviewService:
     return ReviewService(settings, wiki)
 
 
-async def _actor(db: AsyncSession, session: AuthSession) -> str:
-    user = await db.get(User, session.user_id)
-    return user.username if user is not None else f"user-{session.user_id}"
-
-
 @router.get("/items")
 async def list_review_items(
     request: Request,
@@ -99,7 +95,7 @@ async def submit_review_item(
     session: Annotated[AuthSession, Depends(require_session_csrf)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> dict[str, Any]:
-    actor = await _actor(db, session)
+    actor = await actor_name(db, session)
     item = await _review(request).submit(
         db,
         actor=actor,
@@ -123,7 +119,7 @@ async def decide_review_item(
     session: Annotated[AuthSession, Depends(require_session_csrf)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> dict[str, Any]:
-    actor = await _actor(db, session)
+    actor = await actor_name(db, session)
     item = await _review(request).decide(
         db,
         actor=actor,
@@ -131,6 +127,8 @@ async def decide_review_item(
         decision=payload.decision,
         reason=payload.reason,
     )
+    if payload.decision == "approved" and item["kind"] == "wiki_page":
+        await refresh_embedding(request, db, item["target_id"])
     return {"item": item}
 
 
@@ -141,7 +139,7 @@ async def seed_review_item(
     session: Annotated[AuthSession, Depends(require_session_csrf)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> dict[str, Any]:
-    actor = await _actor(db, session)
+    actor = await actor_name(db, session)
     item = await _review(request).seed_demo(
         db,
         actor=actor,

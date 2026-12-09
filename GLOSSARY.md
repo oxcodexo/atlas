@@ -99,12 +99,18 @@ origin and status.
 and review history shown on every knowledge artifact.
 
 **Review item** — A queued human decision on a wiki page, quiz item, or exam
-simulation, with tier `normal` or `exam-critical`.
+simulation, with tier `normal` or `exam-critical`. Its status moves through
+`pending`, `approved`, `rejected`, or `changes_requested`; the reviewer,
+decision, timestamp, and reason are recorded.
 
 **Tiered review** — Auto-approved source pages and validated practice quizzes;
 normal review for AI-written concept and synthesis pages; exam-critical review
-for exam simulations and exam-critical claims. Exam-critical claims require at
-least one official or external evidence record.
+for exam simulations, pages marked `exam_critical` in frontmatter, and
+exam-critical claims. Exam-critical approval requires at least one official or
+external evidence record.
+
+**Audit record** — An append-only row recording the actor, action, target,
+timestamp, and decision details for review submissions and decisions.
 
 **Sensitivity** — Content handling class: `course` may go to cloud providers;
 `personal` and `restricted` stay local and never enter embeddings, agent

@@ -73,6 +73,31 @@ test("creates, edits, approves, and searches a Git-backed wiki note", async ({
   await expect(page.getByTestId("wiki-readonly")).toBeVisible();
   await expect(page.getByTestId("wiki-edit")).toHaveCount(0);
 
+  await page.getByTestId("wiki-propose").click();
+  await page
+    .getByTestId("wiki-body-input")
+    .fill("# Proposed\n\nA recursive function needs a base case to stop.");
+  await page.getByTestId("wiki-proposal-submit").click();
+  await expect(page.getByTestId("wiki-notice")).toContainText(
+    "Proposal submitted",
+  );
+  await expect(page.getByTestId("wiki-status")).toHaveText("Approved");
+  await expect(page.locator(".wiki-markdown")).not.toContainText(
+    "needs a base case",
+  );
+
+  await page.getByRole("link", { name: "Review" }).click();
+  await expect(page.getByTestId("review-detail")).toContainText(title);
+  await page.getByTestId("review-reason").fill("Proposal reviewed in e2e.");
+  await page.getByTestId("review-approve").click();
+  await expect(page.getByTestId("review-notice")).toContainText("Approved");
+
+  await page.goto(`/wiki/${pageId}`);
+  await expect(page.getByTestId("wiki-status")).toHaveText("Approved");
+  await expect(page.locator(".wiki-markdown")).toContainText(
+    "needs a base case",
+  );
+
   await page.goto("/wiki");
   await page.getByTestId("wiki-search").fill(title);
   await page.getByRole("button", { name: "Search" }).click();

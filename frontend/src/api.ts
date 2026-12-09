@@ -801,6 +801,7 @@ export interface ReviewEvidenceSummary {
   broken: number;
   total: number;
   block_reason: string | null;
+  block_message: string | null;
   sources: ReviewEvidenceSource[];
 }
 

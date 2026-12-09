@@ -200,6 +200,14 @@ async def test_proposal_to_an_approved_page_never_overwrites_until_approval(
     assert any(
         line["kind"] == "added" and line["text"] == "The proposed wording." for line in item["diff"]
     )
+    assert any(
+        line["kind"] == "removed" and line["text"] == "tags: python" for line in item["diff"]
+    )
+    assert any(
+        line["kind"] == "added" and line["text"] == "tags: python, reviewed"
+        for line in item["diff"]
+    )
+    assert any(line["text"].startswith("title: Protected recursion") for line in item["diff"])
 
     unchanged = (await client.get(f"/api/wiki/pages/{page['id']}")).json()["page"]
     assert unchanged["body"] == "The approved wording."
@@ -451,3 +459,85 @@ async def test_seeded_draft_can_be_approved_end_to_end(
 
     log = git(settings.wiki_dir, "show", "--stat", "--format=%s", result["commit"])
     assert item["target_id"] in log
+
+
+async def test_exam_critical_pages_keep_the_gate_when_submitted_as_normal(
+    client: httpx.AsyncClient, login, app
+) -> None:
+    headers = await authenticate(client, login)
+
+    async with app.state.db.session() as session:
+        page, _lint, _commit = await app.state.wiki.create_draft_page(
+            session,
+            actor="atlas",
+            course="ada",
+            page_type="concept",
+            title="Exam critical submission",
+            body="A recursive function must reach a base case.",
+            origin="ai",
+            ai_generated=True,
+            exam_critical=True,
+        )
+
+    submitted = await submit_review(
+        client,
+        headers,
+        kind="wiki_page",
+        target_id=page.id,
+        tier="normal",
+    )
+    assert submitted.status_code == 201, submitted.text
+    item = submitted.json()["item"]
+    assert item["tier"] == "exam-critical"
+    assert item["evidence"]["required"] is True
+    assert item["evidence"]["satisfied"] is False
+    assert item["evidence"]["block_message"] == "No evidence records were supplied."
+
+    refused = await decide_review(
+        client, headers, item["id"], "approved", reason="No evidence yet."
+    )
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["error"]["code"] == "review.evidence_required"
+    assert (await client.get(f"/api/wiki/pages/{page.id}")).json()["page"]["status"] == "draft"
+
+
+async def test_requesting_changes_requires_a_reason_and_keeps_the_page_untouched(
+    client: httpx.AsyncClient, login
+) -> None:
+    headers = await authenticate(client, login)
+    page = (
+        await create_note(
+            client,
+            headers,
+            title="Changes requested recursion",
+            body="An unfinished explanation.",
+        )
+    ).json()["page"]
+    submitted = await submit_review(client, headers, kind="wiki_page", target_id=page["id"])
+    assert submitted.status_code == 201, submitted.text
+    item_id = submitted.json()["item"]["id"]
+
+    missing_reason = await decide_review(client, headers, item_id, "changes_requested")
+    assert missing_reason.status_code == 422
+    assert missing_reason.json()["error"]["code"] == "review.reason_required"
+
+    requested = await decide_review(
+        client,
+        headers,
+        item_id,
+        "changes_requested",
+        reason="Add a worked example.",
+    )
+    assert requested.status_code == 200, requested.text
+    item = requested.json()["item"]
+    assert item["status"] == "changes_requested"
+    assert item["decision"] == "changes_requested"
+    assert item["reason"] == "Add a worked example."
+    assert [entry["action"] for entry in item["audit"]] == [
+        "review.submit",
+        "review.changes_requested",
+    ]
+
+    unchanged = (await client.get(f"/api/wiki/pages/{page['id']}")).json()["page"]
+    assert unchanged["status"] == "draft"
+    assert unchanged["body"] == "An unfinished explanation."

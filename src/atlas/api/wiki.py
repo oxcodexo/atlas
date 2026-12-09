@@ -9,10 +9,11 @@ from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from atlas.api.common import actor_name, refresh_embedding
 from atlas.api.deps import get_current_session, get_db, require_session_csrf
 from atlas.api.sources import Course
 from atlas.embeddings import EmbeddingService
-from atlas.models import AuthSession, User
+from atlas.models import AuthSession
 from atlas.review import ReviewService
 from atlas.wiki import WikiPageRecord, WikiService, page_dict
 
@@ -63,11 +64,6 @@ def _review(request: Request) -> ReviewService:
     return ReviewService(request.app.state.settings, _wiki(request))
 
 
-async def _actor(db: AsyncSession, session: AuthSession) -> str:
-    user = await db.get(User, session.user_id)
-    return user.username if user is not None else f"user-{session.user_id}"
-
-
 async def _write_response(
     service: WikiService,
     page: WikiPageRecord,
@@ -82,19 +78,6 @@ async def _write_response(
     }
 
 
-async def _refresh_embedding(
-    request: Request,
-    db: AsyncSession,
-    page_id: str,
-) -> None:
-    embedding = _embedding(request)
-    try:
-        await embedding.index_page(db, page_id)
-    except Exception:
-        logger.exception("wiki page embedding failed", extra={"page_id": page_id})
-        await embedding.queue_missing_after_failure(db)
-
-
 @router.post("/notes", status_code=201)
 async def create_note(
     payload: NoteCreate,
@@ -102,7 +85,7 @@ async def create_note(
     session: Annotated[AuthSession, Depends(require_session_csrf)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> dict[str, Any]:
-    actor = await _actor(db, session)
+    actor = await actor_name(db, session)
     service = _wiki(request)
     page, lint, commit = await service.create_note(
         db,
@@ -156,7 +139,7 @@ async def update_page(
     session: Annotated[AuthSession, Depends(require_session_csrf)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> dict[str, Any]:
-    actor = await _actor(db, session)
+    actor = await actor_name(db, session)
     service = _wiki(request)
     page, lint, commit = await service.update_page(
         db,
@@ -177,14 +160,14 @@ async def approve_page(
     session: Annotated[AuthSession, Depends(require_session_csrf)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> dict[str, Any]:
-    actor = await _actor(db, session)
+    actor = await actor_name(db, session)
     service = _wiki(request)
     page, lint, commit, _item = await _review(request).approve_page_now(
         db,
         actor=actor,
         page_id=page_id,
     )
-    await _refresh_embedding(request, db, page.id)
+    await refresh_embedding(request, db, page.id)
     return await _write_response(service, page, lint, commit)
 
 
@@ -195,7 +178,7 @@ async def deprecate_page(
     session: Annotated[AuthSession, Depends(require_session_csrf)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> dict[str, Any]:
-    actor = await _actor(db, session)
+    actor = await actor_name(db, session)
     service = _wiki(request)
     page, lint, commit = await service.review_page(
         db,
@@ -203,7 +186,7 @@ async def deprecate_page(
         page_id=page_id,
         status="deprecated",
     )
-    await _refresh_embedding(request, db, page.id)
+    await refresh_embedding(request, db, page.id)
     return await _write_response(service, page, lint, commit)
 
 
@@ -225,7 +208,7 @@ async def revert_page(
     session: Annotated[AuthSession, Depends(require_session_csrf)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> dict[str, Any]:
-    actor = await _actor(db, session)
+    actor = await actor_name(db, session)
     service = _wiki(request)
     page, lint, commit = await service.revert_page(
         db,

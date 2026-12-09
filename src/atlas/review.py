@@ -11,7 +11,6 @@ from __future__ import annotations
 import difflib
 import json
 import uuid
-from dataclasses import replace
 from datetime import datetime
 from typing import Any, Literal, cast
 
@@ -33,6 +32,7 @@ from atlas.wiki import (
     WikiPageRecord,
     WikiService,
     WikiValidationError,
+    apply_proposal,
     ensure_valid_page,
     isoformat,
     json_safe,
@@ -41,27 +41,20 @@ from atlas.wiki import (
 
 REVIEW_KINDS = ("wiki_page", "quiz_item", "exam_simulation")
 REVIEW_TIERS = ("normal", "exam-critical")
-REVIEW_STATUSES = ("pending", "approved", "rejected", "changes_requested")
 REVIEW_DECISIONS = ("approved", "rejected", "changes_requested")
 WIKI_PROPOSAL_KEYS = {"title", "body", "tags", "concepts", "sources"}
+EVIDENCE_BLOCK_MESSAGES = {
+    "review.evidence.missing": "No evidence records were supplied.",
+    "review.evidence.broken": ("None of the supplied evidence records resolve to a source page."),
+    "review.evidence.not_official": (
+        "Evidence resolves, but none of it comes from an official course "
+        "source or an external reference."
+    ),
+}
 
 
-class ReviewError(Exception):
+class ReviewError(WikiError):
     """Stable review-domain error translated by the API layer."""
-
-    def __init__(
-        self,
-        code: str,
-        message: str,
-        *,
-        status_code: int = 400,
-        details: dict[str, Any] | None = None,
-    ) -> None:
-        super().__init__(message)
-        self.code = code
-        self.message = message
-        self.status_code = status_code
-        self.details = details or {}
 
 
 def _iso(value: datetime | None) -> str | None:
@@ -146,12 +139,32 @@ def _page_content(page: WikiPageRecord) -> dict[str, Any]:
 
 
 def _proposed_page_content(page: WikiPageRecord, proposal: dict[str, Any]) -> dict[str, Any]:
-    content = _page_content(page)
-    for key in WIKI_PROPOSAL_KEYS:
-        if key in proposal:
-            content[key] = proposal[key]
+    content = _page_content(apply_proposal(page, proposal))
     content["status"] = "approved"
     return content
+
+
+def _content_text(content: dict[str, Any]) -> str:
+    """Render reviewable content as line-oriented text for a readable diff."""
+
+    tags = ", ".join(str(item) for item in content.get("tags") or [])
+    concepts = ", ".join(str(item) for item in content.get("concepts") or [])
+    sources = json.dumps(
+        content.get("sources") or [],
+        ensure_ascii=False,
+        sort_keys=True,
+    )
+    return "\n".join(
+        [
+            f"title: {content.get('title') or ''}",
+            f"tags: {tags}",
+            f"concepts: {concepts}",
+            f"sources: {sources}",
+            f"status: {content.get('status') or ''}",
+            "",
+            str(content.get("body") or ""),
+        ]
+    )
 
 
 class ReviewService:
@@ -248,6 +261,8 @@ class ReviewService:
                 proposal_content,
                 require_change=page.status == "approved",
             )
+            if page.frontmatter.get("exam_critical") is True:
+                tier = "exam-critical"
             base_content_hash = page_content_hash(page)
             course = page.course
             title = title or str(proposal_content.get("title") or page.title)
@@ -358,7 +373,7 @@ class ReviewService:
             )
 
         evidence = await self._evidence_status(session, row)
-        if decision == "approved" and row.tier == "exam-critical" and not evidence["satisfied"]:
+        if decision == "approved" and evidence["required"] and not evidence["satisfied"]:
             raise ReviewError(
                 "review.evidence_required",
                 "Exam-critical approval requires at least one official or "
@@ -609,21 +624,7 @@ class ReviewService:
                 details={"page_id": page.id, "field": "sources"},
             )
 
-        frontmatter = dict(page.frontmatter)
-        body = page.body
-        title = page.title
-        if "title" in proposal:
-            title = str(proposal["title"]).strip()
-            frontmatter["title"] = title
-        if "body" in proposal:
-            body = str(proposal["body"]).strip()
-        if "tags" in proposal:
-            frontmatter["tags"] = proposal["tags"]
-        if "concepts" in proposal:
-            frontmatter["concepts"] = proposal["concepts"]
-        if "sources" in proposal:
-            frontmatter["sources"] = proposal["sources"]
-        candidate = replace(page, title=title, body=body, frontmatter=frontmatter)
+        candidate = apply_proposal(page, proposal)
         try:
             ensure_valid_page(candidate)
         except WikiValidationError as exc:
@@ -640,6 +641,7 @@ class ReviewService:
         row: ReviewItem,
     ) -> dict[str, Any]:
         records: list[EvidenceRecord] = []
+        page: WikiPageRecord | None = None
         if row.kind == "wiki_page":
             try:
                 page = self.wiki.repository.find(row.target_id)
@@ -665,7 +667,8 @@ class ReviewService:
         )
         resolved_count = sum(1 for item in resolved if item.resolved)
         broken_count = len(resolved) - resolved_count
-        required = row.tier == "exam-critical"
+        page_exam_critical = page is not None and page.frontmatter.get("exam_critical") is True
+        required = row.tier == "exam-critical" or page_exam_critical
         satisfied = official_external > 0
         if not required or satisfied:
             block_reason = None
@@ -684,6 +687,7 @@ class ReviewService:
             "broken": broken_count,
             "total": len(records),
             "block_reason": block_reason,
+            "block_message": (EVIDENCE_BLOCK_MESSAGES.get(block_reason) if block_reason else None),
             "sources": [
                 {
                     "source_id": item.source_id,
@@ -732,8 +736,7 @@ class ReviewService:
             if page is not None:
                 current = _page_content(page)
                 proposed = _proposed_page_content(page, proposal)
-                baseline = "" if page.status == "draft" else str(current["body"])
-                diff = _diff_lines(baseline, str(proposed["body"]))
+                diff = _diff_lines(_content_text(current), _content_text(proposed))
         else:
             proposed = {"title": row.title, **proposal}
             diff = _diff_lines("", json.dumps(proposed, ensure_ascii=False, indent=2))
@@ -797,7 +800,6 @@ class ReviewService:
 __all__ = [
     "REVIEW_DECISIONS",
     "REVIEW_KINDS",
-    "REVIEW_STATUSES",
     "REVIEW_TIERS",
     "ReviewError",
     "ReviewService",

@@ -11,6 +11,7 @@ import {
   getWikiHistory,
   getWikiPage,
   revertWikiPage,
+  submitReviewItem,
   updateWikiPage,
   type WikiEvidenceReport,
   type WikiHistoryItem,
@@ -47,6 +48,7 @@ export function WikiPageView() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState(false);
+  const [proposing, setProposing] = useState(false);
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
   const [tags, setTags] = useState("");
@@ -67,6 +69,7 @@ export function WikiPageView() {
       setPage(pageBody.page);
       setHistory(historyBody.items);
       setEvidence(evidenceBody);
+      setProposing(false);
       setTitle(pageBody.page.title);
       setBody(pageBody.page.body);
       setTags(pageBody.page.tags.join(", "));
@@ -118,6 +121,37 @@ export function WikiPageView() {
       setNotice(t("wiki.page.saved"));
     } catch (caught) {
       setError(translateApiError(caught, t, "wiki.page.saveFailed"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handlePropose(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!page) {
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await submitReviewItem({
+        kind: "wiki_page",
+        target_id: page.id,
+        title: title.trim(),
+        course: page.course,
+        reason: t("wiki.page.proposalReason"),
+        proposal: {
+          title: title.trim(),
+          body,
+          tags: splitList(tags),
+          concepts: splitList(concepts),
+        },
+      });
+      setProposing(false);
+      setNotice(t("wiki.page.proposedNotice"));
+    } catch (caught) {
+      setError(translateApiError(caught, t, "wiki.page.proposeFailed"));
     } finally {
       setBusy(false);
     }
@@ -252,14 +286,27 @@ export function WikiPageView() {
             </button>
           ) : null}
           {page.status === "approved" ? (
-            <button
-              type="button"
-              className="ghost"
-              disabled={busy}
-              onClick={() => void handleDeprecate()}
-            >
-              {t("wiki.page.deprecate")}
-            </button>
+            <>
+              <button
+                type="button"
+                className="ghost"
+                data-testid="wiki-propose"
+                disabled={busy}
+                onClick={() => setProposing((value) => !value)}
+              >
+                {proposing
+                  ? t("wiki.page.cancelProposal")
+                  : t("wiki.page.propose")}
+              </button>
+              <button
+                type="button"
+                className="ghost"
+                disabled={busy}
+                onClick={() => void handleDeprecate()}
+              >
+                {t("wiki.page.deprecate")}
+              </button>
+            </>
           ) : null}
         </div>
       </header>
@@ -277,9 +324,21 @@ export function WikiPageView() {
         </p>
       ) : null}
 
-      {editing && editable ? (
+      {(editing && editable) || proposing ? (
         <article className="panel">
-          <form className="wiki-form" onSubmit={(event) => void handleSave(event)}>
+          <form
+            className="wiki-form"
+            onSubmit={(event) => {
+              if (proposing) {
+                void handlePropose(event);
+              } else {
+                void handleSave(event);
+              }
+            }}
+          >
+            {proposing ? (
+              <p className="muted">{t("wiki.page.proposeHint")}</p>
+            ) : null}
             <label>
               {t("wiki.create.noteTitle")}
               <input
@@ -317,10 +376,16 @@ export function WikiPageView() {
             </label>
             <button
               type="submit"
-              data-testid="wiki-save"
+              data-testid={proposing ? "wiki-proposal-submit" : "wiki-save"}
               disabled={busy || !title.trim()}
             >
-              {busy ? t("wiki.page.saving") : t("wiki.page.save")}
+              {proposing
+                ? busy
+                  ? t("wiki.page.submittingProposal")
+                  : t("wiki.page.submitProposal")
+                : busy
+                  ? t("wiki.page.saving")
+                  : t("wiki.page.save")}
             </button>
           </form>
         </article>

@@ -365,6 +365,26 @@ def ensure_valid_page(page: WikiPageRecord) -> None:
         raise WikiValidationError(errors)
 
 
+def apply_proposal(page: WikiPageRecord, proposal: dict[str, Any]) -> WikiPageRecord:
+    """Merge reviewable content fields into a page, keeping its current status."""
+
+    frontmatter = dict(page.frontmatter)
+    title = page.title
+    body = page.body
+    if "title" in proposal:
+        title = str(proposal["title"]).strip()
+        frontmatter["title"] = title
+    if "body" in proposal:
+        body = str(proposal["body"]).strip()
+    if "tags" in proposal:
+        frontmatter["tags"] = [str(item) for item in proposal["tags"]]
+    if "concepts" in proposal:
+        frontmatter["concepts"] = [str(item) for item in proposal["concepts"]]
+    if "sources" in proposal:
+        frontmatter["sources"] = proposal["sources"]
+    return replace(page, title=title, body=body, frontmatter=frontmatter)
+
+
 def is_editable_page(page: WikiPageRecord) -> bool:
     return (
         page.status == "draft"
@@ -1508,21 +1528,10 @@ class WikiService:
                     },
                 )
 
-            frontmatter = dict(page.frontmatter)
-            body = page.body
-            title = page.title
-            if proposal:
-                if "title" in proposal:
-                    title = str(proposal["title"]).strip()
-                    frontmatter["title"] = title
-                if "body" in proposal:
-                    body = str(proposal["body"]).strip()
-                if "tags" in proposal:
-                    frontmatter["tags"] = [str(item) for item in proposal["tags"]]
-                if "concepts" in proposal:
-                    frontmatter["concepts"] = [str(item) for item in proposal["concepts"]]
-                if "sources" in proposal:
-                    frontmatter["sources"] = proposal["sources"]
+            merged = apply_proposal(page, proposal) if proposal else page
+            frontmatter = dict(merged.frontmatter)
+            body = merged.body
+            title = merged.title
 
             moment = isoformat(utcnow())
             frontmatter["status"] = "approved"

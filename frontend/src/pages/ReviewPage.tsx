@@ -8,6 +8,7 @@ import {
   getReviewItem,
   listReviewItems,
   seedReviewItem,
+  type ReviewDecision,
   type ReviewItem,
   type ReviewItemSummary,
   type ReviewKind,
@@ -17,7 +18,11 @@ import {
 } from "../api";
 import { translateApiError, translateCode } from "../errors";
 import { formatDate } from "../format";
-import { COURSE_CODES, courseDescription } from "../sources";
+import {
+  COURSE_CODES,
+  courseDescription,
+  kindLabel as sourceKindLabel,
+} from "../sources";
 import { statusLabel as wikiStatusLabel } from "../wiki";
 
 type Filter<T extends string> = T | "all";
@@ -49,6 +54,18 @@ const KIND_LABEL: Record<ReviewKind, string> = {
   exam_simulation: "review.kind.exam_simulation",
 };
 
+const DECISION_NOTICE: Record<ReviewDecision, string> = {
+  approved: "review.approvedNotice",
+  rejected: "review.rejectedNotice",
+  changes_requested: "review.changesRequestedNotice",
+};
+
+const DECISION_FAILED: Record<ReviewDecision, string> = {
+  approved: "review.approveFailed",
+  rejected: "review.rejectFailed",
+  changes_requested: "review.requestChangesFailed",
+};
+
 function tierLabel(t: TFunction, tier: ReviewTier): string {
   return t(`review.tier.${tier}`);
 }
@@ -78,9 +95,7 @@ export function ReviewPage() {
   const [detail, setDetail] = useState<ReviewItem | null>(null);
   const [loading, setLoading] = useState(true);
   const [detailLoading, setDetailLoading] = useState(false);
-  const [busy, setBusy] = useState<"approved" | "rejected" | "seed" | null>(
-    null,
-  );
+  const [busy, setBusy] = useState<ReviewDecision | "seed" | null>(null);
   const [reason, setReason] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -140,11 +155,11 @@ export function ReviewPage() {
     };
   }, [selectedId, t]);
 
-  async function handleDecision(decision: "approved" | "rejected") {
+  async function handleDecision(decision: ReviewDecision) {
     if (!detail) {
       return;
     }
-    if (decision === "rejected" && !reason.trim()) {
+    if (decision !== "approved" && !reason.trim()) {
       setActionError(t("review.reasonRequired"));
       return;
     }
@@ -158,22 +173,12 @@ export function ReviewPage() {
         reason.trim() || undefined,
       );
       setDetail(body.item);
-      setNotice(
-        t(
-          decision === "approved"
-            ? "review.approvedNotice"
-            : "review.rejectedNotice",
-        ),
-      );
+      setNotice(t(DECISION_NOTICE[decision]));
       setReason("");
       setReloadKey((value) => value + 1);
     } catch (caught) {
       setActionError(
-        translateApiError(
-          caught,
-          t,
-          decision === "approved" ? "review.approveFailed" : "review.rejectFailed",
-        ),
+        translateApiError(caught, t, DECISION_FAILED[decision]),
       );
     } finally {
       setBusy(null);
@@ -204,7 +209,7 @@ export function ReviewPage() {
 
   const approveBlocked =
     detail?.status === "pending" &&
-    detail.tier === "exam-critical" &&
+    detail.evidence.required &&
     !detail.evidence.satisfied;
 
   return (
@@ -509,7 +514,8 @@ export function ReviewPage() {
                       reason: translateCode(
                         detail.evidence.block_reason,
                         {},
-                        detail.evidence.block_reason,
+                        detail.evidence.block_message ??
+                          detail.evidence.block_reason,
                         t,
                       ),
                     })}
@@ -530,7 +536,9 @@ export function ReviewPage() {
                               : t("review.evidence.unresolved")}
                           </span>
                           {source.kind ? (
-                            <span className="badge neutral">{source.kind}</span>
+                            <span className="badge neutral">
+                              {sourceKindLabel(t, source.kind)}
+                            </span>
                           ) : null}
                           {source.citation_anchor ? (
                             <Link to={source.citation_anchor}>
@@ -604,6 +612,17 @@ export function ReviewPage() {
                       {busy === "approved"
                         ? t("review.approving")
                         : t("review.approve")}
+                    </button>
+                    <button
+                      type="button"
+                      className="ghost"
+                      data-testid="review-request-changes"
+                      disabled={busy !== null}
+                      onClick={() => void handleDecision("changes_requested")}
+                    >
+                      {busy === "changes_requested"
+                        ? t("review.requestingChanges")
+                        : t("review.requestChanges")}
                     </button>
                     <button
                       type="button"
