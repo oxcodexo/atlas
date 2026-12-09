@@ -67,13 +67,12 @@ To change the local password:
 docker compose run --rm study atlas user-set-password
 ```
 
-### MCP read surface
+### MCP surface
 
-Read-only Streamable HTTP MCP is available at
-`http://127.0.0.1:8000/mcp/{scope}` for the seven scopes: `atlas`, `ada`,
-`euler`, `turing`, `codd`, `shannon`, and `berners`. Each scope has its own
-bearer token, stored only as a hash. Issue or rotate tokens without redeploying
-the study service:
+Streamable HTTP MCP is available at `http://127.0.0.1:8000/mcp/{scope}` for the
+seven scopes: `atlas`, `ada`, `euler`, `turing`, `codd`, `shannon`, and
+`berners`. Each scope has its own bearer token, stored only as a hash. Issue or
+rotate tokens without redeploying the study service:
 
 ```bash
 docker compose run --rm study atlas mcp-token-rotate --scope ada
@@ -86,6 +85,18 @@ token in the agent as `Authorization: Bearer <token>`. A token only works at its
 own `/mcp/{scope}` URL, and a rotation invalidates the old token on the next
 request. The read tools are `wiki_index`, `wiki_search`, `wiki_get`,
 `source_search`, `source_get_page`, `wiki_lint`, and `user_profile`.
+
+The write tools are scoped to the token, never to arguments supplied by the
+model. `wiki_apply` creates or updates a draft and commits it to Git with the
+actor, page, and status; a tutor token can write only its own course, and the
+ATLAS token can write only synthesis pages. `wiki_propose` creates a diff and a
+pending review item without changing the approved page; approved and deprecated
+pages cannot be overwritten through either tool. `review_submit` files a normal
+or exam-critical review item, and `review_status` reads one item or lists
+items. Tutors see only their own course in `review_status`; ATLAS sees every
+course. Every write is audited, and `wiki_apply` also updates the wiki indexes
+and write log in its Git commit.
+
 `personal` and `restricted` source material is excluded from every MCP result;
 an explicit read attempt returns the structured `mcp.sensitivity_blocked` error
 and writes a `sensitivity.blocked` audit row.
@@ -340,7 +351,7 @@ filters and citation deep links, and logout.
 - `POST /api/review/items` — submit a page, quiz item, or exam simulation for review (CSRF required).
 - `POST /api/review/items/{id}/decide` — approve, reject, or request changes; decisions are audited and page approvals commit to Git (CSRF required).
 - `POST /api/review/seed` — create or reuse the seeded demo draft for the review queue (CSRF required).
-- `POST /mcp/{scope}` — Streamable HTTP MCP with a per-scope bearer token; exposes the seven read tools and rejects `personal`/`restricted` content.
+- `POST /mcp/{scope}` — Streamable HTTP MCP with a per-scope bearer token; exposes the read tools plus scoped draft, proposal, and review tools, and rejects `personal`/`restricted` content.
 
 Every state-changing request under `/api` requires a `X-CSRF-Token` header that
 matches the CSRF cookie. Login failures are rate-limited per username and IP in

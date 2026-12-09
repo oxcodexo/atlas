@@ -34,6 +34,7 @@ from atlas.formats import SourceFormat
 from atlas.language import UserLanguage, ui_language_or_default
 from atlas.mcp_tokens import resolve_token_scope
 from atlas.models import (
+    AuditLog,
     Chunk,
     Source,
     SourcePage,
@@ -59,6 +60,7 @@ from atlas.retrieval import (
     wiki_payload,
     wiki_signals,
 )
+from atlas.review import ReviewService
 from atlas.scopes import COURSE_CODES, MCP_SCOPES, Course, SourceKind
 from atlas.search import reciprocal_rank_fusion
 from atlas.sensitivity import (
@@ -91,9 +93,20 @@ READ_ONLY_ANNOTATIONS = types.ToolAnnotations(
     idempotent_hint=True,
     open_world_hint=False,
 )
+WRITE_ANNOTATIONS = types.ToolAnnotations(
+    read_only_hint=False,
+    destructive_hint=False,
+    idempotent_hint=False,
+    open_world_hint=False,
+)
 
 PageType = Literal["concept", "source", "synthesis", "report", "note"]
+WritablePageType = Literal["concept", "synthesis", "report", "note"]
 PageStatus = Literal["draft", "approved", "deprecated"]
+WikiOrigin = Literal["official", "external", "student", "ai", "mixed"]
+ReviewKind = Literal["wiki_page", "quiz_item", "exam_simulation"]
+ReviewTier = Literal["normal", "exam-critical"]
+ReviewStatus = Literal["pending", "approved", "rejected", "changes_requested"]
 
 
 class _Input(BaseModel):
@@ -330,6 +343,123 @@ class UserProfileOutput(_Output):
     language: UserLanguage
 
 
+class WikiEvidenceInput(_Input):
+    source_id: str = Field(min_length=1, max_length=200)
+    page: int = Field(ge=1)
+    quote: str = Field(min_length=1)
+    bbox: list[float] = Field(min_length=4, max_length=4)
+
+
+class WikiApplyInput(_Input):
+    page_id: str | None = Field(default=None, min_length=1, max_length=200)
+    course: Course | None = None
+    type: WritablePageType | None = None
+    title: str | None = Field(default=None, min_length=1, max_length=300)
+    body: str | None = None
+    origin: WikiOrigin | None = None
+    ai_generated: bool | None = None
+    sources: list[WikiEvidenceInput] | None = None
+    concepts: list[str] | None = None
+    tags: list[str] | None = None
+    exam_critical: bool | None = None
+
+
+class WikiApplyPage(_Output):
+    id: str
+    course: str
+    type: str
+    title: str
+    origin: str
+    ai_generated: bool
+    status: str
+    path: str
+    body: str
+
+
+class WikiApplyOutput(_Output):
+    action: Literal["created", "updated"]
+    actor: str
+    commit: str | None = None
+    page: WikiApplyPage
+
+
+class ReviewDiffLine(_Output):
+    kind: Literal["equal", "added", "removed"]
+    text: str
+    old_line: int | None = None
+    new_line: int | None = None
+
+
+class ReviewItemDetail(_Output):
+    id: str
+    kind: str
+    target_id: str
+    course: str
+    tier: str
+    status: str
+    title: str
+    requester: str
+    assignee: str | None = None
+    decision: str | None = None
+    decided_by: str | None = None
+    decided_at: str | None = None
+    reason: str | None = None
+    created_at: str | None = None
+    updated_at: str | None = None
+    proposal: dict[str, Any] = Field(default_factory=dict)
+    current: dict[str, Any] | None = None
+    proposed: dict[str, Any] | None = None
+    diff: list[ReviewDiffLine] = Field(default_factory=list)
+    evidence: dict[str, Any] = Field(default_factory=dict)
+    audit: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class WikiProposeInput(_Input):
+    page_id: str = Field(min_length=1, max_length=200)
+    title: str | None = Field(default=None, min_length=1, max_length=300)
+    body: str | None = None
+    tags: list[str] | None = None
+    concepts: list[str] | None = None
+    sources: list[WikiEvidenceInput] | None = None
+    reason: str | None = None
+
+
+class WikiProposeOutput(_Output):
+    actor: str
+    page_id: str
+    review_item: ReviewItemDetail
+
+
+class ReviewSubmitInput(_Input):
+    kind: ReviewKind
+    target_id: str = Field(min_length=1, max_length=200)
+    tier: ReviewTier = "normal"
+    title: str | None = Field(default=None, min_length=1, max_length=300)
+    course: Course | None = None
+    assignee: str | None = Field(default=None, max_length=64)
+    reason: str | None = None
+    proposal: dict[str, Any] = Field(default_factory=dict)
+
+
+class ReviewSubmitOutput(_Output):
+    actor: str
+    review_item: ReviewItemDetail
+
+
+class ReviewStatusInput(_Input):
+    review_item_id: str | None = Field(default=None, min_length=1, max_length=64)
+    target_id: str | None = Field(default=None, min_length=1, max_length=200)
+    kind: ReviewKind | None = None
+    tier: ReviewTier | None = None
+    status: ReviewStatus | None = None
+    course: Course | None = None
+    limit: int = Field(default=20, ge=1, le=50)
+
+
+class ReviewStatusOutput(_Output):
+    items: list[ReviewItemDetail]
+
+
 class MCPErrorDetail(_Output):
     code: str
     message: str
@@ -433,6 +563,53 @@ TOOL_DEFINITIONS = [
         ),
         input_schema=UserProfileInput.model_json_schema(),
         output_schema=UserProfileOutput.model_json_schema(),
+        annotations=READ_ONLY_ANNOTATIONS,
+    ),
+    types.Tool(
+        name="wiki_apply",
+        title="Create or update a wiki draft",
+        description=(
+            "Create a new draft or update an existing draft in the token's course. "
+            "ATLAS may write only synthesis pages. Approved and deprecated pages "
+            "cannot be overwritten; use wiki_propose for approved pages."
+        ),
+        input_schema=WikiApplyInput.model_json_schema(),
+        output_schema=WikiApplyOutput.model_json_schema(),
+        annotations=WRITE_ANNOTATIONS,
+    ),
+    types.Tool(
+        name="wiki_propose",
+        title="Propose a change to an approved page",
+        description=(
+            "Create a diff and a pending review item for an approved wiki page "
+            "without changing the page. The token's course scope applies, and "
+            "ATLAS may propose changes only to synthesis pages."
+        ),
+        input_schema=WikiProposeInput.model_json_schema(),
+        output_schema=WikiProposeOutput.model_json_schema(),
+        annotations=WRITE_ANNOTATIONS,
+    ),
+    types.Tool(
+        name="review_submit",
+        title="Request a review",
+        description=(
+            "Submit a wiki page, quiz item, or exam simulation for review. A tutor "
+            "may submit only its own course; ATLAS may submit only synthesis pages. "
+            "Exam-critical items require official or external evidence."
+        ),
+        input_schema=ReviewSubmitInput.model_json_schema(),
+        output_schema=ReviewSubmitOutput.model_json_schema(),
+        annotations=WRITE_ANNOTATIONS,
+    ),
+    types.Tool(
+        name="review_status",
+        title="Read review state",
+        description=(
+            "Read one review item or list review items. A tutor sees only its own "
+            "course; ATLAS sees every course."
+        ),
+        input_schema=ReviewStatusInput.model_json_schema(),
+        output_schema=ReviewStatusOutput.model_json_schema(),
         annotations=READ_ONLY_ANNOTATIONS,
     ),
 ]
@@ -626,6 +803,114 @@ def _source_search_item(
     return payload
 
 
+def _forbidden_scope(scope: str, message: str, **details: Any) -> MCPToolError:
+    return MCPToolError(
+        "mcp.forbidden_scope",
+        message,
+        details={"scope": scope, **details},
+    )
+
+
+def _require_page_write(scope: str, page: WikiPageRecord, *, action: str) -> None:
+    if scope == "atlas":
+        if page.type != "synthesis":
+            raise _forbidden_scope(
+                scope,
+                "ATLAS can only write synthesis pages.",
+                action=action,
+                page_id=page.id,
+                page_type=page.type,
+            )
+        return
+    if scope in COURSE_CODES:
+        if page.course != scope:
+            raise _forbidden_scope(
+                scope,
+                "This token cannot write outside its course.",
+                action=action,
+                page_id=page.id,
+                course=page.course,
+            )
+        return
+    raise _forbidden_scope(scope, "This token cannot write wiki pages.", action=action)
+
+
+def _require_create_write(scope: str, course: str, page_type: str) -> None:
+    if scope == "atlas":
+        if page_type != "synthesis":
+            raise _forbidden_scope(
+                scope,
+                "ATLAS can only create synthesis pages.",
+                action="wiki_apply",
+                course=course,
+                page_type=page_type,
+            )
+        return
+    if scope in COURSE_CODES:
+        if course != scope:
+            raise _forbidden_scope(
+                scope,
+                "This token cannot write outside its course.",
+                action="wiki_apply",
+                course=course,
+            )
+        return
+    raise _forbidden_scope(scope, "This token cannot write wiki pages.", action="wiki_apply")
+
+
+def _review_scope_course(scope: str, item_course: str) -> None:
+    if scope == "atlas" or scope == item_course:
+        return
+    raise _forbidden_scope(
+        scope,
+        "This token cannot read or write review items outside its course.",
+        course=item_course,
+    )
+
+
+def _evidence_payload(values: list[WikiEvidenceInput] | None) -> list[dict[str, Any]] | None:
+    if values is None:
+        return None
+    return [value.model_dump(mode="json") for value in values]
+
+
+def _proposal_source_ids(value: Any) -> set[str]:
+    """Collect source ids from nested review proposal evidence records."""
+
+    found: set[str] = set()
+    if isinstance(value, dict):
+        source_id = value.get("source_id")
+        if isinstance(source_id, str) and source_id:
+            found.add(source_id)
+        for item in value.values():
+            found.update(_proposal_source_ids(item))
+    elif isinstance(value, list):
+        for item in value:
+            found.update(_proposal_source_ids(item))
+    return found
+
+
+async def _audit_write(
+    session: AsyncSession,
+    *,
+    actor: str,
+    action: str,
+    target_type: str,
+    target_id: str,
+    details: dict[str, Any],
+) -> None:
+    session.add(
+        AuditLog(
+            actor=actor,
+            action=action,
+            target_type=target_type,
+            target_id=target_id,
+            details=details,
+        )
+    )
+    await session.commit()
+
+
 class MCPTools:
     """Tool implementations bound to one running study service."""
 
@@ -636,7 +921,13 @@ class MCPTools:
     def settings(self) -> Settings:
         return cast(Settings, self.app.state.settings)
 
-    async def call(self, name: str, arguments: dict[str, Any] | None) -> BaseModel:
+    async def call(
+        self,
+        name: str,
+        arguments: dict[str, Any] | None,
+        *,
+        scope: str | None = None,
+    ) -> BaseModel:
         handlers: dict[
             str,
             tuple[type[BaseModel], Callable[[Any], Awaitable[BaseModel]]],
@@ -649,16 +940,36 @@ class MCPTools:
             "wiki_lint": (WikiLintInput, self._wiki_lint),
             "user_profile": (UserProfileInput, self._user_profile),
         }
+        scoped_handlers: dict[
+            str,
+            tuple[type[BaseModel], Callable[[Any, str], Awaitable[BaseModel]]],
+        ] = {
+            "wiki_apply": (WikiApplyInput, self._wiki_apply),
+            "wiki_propose": (WikiProposeInput, self._wiki_propose),
+            "review_submit": (ReviewSubmitInput, self._review_submit),
+            "review_status": (ReviewStatusInput, self._review_status),
+        }
         entry = handlers.get(name)
-        if entry is None:
+        scoped_entry = scoped_handlers.get(name)
+        if entry is None and scoped_entry is None:
             raise MCPToolError(
                 "mcp.unsupported_tool",
                 "The requested MCP tool is not supported.",
                 details={"tool": name},
             )
-        input_model, handler = entry
         try:
-            return await handler(_validate(input_model, arguments))
+            if entry is not None:
+                input_model, handler = entry
+                return await handler(_validate(input_model, arguments))
+            if scope not in MCP_SCOPES:
+                raise _forbidden_scope(
+                    scope or "",
+                    "The write tool requires an authenticated MCP scope.",
+                    tool=name,
+                )
+            assert scoped_entry is not None
+            scoped_input, scoped_handler = scoped_entry
+            return await scoped_handler(_validate(scoped_input, arguments), scope)
         except MCPToolError:
             raise
         except WikiNotFound as exc:
@@ -1144,6 +1455,477 @@ class MCPTools:
             language=ui_language_or_default(user.language if user is not None else None)
         )
 
+    def _review(self) -> ReviewService:
+        settings = self.settings
+        wiki: WikiService = self.app.state.wiki
+        return ReviewService(settings, wiki)
+
+    async def _guard_page_write(
+        self,
+        session: AsyncSession,
+        page: WikiPageRecord,
+        *,
+        scope: str,
+    ) -> None:
+        declared = frontmatter_sensitivity(page.frontmatter)
+        if is_sensitive(declared):
+            raise await _mcp_sensitivity_blocked(
+                session,
+                target_type="wiki_page",
+                target_id=page.id,
+                sensitivity=declared,
+                message="This wiki page is local-only and cannot be written through MCP.",
+                page_id=page.id,
+                scope=scope,
+            )
+        sensitive_ids = await _sensitive_source_ids(session)
+        sensitive_pages = await _sensitive_evidence_pages(session, sensitive_ids)
+        if page.id in sensitive_pages or not _page_frontmatter_visible(page, sensitive_ids):
+            raise MCPToolError(
+                "mcp.not_found",
+                "The requested wiki page was not found.",
+                details={"page_id": page.id},
+            )
+
+    async def _guard_evidence_sources(
+        self,
+        session: AsyncSession,
+        sources: list[dict[str, Any]] | None,
+        *,
+        scope: str,
+    ) -> None:
+        if not sources:
+            return
+        for source_id in {str(source["source_id"]) for source in sources}:
+            try:
+                identifier = uuid.UUID(source_id)
+            except ValueError:
+                continue
+            source = await session.get(Source, identifier)
+            if source is not None and not may_leave_machine(source.sensitivity):
+                raise await _mcp_sensitivity_blocked(
+                    session,
+                    target_type="source",
+                    target_id=str(source.id),
+                    sensitivity=source.sensitivity,
+                    message=(
+                        "This evidence comes from local-only material and "
+                        "cannot be used through MCP."
+                    ),
+                    source_id=str(source.id),
+                    scope=scope,
+                )
+
+    def _apply_page(self, page: WikiPageRecord) -> WikiApplyPage:
+        return WikiApplyPage(
+            id=page.id,
+            course=page.course,
+            type=page.type,
+            title=page.title,
+            origin=page.origin,
+            ai_generated=page.ai_generated,
+            status=page.status,
+            path=page.path,
+            body=page.body,
+        )
+
+    async def _wiki_apply(self, arguments: WikiApplyInput, scope: str) -> WikiApplyOutput:
+        wiki: WikiService = self.app.state.wiki
+        sources = _evidence_payload(arguments.sources)
+
+        if arguments.page_id is not None:
+            page, _links = await wiki.get_page(arguments.page_id)
+            if arguments.course is not None and arguments.course != page.course:
+                raise MCPToolError(
+                    "mcp.validation_error",
+                    "course does not match the page being updated.",
+                    details={
+                        "errors": [
+                            {
+                                "loc": ["course"],
+                                "msg": "must match the page course",
+                                "type": "value_error",
+                            }
+                        ],
+                        "page_id": page.id,
+                    },
+                )
+            _require_page_write(scope, page, action="wiki_apply")
+            if page.status != "draft":
+                raise MCPToolError(
+                    "mcp.conflict",
+                    "Only draft pages can be updated through MCP; use wiki_propose.",
+                    details={"page_id": page.id, "status": page.status},
+                )
+            updates = {
+                "title": arguments.title,
+                "body": arguments.body,
+                "tags": arguments.tags,
+                "concepts": arguments.concepts,
+                "sources": sources,
+                "origin": arguments.origin,
+                "ai_generated": arguments.ai_generated,
+                "exam_critical": arguments.exam_critical,
+            }
+            if all(value is None for value in updates.values()):
+                raise MCPToolError(
+                    "mcp.validation_error",
+                    "At least one draft field must be supplied.",
+                    details={
+                        "errors": [
+                            {
+                                "loc": ["page_id"],
+                                "msg": "no update fields were supplied",
+                                "type": "value_error",
+                            }
+                        ]
+                    },
+                )
+            async with self.app.state.db.session() as session:
+                await self._guard_page_write(session, page, scope=scope)
+                await self._guard_evidence_sources(session, sources, scope=scope)
+                updated, _lint, commit = await wiki.update_draft_page(
+                    session,
+                    actor=scope,
+                    page_id=page.id,
+                    title=arguments.title,
+                    body=arguments.body,
+                    tags=arguments.tags,
+                    concepts=arguments.concepts,
+                    sources=sources,
+                    origin=arguments.origin,
+                    ai_generated=arguments.ai_generated,
+                    exam_critical=arguments.exam_critical,
+                )
+                await _audit_write(
+                    session,
+                    actor=scope,
+                    action="mcp.wiki_apply",
+                    target_type="wiki_page",
+                    target_id=updated.id,
+                    details={
+                        "scope": scope,
+                        "action": "updated",
+                        "page_id": updated.id,
+                        "status": updated.status,
+                        "commit": commit,
+                    },
+                )
+            return WikiApplyOutput(
+                action="updated",
+                actor=scope,
+                commit=commit,
+                page=self._apply_page(updated),
+            )
+
+        if arguments.course is None or arguments.type is None or arguments.title is None:
+            raise MCPToolError(
+                "mcp.validation_error",
+                "course, type, and title are required when page_id is not supplied.",
+                details={
+                    "errors": [
+                        {
+                            "loc": [field],
+                            "msg": "is required when creating a page",
+                            "type": "missing",
+                        }
+                        for field, value in (
+                            ("course", arguments.course),
+                            ("type", arguments.type),
+                            ("title", arguments.title),
+                        )
+                        if value is None
+                    ]
+                },
+            )
+        _require_create_write(scope, arguments.course, arguments.type)
+        async with self.app.state.db.session() as session:
+            await self._guard_evidence_sources(session, sources, scope=scope)
+            page, _lint, commit = await wiki.create_draft_page(
+                session,
+                actor=scope,
+                course=arguments.course,
+                page_type=arguments.type,
+                title=arguments.title,
+                body=arguments.body or "",
+                origin=arguments.origin or "ai",
+                ai_generated=(
+                    arguments.ai_generated if arguments.ai_generated is not None else True
+                ),
+                sources=sources or [],
+                concepts=arguments.concepts or [],
+                tags=arguments.tags or [],
+                exam_critical=bool(arguments.exam_critical),
+            )
+            await _audit_write(
+                session,
+                actor=scope,
+                action="mcp.wiki_apply",
+                target_type="wiki_page",
+                target_id=page.id,
+                details={
+                    "scope": scope,
+                    "action": "created",
+                    "page_id": page.id,
+                    "status": page.status,
+                    "commit": commit,
+                },
+            )
+        return WikiApplyOutput(
+            action="created",
+            actor=scope,
+            commit=commit,
+            page=self._apply_page(page),
+        )
+
+    async def _wiki_propose(self, arguments: WikiProposeInput, scope: str) -> WikiProposeOutput:
+        wiki: WikiService = self.app.state.wiki
+        page, _links = await wiki.get_page(arguments.page_id)
+        _require_page_write(scope, page, action="wiki_propose")
+        if page.status != "approved":
+            raise MCPToolError(
+                "mcp.conflict",
+                "wiki_propose only applies to approved pages; use wiki_apply for drafts.",
+                details={"page_id": page.id, "status": page.status},
+            )
+
+        proposal: dict[str, Any] = {}
+        if arguments.title is not None:
+            proposal["title"] = arguments.title
+        if arguments.body is not None:
+            proposal["body"] = arguments.body
+        if arguments.tags is not None:
+            proposal["tags"] = arguments.tags
+        if arguments.concepts is not None:
+            proposal["concepts"] = arguments.concepts
+        sources = _evidence_payload(arguments.sources)
+        if sources is not None:
+            proposal["sources"] = sources
+        if not proposal:
+            raise MCPToolError(
+                "mcp.validation_error",
+                "At least one proposed change is required.",
+                details={
+                    "errors": [
+                        {
+                            "loc": ["page_id"],
+                            "msg": "no proposal fields were supplied",
+                            "type": "value_error",
+                        }
+                    ]
+                },
+            )
+
+        async with self.app.state.db.session() as session:
+            await self._guard_page_write(session, page, scope=scope)
+            await self._guard_evidence_sources(session, sources, scope=scope)
+            item = await self._review().submit(
+                session,
+                actor=scope,
+                kind="wiki_page",
+                target_id=page.id,
+                tier="normal",
+                reason=arguments.reason,
+                proposal=proposal,
+            )
+            await _audit_write(
+                session,
+                actor=scope,
+                action="mcp.wiki_propose",
+                target_type="wiki_page",
+                target_id=page.id,
+                details={
+                    "scope": scope,
+                    "page_id": page.id,
+                    "review_item_id": item["id"],
+                    "tier": item["tier"],
+                    "status": item["status"],
+                },
+            )
+        return WikiProposeOutput(
+            actor=scope,
+            page_id=page.id,
+            review_item=ReviewItemDetail.model_validate(item),
+        )
+
+    async def _review_submit(self, arguments: ReviewSubmitInput, scope: str) -> ReviewSubmitOutput:
+        wiki: WikiService = self.app.state.wiki
+        review = self._review()
+        proposal = dict(arguments.proposal or {})
+        page: WikiPageRecord | None = None
+        course: str | None
+
+        if arguments.kind == "wiki_page":
+            page, _links = await wiki.get_page(arguments.target_id)
+            _require_page_write(scope, page, action="review_submit")
+            if arguments.course is not None and arguments.course != page.course:
+                raise MCPToolError(
+                    "mcp.validation_error",
+                    "course does not match the page being submitted.",
+                    details={
+                        "errors": [
+                            {
+                                "loc": ["course"],
+                                "msg": "must match the page course",
+                                "type": "value_error",
+                            }
+                        ],
+                        "page_id": page.id,
+                    },
+                )
+            course = page.course
+        else:
+            if scope not in COURSE_CODES:
+                raise _forbidden_scope(
+                    scope,
+                    "ATLAS can only submit synthesis pages for review.",
+                    action="review_submit",
+                    kind=arguments.kind,
+                )
+            raw_course = arguments.course or proposal.get("course")
+            course = str(raw_course) if isinstance(raw_course, str) else None
+            if course is None:
+                raise MCPToolError(
+                    "mcp.validation_error",
+                    "A course is required for this review item.",
+                    details={
+                        "errors": [
+                            {
+                                "loc": ["course"],
+                                "msg": "is required for this review kind",
+                                "type": "missing",
+                            }
+                        ]
+                    },
+                )
+            if course != scope:
+                raise _forbidden_scope(
+                    scope,
+                    "This token cannot submit review items outside its course.",
+                    action="review_submit",
+                    course=course,
+                )
+
+        source_ids = _proposal_source_ids(proposal)
+        async with self.app.state.db.session() as session:
+            if page is not None:
+                await self._guard_page_write(session, page, scope=scope)
+            if source_ids:
+                await self._guard_evidence_sources(
+                    session,
+                    [{"source_id": source_id} for source_id in source_ids],
+                    scope=scope,
+                )
+            item = await review.submit(
+                session,
+                actor=scope,
+                kind=arguments.kind,
+                target_id=arguments.target_id,
+                tier=arguments.tier,
+                title=arguments.title,
+                course=course,
+                assignee=arguments.assignee,
+                reason=arguments.reason,
+                proposal=proposal,
+            )
+            await _audit_write(
+                session,
+                actor=scope,
+                action="mcp.review_submit",
+                target_type="review_item",
+                target_id=item["id"],
+                details={
+                    "scope": scope,
+                    "review_item_id": item["id"],
+                    "kind": item["kind"],
+                    "target_id": item["target_id"],
+                    "course": item["course"],
+                    "tier": item["tier"],
+                    "status": item["status"],
+                },
+            )
+        return ReviewSubmitOutput(
+            actor=scope,
+            review_item=ReviewItemDetail.model_validate(item),
+        )
+
+    async def _review_item_visible(
+        self,
+        session: AsyncSession,
+        item: dict[str, Any],
+        *,
+        sensitive_ids: set[str] | None = None,
+    ) -> bool:
+        if item["kind"] != "wiki_page":
+            return True
+        try:
+            page = self.app.state.wiki.repository.find(item["target_id"])
+        except WikiNotFound:
+            return True
+        ids = sensitive_ids if sensitive_ids is not None else await _sensitive_source_ids(session)
+        sensitive_pages = await _sensitive_evidence_pages(session, ids)
+        return page.id not in sensitive_pages and _page_frontmatter_visible(page, ids)
+
+    async def _review_status(self, arguments: ReviewStatusInput, scope: str) -> ReviewStatusOutput:
+        review = self._review()
+        async with self.app.state.db.session() as session:
+            if arguments.review_item_id is not None:
+                try:
+                    item_id = uuid.UUID(arguments.review_item_id)
+                except ValueError as exc:
+                    raise MCPToolError(
+                        "mcp.validation_error",
+                        "review_item_id must be a UUID.",
+                        details={
+                            "errors": [
+                                {
+                                    "loc": ["review_item_id"],
+                                    "msg": "must be a UUID",
+                                    "type": "value_error",
+                                }
+                            ]
+                        },
+                    ) from exc
+                item = await review.get_item(session, item_id)
+                _review_scope_course(scope, item["course"])
+                if not await self._review_item_visible(session, item):
+                    raise MCPToolError(
+                        "mcp.not_found",
+                        "The requested review item was not found.",
+                        details={"review_item_id": arguments.review_item_id},
+                    )
+                return ReviewStatusOutput(items=[ReviewItemDetail.model_validate(item)])
+
+            if arguments.course is not None and scope != "atlas" and arguments.course != scope:
+                raise _forbidden_scope(
+                    scope,
+                    "This token cannot read review items outside its course.",
+                    action="review_status",
+                    course=arguments.course,
+                )
+            course = arguments.course if scope == "atlas" else scope
+            summaries = await review.list_items(
+                session,
+                kind=arguments.kind,
+                tier=arguments.tier,
+                status=arguments.status,
+                course=course,
+                target_id=arguments.target_id,
+                limit=arguments.limit,
+            )
+            sensitive_ids = await _sensitive_source_ids(session)
+            items: list[ReviewItemDetail] = []
+            for summary in summaries:
+                detail = await review.get_item(session, uuid.UUID(summary["id"]))
+                if not await self._review_item_visible(
+                    session,
+                    detail,
+                    sensitive_ids=sensitive_ids,
+                ):
+                    continue
+                items.append(ReviewItemDetail.model_validate(detail))
+            return ReviewStatusOutput(items=items)
+
     async def _query_vector(
         self, session: AsyncSession, term: str
     ) -> tuple[list[float] | None, str, Diagnostic | None]:
@@ -1222,13 +2004,25 @@ class MCPEndpoint:
     ) -> types.ListToolsResult:
         return types.ListToolsResult(tools=TOOL_DEFINITIONS)
 
+    def _request_scope(self, context: ServerRequestContext[Any]) -> str | None:
+        request = context.request
+        raw_scope = getattr(request, "scope", None)
+        if not isinstance(raw_scope, dict):
+            return None
+        value = raw_scope.get("atlas_mcp_scope")
+        return value if isinstance(value, str) else None
+
     async def _call_tool(
         self,
         context: ServerRequestContext[Any],
         params: types.CallToolRequestParams,
     ) -> types.CallToolResult:
         try:
-            output = await self.tools.call(params.name, params.arguments)
+            output = await self.tools.call(
+                params.name,
+                params.arguments,
+                scope=self._request_scope(context),
+            )
             return _success_result(output)
         except MCPToolError as exc:
             return _error_result(exc)
@@ -1311,6 +2105,7 @@ class MCPEndpoint:
             )
             return
 
+        scope["atlas_mcp_scope"] = token_scope
         await self.manager.handle_request(scope, receive, send)
 
 

@@ -1520,6 +1520,60 @@ class WikiService:
             report, commit = await self._persist(session, updated, actor=actor, action="update")
             return updated, report, commit
 
+    async def update_draft_page(
+        self,
+        session: AsyncSession,
+        *,
+        actor: str,
+        page_id: str,
+        title: str | None = None,
+        body: str | None = None,
+        tags: list[str] | None = None,
+        concepts: list[str] | None = None,
+        sources: list[dict[str, Any]] | None = None,
+        origin: str | None = None,
+        ai_generated: bool | None = None,
+        exam_critical: bool | None = None,
+    ) -> tuple[WikiPageRecord, dict[str, Any], str | None]:
+        """Update an agent-owned draft without weakening the approved-page lock."""
+
+        async with self._lock:
+            page = self.repository.find(page_id)
+            if page.status != "draft":
+                raise WikiPageLocked(page.id, page.status)
+            if page.type == "source":
+                raise WikiNotEditable(page.id)
+
+            frontmatter = dict(page.frontmatter)
+            if title is not None:
+                frontmatter["title"] = title.strip()
+            if tags is not None:
+                frontmatter["tags"] = tags
+            if concepts is not None:
+                frontmatter["concepts"] = concepts
+            if sources is not None:
+                frontmatter["sources"] = sources
+            if origin is not None:
+                frontmatter["origin"] = origin
+            if ai_generated is not None:
+                frontmatter["ai_generated"] = ai_generated
+            if exam_critical is True:
+                frontmatter["exam_critical"] = True
+            elif exam_critical is False:
+                frontmatter.pop("exam_critical", None)
+            frontmatter["updated_at"] = isoformat(utcnow())
+
+            updated = replace(
+                page,
+                title=str(frontmatter["title"]),
+                body=(body.strip() if body is not None else page.body),
+                origin=str(frontmatter["origin"]),
+                ai_generated=bool(frontmatter["ai_generated"]),
+                frontmatter=frontmatter,
+            )
+            report, commit = await self._persist(session, updated, actor=actor, action="update")
+            return updated, report, commit
+
     async def approve_from_review(
         self,
         session: AsyncSession,

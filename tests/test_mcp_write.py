@@ -1,0 +1,698 @@
+"""MCP write contract tests: scoped drafts, proposals, review, audit, and Git."""
+
+from __future__ import annotations
+
+from typing import Any, cast
+
+from sqlalchemy import select
+
+from atlas.db import Database
+from atlas.models import AuditLog, ReviewItem
+from tests.test_mcp import (
+    error_payload,
+    issue_token,
+    mcp_session,
+    seed_wiki_page,
+    sync_wiki,
+)
+from tests.test_wiki import git
+
+
+async def call_tool(session: Any, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    result = await session.call_tool(name, arguments)
+    assert result.is_error is False, error_payload(result)
+    return cast(dict[str, Any], result.structured_content)
+
+
+async def test_wiki_apply_creates_and_updates_a_draft_with_git_history_and_audit(
+    app: Any, database: Database, settings: Any
+) -> None:
+    token = await issue_token(database, "ada")
+    async with mcp_session(app, "ada", token) as session:
+        created = await call_tool(
+            session,
+            "wiki_apply",
+            {
+                "course": "ada",
+                "type": "concept",
+                "title": "Agent recursion",
+                "body": "Recursion needs a base case.",
+                "origin": "ai",
+                "ai_generated": True,
+                "concepts": ["ada.concept.recursion"],
+                "tags": ["recursion"],
+            },
+        )
+
+    assert created["action"] == "created"
+    assert created["actor"] == "ada"
+    assert created["commit"]
+    page = created["page"]
+    page_id = page["id"]
+    assert page["id"] == "ada.concept.agent-recursion"
+    assert page["course"] == "ada"
+    assert page["type"] == "concept"
+    assert page["status"] == "draft"
+    assert page["origin"] == "ai"
+    assert page["ai_generated"] is True
+    assert page["body"] == "Recursion needs a base case."
+
+    first_commit = git(settings.wiki_dir, "log", "-1", "--format=%H%n%s%n%b")
+    assert page_id in first_commit
+    assert "[draft]" in first_commit
+    assert "by ada" in first_commit
+    assert "Wiki-Actor: ada" in first_commit
+
+    async with mcp_session(app, "ada", token) as session:
+        updated = await call_tool(
+            session,
+            "wiki_apply",
+            {
+                "page_id": page_id,
+                "body": "Recursion needs a base case and progress toward it.",
+                "tags": ["recursion", "draft"],
+            },
+        )
+
+    assert updated["action"] == "updated"
+    assert updated["commit"]
+    assert updated["commit"] != created["commit"]
+    assert updated["page"]["id"] == page_id
+    assert updated["page"]["status"] == "draft"
+    assert updated["page"]["body"] == ("Recursion needs a base case and progress toward it.")
+
+    history = git(
+        settings.wiki_dir,
+        "log",
+        "--format=%s",
+        "--",
+        updated["page"]["path"],
+    ).splitlines()
+    assert len(history) == 2
+    assert all(page_id in subject for subject in history)
+
+    async with database.session() as db:
+        audits = list(
+            await db.scalars(
+                select(AuditLog)
+                .where(
+                    AuditLog.action == "mcp.wiki_apply",
+                    AuditLog.target_type == "wiki_page",
+                    AuditLog.target_id == page_id,
+                )
+                .order_by(AuditLog.id)
+            )
+        )
+    assert [row.actor for row in audits] == ["ada", "ada"]
+    assert [row.details["action"] for row in audits] == ["created", "updated"]
+    assert [row.details["status"] for row in audits] == ["draft", "draft"]
+    assert {row.details["scope"] for row in audits} == {"ada"}
+    assert audits[0].details["commit"] == created["commit"]
+    assert audits[1].details["commit"] == updated["commit"]
+
+
+async def test_wiki_apply_scope_is_confined_to_the_tutor_course_and_atlas_syntheses(
+    app: Any, database: Database
+) -> None:
+    euler_draft = seed_wiki_page(
+        app,
+        course="euler",
+        page_type="concept",
+        slug="euler-draft",
+        title="Euler draft",
+        body="Euler draft body.",
+        status="draft",
+    )
+    ada_draft = seed_wiki_page(
+        app,
+        course="ada",
+        page_type="concept",
+        slug="ada-draft",
+        title="Ada draft",
+        body="Ada draft body.",
+        status="draft",
+    )
+    await sync_wiki(app, database)
+
+    ada_token = await issue_token(database, "ada")
+    async with mcp_session(app, "ada", ada_token) as session:
+        cross_create = await session.call_tool(
+            "wiki_apply",
+            {
+                "course": "euler",
+                "type": "concept",
+                "title": "Cross-course draft",
+                "body": "Should not be written.",
+            },
+        )
+        create_error = error_payload(cross_create)
+        assert create_error["code"] == "mcp.forbidden_scope"
+        assert create_error["details"] == {
+            "scope": "ada",
+            "action": "wiki_apply",
+            "course": "euler",
+        }
+
+        cross_update = await session.call_tool(
+            "wiki_apply",
+            {"page_id": euler_draft, "body": "Cross-course overwrite."},
+        )
+        update_error = error_payload(cross_update)
+        assert update_error["code"] == "mcp.forbidden_scope"
+        assert update_error["details"] == {
+            "scope": "ada",
+            "action": "wiki_apply",
+            "page_id": euler_draft,
+            "course": "euler",
+        }
+
+    atlas_token = await issue_token(database, "atlas")
+    async with mcp_session(app, "atlas", atlas_token) as session:
+        synthesis = await call_tool(
+            session,
+            "wiki_apply",
+            {
+                "course": "euler",
+                "type": "synthesis",
+                "title": "Cross-course synthesis",
+                "body": "A manager-level synthesis.",
+            },
+        )
+        assert synthesis["page"]["course"] == "euler"
+        assert synthesis["page"]["type"] == "synthesis"
+        assert synthesis["page"]["status"] == "draft"
+
+        updated = await call_tool(
+            session,
+            "wiki_apply",
+            {
+                "page_id": synthesis["page"]["id"],
+                "body": "A revised manager-level synthesis.",
+            },
+        )
+        assert updated["action"] == "updated"
+        assert updated["page"]["body"] == "A revised manager-level synthesis."
+
+        concept_create = await session.call_tool(
+            "wiki_apply",
+            {
+                "course": "ada",
+                "type": "concept",
+                "title": "ATLAS concept",
+                "body": "ATLAS cannot write concepts.",
+            },
+        )
+        concept_error = error_payload(concept_create)
+        assert concept_error["code"] == "mcp.forbidden_scope"
+        assert concept_error["details"]["page_type"] == "concept"
+
+        concept_update = await session.call_tool(
+            "wiki_apply",
+            {"page_id": ada_draft, "body": "ATLAS cannot update concepts."},
+        )
+        update_concept_error = error_payload(concept_update)
+        assert update_concept_error["code"] == "mcp.forbidden_scope"
+        assert update_concept_error["details"]["page_id"] == ada_draft
+
+    async with mcp_session(app, "ada", ada_token) as session:
+        untouched = await call_tool(session, "wiki_get", {"page_id": euler_draft})
+    assert untouched["body"] == "Euler draft body."
+
+
+async def test_wiki_propose_returns_a_diff_and_review_item_without_changing_the_page(
+    app: Any, database: Database, settings: Any
+) -> None:
+    page_id = seed_wiki_page(
+        app,
+        course="ada",
+        page_type="concept",
+        slug="recursion-proposal",
+        title="Recursion proposal",
+        body="The approved wording.",
+        status="approved",
+    )
+    await sync_wiki(app, database)
+    baseline = app.state.wiki.repository.commit(
+        actor="student",
+        action="create",
+        page_id=page_id,
+        status="approved",
+    )
+    assert baseline
+    before_count = git(settings.wiki_dir, "rev-list", "--count", "HEAD").strip()
+
+    token = await issue_token(database, "ada")
+    async with mcp_session(app, "ada", token) as session:
+        result = await call_tool(
+            session,
+            "wiki_propose",
+            {
+                "page_id": page_id,
+                "body": "The proposed wording.",
+                "tags": ["python", "reviewed"],
+                "reason": "Improve the explanation.",
+            },
+        )
+
+    assert result["actor"] == "ada"
+    assert result["page_id"] == page_id
+    item = result["review_item"]
+    assert item["status"] == "pending"
+    assert item["kind"] == "wiki_page"
+    assert item["target_id"] == page_id
+    assert item["course"] == "ada"
+    assert item["tier"] == "normal"
+    assert item["requester"] == "ada"
+    assert item["assignee"] == "ada"
+    assert item["reason"] == "Improve the explanation."
+    assert item["current"]["body"] == "The approved wording."
+    assert item["proposed"]["body"] == "The proposed wording."
+    assert item["proposed"]["tags"] == ["python", "reviewed"]
+    assert any(
+        line["kind"] == "removed" and line["text"] == "The approved wording."
+        for line in item["diff"]
+    )
+    assert any(
+        line["kind"] == "added" and line["text"] == "The proposed wording." for line in item["diff"]
+    )
+    assert any(
+        line["kind"] == "added" and line["text"] == "tags: python, reviewed"
+        for line in item["diff"]
+    )
+
+    async with mcp_session(app, "ada", token) as session:
+        current = await call_tool(session, "wiki_get", {"page_id": page_id})
+    assert current["body"] == "The approved wording."
+    assert current["status"] == "approved"
+    assert current["tags"] == []
+
+    after_count = git(settings.wiki_dir, "rev-list", "--count", "HEAD").strip()
+    assert after_count == before_count
+
+    async with database.session() as db:
+        stored = await db.scalar(select(ReviewItem).where(ReviewItem.target_id == page_id))
+        assert stored is not None
+        audits = list(
+            await db.scalars(
+                select(AuditLog)
+                .where(AuditLog.target_id.in_([page_id, str(stored.id)]))
+                .order_by(AuditLog.id)
+            )
+        )
+    assert stored.status == "pending"
+    assert stored.proposed_content == {
+        "body": "The proposed wording.",
+        "tags": ["python", "reviewed"],
+    }
+    actions = {(row.action, row.actor) for row in audits}
+    assert ("mcp.wiki_propose", "ada") in actions
+    assert ("review.submit", "ada") in actions
+
+
+async def test_wiki_propose_requires_an_approved_page(app: Any, database: Database) -> None:
+    draft_id = seed_wiki_page(
+        app,
+        course="ada",
+        page_type="concept",
+        slug="proposal-draft",
+        title="Proposal draft",
+        body="Still a draft.",
+        status="draft",
+    )
+    await sync_wiki(app, database)
+
+    token = await issue_token(database, "ada")
+    async with mcp_session(app, "ada", token) as session:
+        result = await session.call_tool(
+            "wiki_propose",
+            {"page_id": draft_id, "body": "A proposal for a draft."},
+        )
+        error = error_payload(result)
+
+    assert error["code"] == "mcp.conflict"
+    assert error["details"] == {"page_id": draft_id, "status": "draft"}
+
+
+async def test_review_submit_creates_a_tiered_item_and_review_status_respects_scope(
+    app: Any, database: Database
+) -> None:
+    euler_page = seed_wiki_page(
+        app,
+        course="euler",
+        page_type="concept",
+        slug="euler-review-target",
+        title="Euler review target",
+        body="Euler approved body.",
+        status="approved",
+    )
+    ada_synthesis = seed_wiki_page(
+        app,
+        course="ada",
+        page_type="synthesis",
+        slug="ada-synthesis",
+        title="Ada synthesis",
+        body="An approved synthesis.",
+        status="approved",
+    )
+    ada_concept = seed_wiki_page(
+        app,
+        course="ada",
+        page_type="concept",
+        slug="ada-review-target",
+        title="Ada review target",
+        body="Ada approved body.",
+        status="approved",
+    )
+    await sync_wiki(app, database)
+
+    ada_token = await issue_token(database, "ada")
+    async with mcp_session(app, "ada", ada_token) as session:
+        cross_course = await session.call_tool(
+            "review_submit",
+            {
+                "kind": "quiz_item",
+                "target_id": "euler-quiz-1",
+                "title": "Cross-course quiz",
+                "course": "euler",
+                "proposal": {"question": "Should not be allowed."},
+            },
+        )
+        cross_error = error_payload(cross_course)
+        assert cross_error["code"] == "mcp.forbidden_scope"
+        assert cross_error["details"] == {
+            "scope": "ada",
+            "course": "euler",
+            "action": "review_submit",
+        }
+
+        cross_page = await session.call_tool(
+            "review_submit",
+            {"kind": "wiki_page", "target_id": euler_page},
+        )
+        cross_page_error = error_payload(cross_page)
+        assert cross_page_error["code"] == "mcp.forbidden_scope"
+        assert cross_page_error["details"]["page_id"] == euler_page
+
+        submitted = await call_tool(
+            session,
+            "review_submit",
+            {
+                "kind": "quiz_item",
+                "target_id": "ada-quiz-1",
+                "tier": "exam-critical",
+                "title": "Exam question on recursion",
+                "course": "ada",
+                "reason": "Check the answer key.",
+                "proposal": {"question": "What stops a recursive function?"},
+            },
+        )
+        quiz_item = submitted["review_item"]
+        assert quiz_item["status"] == "pending"
+        assert quiz_item["tier"] == "exam-critical"
+        assert quiz_item["course"] == "ada"
+        assert quiz_item["requester"] == "ada"
+        assert quiz_item["assignee"] == "ada"
+        assert quiz_item["reason"] == "Check the answer key."
+        assert quiz_item["evidence"]["required"] is True
+        assert quiz_item["audit"][-1]["action"] == "review.submit"
+
+        status = await call_tool(
+            session,
+            "review_status",
+            {"review_item_id": quiz_item["id"]},
+        )
+        assert [item["id"] for item in status["items"]] == [quiz_item["id"]]
+        assert status["items"][0]["status"] == "pending"
+        assert status["items"][0]["tier"] == "exam-critical"
+
+        listing = await call_tool(
+            session,
+            "review_status",
+            {"status": "pending"},
+        )
+        assert [item["id"] for item in listing["items"]] == [quiz_item["id"]]
+
+    euler_token = await issue_token(database, "euler")
+    async with mcp_session(app, "euler", euler_token) as session:
+        hidden = await session.call_tool(
+            "review_status",
+            {"review_item_id": quiz_item["id"]},
+        )
+        hidden_error = error_payload(hidden)
+        assert hidden_error["code"] == "mcp.forbidden_scope"
+        assert hidden_error["details"] == {"scope": "euler", "course": "ada"}
+
+        own_listing = await call_tool(session, "review_status", {})
+        assert own_listing["items"] == []
+
+    atlas_token = await issue_token(database, "atlas")
+    async with mcp_session(app, "atlas", atlas_token) as session:
+        non_wiki = await session.call_tool(
+            "review_submit",
+            {
+                "kind": "quiz_item",
+                "target_id": "atlas-quiz-1",
+                "title": "ATLAS quiz",
+                "course": "ada",
+            },
+        )
+        assert error_payload(non_wiki)["code"] == "mcp.forbidden_scope"
+
+        synthesis_submit = await call_tool(
+            session,
+            "review_submit",
+            {
+                "kind": "wiki_page",
+                "target_id": ada_synthesis,
+                "reason": "Manager review.",
+                "proposal": {"body": "A manager-proposed synthesis."},
+            },
+        )
+        synthesis_item = synthesis_submit["review_item"]
+        assert synthesis_item["status"] == "pending"
+        assert synthesis_item["course"] == "ada"
+        assert synthesis_item["requester"] == "atlas"
+
+        concept_submit = await session.call_tool(
+            "review_submit",
+            {"kind": "wiki_page", "target_id": ada_concept},
+        )
+        assert error_payload(concept_submit)["code"] == "mcp.forbidden_scope"
+
+        all_items = await call_tool(session, "review_status", {})
+        assert {item["id"] for item in all_items["items"]} == {
+            quiz_item["id"],
+            synthesis_item["id"],
+        }
+
+    async with database.session() as db:
+        audits = list(
+            await db.scalars(
+                select(AuditLog).where(AuditLog.action == "mcp.review_submit").order_by(AuditLog.id)
+            )
+        )
+    assert {row.actor for row in audits} == {"ada", "atlas"}
+    assert {row.details["scope"] for row in audits} == {"ada", "atlas"}
+
+
+async def test_wiki_propose_scope_allows_tutor_own_course_and_atlas_syntheses_only(
+    app: Any, database: Database
+) -> None:
+    euler_synthesis = seed_wiki_page(
+        app,
+        course="euler",
+        page_type="synthesis",
+        slug="euler-synthesis",
+        title="Euler synthesis",
+        body="Euler approved synthesis.",
+        status="approved",
+    )
+    ada_synthesis = seed_wiki_page(
+        app,
+        course="ada",
+        page_type="synthesis",
+        slug="ada-synthesis",
+        title="Ada synthesis",
+        body="Ada approved synthesis.",
+        status="approved",
+    )
+    ada_concept = seed_wiki_page(
+        app,
+        course="ada",
+        page_type="concept",
+        slug="ada-concept",
+        title="Ada concept",
+        body="Ada approved concept.",
+        status="approved",
+    )
+    await sync_wiki(app, database)
+
+    ada_token = await issue_token(database, "ada")
+    async with mcp_session(app, "ada", ada_token) as session:
+        cross = await session.call_tool(
+            "wiki_propose",
+            {"page_id": euler_synthesis, "body": "Cross-course proposal."},
+        )
+        cross_error = error_payload(cross)
+        assert cross_error["code"] == "mcp.forbidden_scope"
+        assert cross_error["details"] == {
+            "scope": "ada",
+            "action": "wiki_propose",
+            "page_id": euler_synthesis,
+            "course": "euler",
+        }
+
+    atlas_token = await issue_token(database, "atlas")
+    async with mcp_session(app, "atlas", atlas_token) as session:
+        concept = await session.call_tool(
+            "wiki_propose",
+            {"page_id": ada_concept, "body": "ATLAS concept proposal."},
+        )
+        concept_error = error_payload(concept)
+        assert concept_error["code"] == "mcp.forbidden_scope"
+        assert concept_error["details"]["page_type"] == "concept"
+
+        synthesis = await call_tool(
+            session,
+            "wiki_propose",
+            {"page_id": ada_synthesis, "body": "An ATLAS proposal."},
+        )
+        assert synthesis["review_item"]["status"] == "pending"
+        assert synthesis["review_item"]["target_id"] == ada_synthesis
+
+    euler_token = await issue_token(database, "euler")
+    async with mcp_session(app, "euler", euler_token) as session:
+        own = await call_tool(
+            session,
+            "wiki_propose",
+            {"page_id": euler_synthesis, "body": "An Euler proposal."},
+        )
+        assert own["review_item"]["course"] == "euler"
+        assert own["review_item"]["target_id"] == euler_synthesis
+
+
+async def test_mcp_write_errors_have_stable_shapes(app: Any, database: Database) -> None:
+    approved = seed_wiki_page(
+        app,
+        course="ada",
+        page_type="concept",
+        slug="error-target",
+        title="Error target",
+        body="Approved body.",
+        status="approved",
+    )
+    await sync_wiki(app, database)
+    token = await issue_token(database, "ada")
+
+    async with mcp_session(app, "ada", token) as session:
+        missing = await session.call_tool(
+            "wiki_apply",
+            {"course": "ada", "title": "Missing type"},
+        )
+        missing_error = error_payload(missing)
+        assert missing_error["code"] == "mcp.validation_error"
+        assert {error["loc"][0] for error in missing_error["details"]["errors"]} == {
+            "type",
+        }
+
+        source_type = await session.call_tool(
+            "wiki_apply",
+            {
+                "course": "ada",
+                "type": "source",
+                "title": "Source pages are owned by ingestion",
+                "body": "Should not be accepted.",
+            },
+        )
+        source_error = error_payload(source_type)
+        assert source_error["code"] == "mcp.validation_error"
+        assert source_error["details"]["errors"][0]["loc"] == ["type"]
+
+        unknown_update = await session.call_tool(
+            "wiki_apply",
+            {"page_id": "ada.concept.missing", "body": "Missing page."},
+        )
+        assert error_payload(unknown_update)["code"] == "mcp.not_found"
+
+        no_change = await session.call_tool(
+            "wiki_propose",
+            {"page_id": approved},
+        )
+        no_change_error = error_payload(no_change)
+        assert no_change_error["code"] == "mcp.validation_error"
+        assert no_change_error["details"]["errors"][0]["loc"] == ["page_id"]
+
+        unknown_submit = await session.call_tool(
+            "review_submit",
+            {"kind": "wiki_page", "target_id": "ada.concept.missing"},
+        )
+        assert error_payload(unknown_submit)["code"] == "mcp.not_found"
+
+        missing_course = await session.call_tool(
+            "review_submit",
+            {
+                "kind": "quiz_item",
+                "target_id": "ada-quiz-missing-course",
+                "title": "Quiz",
+            },
+        )
+        missing_course_error = error_payload(missing_course)
+        assert missing_course_error["code"] == "mcp.validation_error"
+        assert missing_course_error["details"]["errors"][0]["loc"] == ["course"]
+
+        first = await call_tool(
+            session,
+            "review_submit",
+            {
+                "kind": "quiz_item",
+                "target_id": "ada-quiz-duplicate",
+                "title": "Quiz",
+                "course": "ada",
+                "proposal": {"question": "What is recursion?"},
+            },
+        )
+        assert first["review_item"]["status"] == "pending"
+        duplicate = await session.call_tool(
+            "review_submit",
+            {
+                "kind": "quiz_item",
+                "target_id": "ada-quiz-duplicate",
+                "title": "Quiz",
+                "course": "ada",
+                "proposal": {"question": "What is recursion?"},
+            },
+        )
+        duplicate_error = error_payload(duplicate)
+        assert duplicate_error["code"] == "mcp.conflict"
+        assert duplicate_error["details"]["kind"] == "quiz_item"
+
+
+async def test_wiki_apply_rejects_an_approved_page_instead_of_overwriting_it(
+    app: Any, database: Database
+) -> None:
+    page_id = seed_wiki_page(
+        app,
+        course="ada",
+        page_type="concept",
+        slug="protected-recursion",
+        title="Protected recursion",
+        body="The approved wording.",
+        status="approved",
+    )
+    await sync_wiki(app, database)
+
+    token = await issue_token(database, "ada")
+    async with mcp_session(app, "ada", token) as session:
+        result = await session.call_tool(
+            "wiki_apply",
+            {"page_id": page_id, "body": "A silent overwrite."},
+        )
+        error = error_payload(result)
+
+    assert error["code"] == "mcp.conflict"
+    assert error["details"] == {"page_id": page_id, "status": "approved"}
+
+    async with mcp_session(app, "ada", token) as session:
+        current = await call_tool(session, "wiki_get", {"page_id": page_id})
+    assert current["body"] == "The approved wording."
+    assert current["status"] == "approved"

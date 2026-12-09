@@ -189,6 +189,7 @@ class ReviewService:
         tier: str | None = None,
         status: str | None = None,
         course: str | None = None,
+        target_id: str | None = None,
         limit: int = 50,
     ) -> list[dict[str, Any]]:
         statement = select(ReviewItem)
@@ -200,6 +201,8 @@ class ReviewService:
             statement = statement.where(ReviewItem.status == status)
         if course is not None:
             statement = statement.where(ReviewItem.course == course)
+        if target_id is not None:
+            statement = statement.where(ReviewItem.target_id == target_id)
         statement = statement.order_by(ReviewItem.created_at.desc(), ReviewItem.id).limit(limit)
         rows = list(await session.scalars(statement))
         return [self._summary(row) for row in rows]

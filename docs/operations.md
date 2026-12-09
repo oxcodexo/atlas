@@ -524,8 +524,8 @@ non-loopback address.
 
 ## Out of scope for this slice
 
-Backups and restore drills, Tailscale, the sandbox runner, quizzes, mastery UI,
-and write-capable MCP tools arrive in later tickets. The health page, model
-doctor, source storage, ingestion pipeline, full-text and hybrid source and wiki
-search, wiki notes and Git history, review queue, read-only MCP surface, and
+Backups and restore drills, Tailscale, the sandbox runner, quizzes, and the
+mastery UI arrive in later tickets. The health page, model doctor, source
+storage, ingestion pipeline, full-text and hybrid source and wiki search, wiki
+notes and Git history, review queue, scoped MCP read and write surface, and
 worker heartbeat are the operational hooks those features will extend.

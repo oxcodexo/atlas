@@ -32,6 +32,12 @@ READ_TOOLS = {
     "wiki_lint",
     "user_profile",
 }
+WRITE_TOOLS = {
+    "wiki_apply",
+    "wiki_propose",
+    "review_submit",
+    "review_status",
+}
 
 
 async def issue_token(
@@ -276,7 +282,7 @@ async def test_mcp_tokens_are_hashed_and_rotate_without_restart(
 
     async with mcp_session(app, "ada", second) as session:
         tools = await session.list_tools()
-        assert {tool.name for tool in tools.tools} == READ_TOOLS
+        assert {tool.name for tool in tools.tools} == READ_TOOLS | WRITE_TOOLS
 
 
 async def test_mcp_exposes_stable_read_tool_schemas(app: Any, database: Database) -> None:
@@ -285,8 +291,9 @@ async def test_mcp_exposes_stable_read_tool_schemas(app: Any, database: Database
         result = await session.list_tools()
 
     tools = {tool.name: tool for tool in result.tools}
-    assert set(tools) == READ_TOOLS
-    for tool in tools.values():
+    assert set(tools) == READ_TOOLS | WRITE_TOOLS
+    for name in READ_TOOLS:
+        tool = tools[name]
         assert tool.input_schema["type"] == "object"
         assert tool.output_schema is not None
         assert tool.output_schema["type"] == "object"
@@ -299,6 +306,34 @@ async def test_mcp_exposes_stable_read_tool_schemas(app: Any, database: Database
     assert tools["user_profile"].input_schema.get("required", []) == []
     assert "username" not in tools["user_profile"].output_schema["properties"]
     assert "token" not in tools["user_profile"].output_schema["properties"]
+
+
+async def test_mcp_exposes_stable_write_tool_schemas(app: Any, database: Database) -> None:
+    token = await issue_token(database, "atlas")
+    async with mcp_session(app, "atlas", token) as session:
+        result = await session.list_tools()
+
+    tools = {tool.name: tool for tool in result.tools}
+    assert set(tools) == READ_TOOLS | WRITE_TOOLS
+    for name in WRITE_TOOLS:
+        tool = tools[name]
+        assert tool.input_schema["type"] == "object"
+        assert tool.output_schema is not None
+        assert tool.output_schema["type"] == "object"
+        assert tool.annotations is not None
+        assert tool.annotations.destructive_hint is False
+
+    assert tools["wiki_apply"].annotations.read_only_hint is False
+    assert tools["wiki_propose"].annotations.read_only_hint is False
+    assert tools["review_submit"].annotations.read_only_hint is False
+    assert tools["review_status"].annotations.read_only_hint is True
+
+    assert tools["wiki_apply"].input_schema.get("required", []) == []
+    assert tools["wiki_propose"].input_schema["required"] == ["page_id"]
+    assert tools["review_submit"].input_schema["required"] == ["kind", "target_id"]
+    assert tools["review_status"].input_schema.get("required", []) == []
+    assert "review_item" in tools["wiki_propose"].output_schema["properties"]
+    assert "items" in tools["review_status"].output_schema["properties"]
 
 
 async def test_mcp_reads_across_courses_but_filters_sensitive_pages(
