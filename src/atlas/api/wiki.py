@@ -13,6 +13,7 @@ from atlas.api.deps import get_current_session, get_db, require_session_csrf
 from atlas.api.sources import Course
 from atlas.embeddings import EmbeddingService
 from atlas.models import AuthSession, User
+from atlas.review import ReviewService
 from atlas.wiki import WikiPageRecord, WikiService, page_dict
 
 PageType = Literal["concept", "source", "synthesis", "report", "note"]
@@ -56,6 +57,10 @@ def _wiki(request: Request) -> WikiService:
 def _embedding(request: Request) -> EmbeddingService:
     service: EmbeddingService = request.app.state.embedding
     return service
+
+
+def _review(request: Request) -> ReviewService:
+    return ReviewService(request.app.state.settings, _wiki(request))
 
 
 async def _actor(db: AsyncSession, session: AuthSession) -> str:
@@ -174,11 +179,10 @@ async def approve_page(
 ) -> dict[str, Any]:
     actor = await _actor(db, session)
     service = _wiki(request)
-    page, lint, commit = await service.review_page(
+    page, lint, commit, _item = await _review(request).approve_page_now(
         db,
         actor=actor,
         page_id=page_id,
-        status="approved",
     )
     await _refresh_embedding(request, db, page.id)
     return await _write_response(service, page, lint, commit)

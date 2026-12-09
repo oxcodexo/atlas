@@ -360,6 +360,72 @@ class WikiEvidence(Base):
     bbox: Mapped[list[float]] = mapped_column(JSONB, default=list)
 
 
+class ReviewItem(Base):
+    """One queued human decision on a wiki page, quiz item, or exam simulation."""
+
+    __tablename__ = "review_items"
+    __table_args__ = (
+        CheckConstraint(
+            "kind IN ('wiki_page', 'quiz_item', 'exam_simulation')",
+            name="ck_review_items_kind",
+        ),
+        CheckConstraint(
+            "tier IN ('normal', 'exam-critical')",
+            name="ck_review_items_tier",
+        ),
+        CheckConstraint(
+            "status IN ('pending', 'approved', 'rejected', 'changes_requested')",
+            name="ck_review_items_status",
+        ),
+        Index("ix_review_items_status_tier_created", "status", "tier", "created_at"),
+        Index("ix_review_items_course_status", "course", "status"),
+        Index("ix_review_items_target", "kind", "target_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    kind: Mapped[str] = mapped_column(String(32))
+    target_id: Mapped[str] = mapped_column(String(200))
+    course: Mapped[str] = mapped_column(String(16))
+    tier: Mapped[str] = mapped_column(String(16), default="normal")
+    status: Mapped[str] = mapped_column(String(20), default="pending")
+    title: Mapped[str] = mapped_column(String(300))
+    requester: Mapped[str] = mapped_column(String(64))
+    assignee: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    decision: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    decided_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    proposed_content: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    base_content_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow, server_default=func.now()
+    )
+
+
+class AuditLog(Base):
+    """Local audit trail for reviews, agent writes, and model calls."""
+
+    __tablename__ = "audit_log"
+    __table_args__ = (
+        Index("ix_audit_log_created_at", "created_at"),
+        Index("ix_audit_log_actor", "actor"),
+        Index("ix_audit_log_target", "target_type", "target_id"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    actor: Mapped[str] = mapped_column(String(64))
+    action: Mapped[str] = mapped_column(String(64))
+    target_type: Mapped[str] = mapped_column(String(32))
+    target_id: Mapped[str] = mapped_column(String(200))
+    details: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, server_default=func.now()
+    )
+
+
 class WorkerHeartbeat(Base):
     __tablename__ = "worker_heartbeats"
 

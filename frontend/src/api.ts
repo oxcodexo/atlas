@@ -756,3 +756,175 @@ export async function getWikiHistory(
 export async function getWikiLint(): Promise<WikiLintReport> {
   return request<WikiLintReport>("/api/wiki/lint");
 }
+
+export type ReviewKind = "wiki_page" | "quiz_item" | "exam_simulation";
+export type ReviewTier = "normal" | "exam-critical";
+export type ReviewStatus =
+  | "pending"
+  | "approved"
+  | "rejected"
+  | "changes_requested";
+export type ReviewDecision = "approved" | "rejected" | "changes_requested";
+
+export interface ReviewContent {
+  title?: string;
+  body?: string;
+  tags?: string[];
+  concepts?: string[];
+  sources?: WikiEvidence[];
+  status?: WikiStatus;
+  path?: string;
+  [key: string]: unknown;
+}
+
+export interface ReviewDiffLine {
+  kind: "equal" | "added" | "removed";
+  text: string;
+  old_line: number | null;
+  new_line: number | null;
+}
+
+export interface ReviewEvidenceSource {
+  source_id: string;
+  page: number | null;
+  resolved: boolean;
+  kind: SourceKind | null;
+  title: string | null;
+  citation_anchor: string | null;
+}
+
+export interface ReviewEvidenceSummary {
+  required: boolean;
+  satisfied: boolean;
+  official_external: number;
+  resolved: number;
+  broken: number;
+  total: number;
+  block_reason: string | null;
+  sources: ReviewEvidenceSource[];
+}
+
+export interface ReviewAuditEntry {
+  actor: string;
+  action: string;
+  details: Record<string, unknown>;
+  created_at: string | null;
+}
+
+export interface ReviewItemSummary {
+  id: string;
+  kind: ReviewKind;
+  target_id: string;
+  course: SourceCourse;
+  tier: ReviewTier;
+  status: ReviewStatus;
+  title: string;
+  requester: string;
+  assignee: string | null;
+  decision: ReviewDecision | null;
+  decided_by: string | null;
+  decided_at: string | null;
+  reason: string | null;
+  created_at: string | null;
+  updated_at: string | null;
+  proposal: Record<string, unknown>;
+}
+
+export interface ReviewItem extends ReviewItemSummary {
+  current: ReviewContent | null;
+  proposed: ReviewContent | null;
+  diff: ReviewDiffLine[];
+  evidence: ReviewEvidenceSummary;
+  audit: ReviewAuditEntry[];
+  commit?: string | null;
+}
+
+export interface ReviewListInput {
+  kind?: ReviewKind | "all";
+  tier?: ReviewTier | "all";
+  status?: ReviewStatus | "all";
+  course?: SourceCourse | "all";
+  limit?: number;
+}
+
+export interface ReviewListResponse {
+  items: ReviewItemSummary[];
+}
+
+export interface ReviewItemResponse {
+  item: ReviewItem;
+}
+
+export interface ReviewSubmitInput {
+  kind: ReviewKind;
+  target_id: string;
+  tier?: ReviewTier;
+  title?: string;
+  course?: SourceCourse;
+  assignee?: string;
+  reason?: string;
+  proposal?: Record<string, unknown>;
+}
+
+export async function listReviewItems(
+  input: ReviewListInput = {},
+): Promise<ReviewListResponse> {
+  const params = new URLSearchParams();
+  if (input.kind && input.kind !== "all") {
+    params.set("kind", input.kind);
+  }
+  if (input.tier && input.tier !== "all") {
+    params.set("tier", input.tier);
+  }
+  if (input.status && input.status !== "all") {
+    params.set("status", input.status);
+  }
+  if (input.course && input.course !== "all") {
+    params.set("course", input.course);
+  }
+  if (input.limit) {
+    params.set("limit", String(input.limit));
+  }
+  const query = params.toString();
+  return request<ReviewListResponse>(
+    `/api/review/items${query ? `?${query}` : ""}`,
+  );
+}
+
+export async function getReviewItem(
+  itemId: string,
+): Promise<ReviewItemResponse> {
+  return request<ReviewItemResponse>(
+    `/api/review/items/${encodeURIComponent(itemId)}`,
+  );
+}
+
+export async function submitReviewItem(
+  input: ReviewSubmitInput,
+): Promise<ReviewItemResponse> {
+  return request<ReviewItemResponse>("/api/review/items", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export async function decideReviewItem(
+  itemId: string,
+  decision: ReviewDecision,
+  reason?: string,
+): Promise<ReviewItemResponse> {
+  return request<ReviewItemResponse>(
+    `/api/review/items/${encodeURIComponent(itemId)}/decide`,
+    {
+      method: "POST",
+      body: JSON.stringify({ decision, reason: reason || null }),
+    },
+  );
+}
+
+export async function seedReviewItem(): Promise<ReviewItemResponse> {
+  return request<ReviewItemResponse>("/api/review/seed", {
+    method: "POST",
+    body: JSON.stringify({}),
+  });
+}

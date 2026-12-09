@@ -260,6 +260,10 @@ def render_page(frontmatter: dict[str, Any], body: str) -> str:
     return f"---\n{yaml_text}---\n\n{body.strip()}\n"
 
 
+def page_content_hash(page: WikiPageRecord) -> str:
+    return hashlib.sha256(render_page(page.frontmatter, page.body).encode("utf-8")).hexdigest()
+
+
 def validate_frontmatter(data: dict[str, Any]) -> list[str]:
     errors: list[str] = []
 
@@ -1097,9 +1101,7 @@ class WikiService:
             row.ai_generated = page.ai_generated
             row.status = page.status
             row.path = page.path
-            row.content_hash = hashlib.sha256(
-                render_page(page.frontmatter, page.body).encode("utf-8")
-            ).hexdigest()
+            row.content_hash = page_content_hash(page)
             row.body = page.body
             row.frontmatter = json_safe(page.frontmatter)
             row.created_at = page.created_at or utcnow()
@@ -1214,6 +1216,72 @@ class WikiService:
                     "created_at": isoformat(moment),
                     "updated_at": isoformat(moment),
                 },
+            )
+            report, commit = await self._persist(session, page, actor=actor, action="create")
+            return page, report, commit
+
+    async def create_draft_page(
+        self,
+        session: AsyncSession,
+        *,
+        actor: str,
+        course: str,
+        page_type: str,
+        title: str,
+        body: str,
+        origin: str,
+        ai_generated: bool,
+        sources: list[dict[str, Any]] | None = None,
+        concepts: list[str] | None = None,
+        tags: list[str] | None = None,
+        exam_critical: bool = False,
+    ) -> tuple[WikiPageRecord, dict[str, Any], str | None]:
+        """Create a reviewable draft for an AI-written or imported knowledge page."""
+
+        if course not in COURSE_CODES:
+            raise WikiValidationError(["course must be one of the six course codes"])
+        if page_type not in ("concept", "synthesis", "report", "note"):
+            raise WikiValidationError(["type must be concept, synthesis, report, or note"])
+        if origin not in ORIGINS:
+            raise WikiValidationError(["origin must be official, external, student, ai, or mixed"])
+        if not title.strip():
+            raise WikiValidationError(["title must be a non-empty string"])
+
+        async with self._lock:
+            pages, _ = self.repository.read_all()
+            slug = self._unique_slug(course, page_type, title, pages)
+            moment = utcnow()
+            page_id = page_id_for(course, page_type, slug)
+            frontmatter = {
+                "schema": WIKI_SCHEMA,
+                "id": page_id,
+                "course": course,
+                "type": page_type,
+                "title": title.strip(),
+                "origin": origin,
+                "ai_generated": ai_generated,
+                "status": "draft",
+                "reviewed_by": None,
+                "reviewed_at": None,
+                "sources": sources or [],
+                "concepts": concepts or [],
+                "tags": tags or [],
+                "created_at": isoformat(moment),
+                "updated_at": isoformat(moment),
+            }
+            if exam_critical:
+                frontmatter["exam_critical"] = True
+            page = WikiPageRecord(
+                id=page_id,
+                course=course,
+                type=page_type,
+                title=title.strip(),
+                origin=origin,
+                ai_generated=ai_generated,
+                status="draft",
+                path=page_path_for(course, page_type, slug),
+                body=body.strip(),
+                frontmatter=frontmatter,
             )
             report, commit = await self._persist(session, page, actor=actor, action="create")
             return page, report, commit
@@ -1403,6 +1471,79 @@ class WikiService:
             )
             report, commit = await self._persist(session, updated, actor=actor, action="update")
             return updated, report, commit
+
+    async def approve_from_review(
+        self,
+        session: AsyncSession,
+        *,
+        actor: str,
+        page_id: str,
+        proposal: dict[str, Any] | None,
+        base_content_hash: str | None,
+    ) -> tuple[WikiPageRecord, dict[str, Any], str | None]:
+        """Approve a draft, or apply a reviewed proposal to an approved page."""
+
+        async with self._lock:
+            page = self.repository.find(page_id)
+            if page.status == "deprecated":
+                raise WikiPageLocked(page.id, page.status)
+            if page.status == "approved" and not proposal:
+                raise WikiConflict(
+                    "review.proposal_missing",
+                    "A proposal is required to change an approved page.",
+                    details={"page_id": page.id},
+                )
+            if page.status not in ("draft", "approved"):
+                raise WikiPageLocked(page.id, page.status)
+
+            current_hash = page_content_hash(page)
+            if base_content_hash and base_content_hash != current_hash:
+                raise WikiConflict(
+                    "review.proposal_stale",
+                    "The page changed after this proposal was created. Resubmit the proposal.",
+                    details={
+                        "page_id": page.id,
+                        "expected_base": base_content_hash,
+                        "current_base": current_hash,
+                    },
+                )
+
+            frontmatter = dict(page.frontmatter)
+            body = page.body
+            title = page.title
+            if proposal:
+                if "title" in proposal:
+                    title = str(proposal["title"]).strip()
+                    frontmatter["title"] = title
+                if "body" in proposal:
+                    body = str(proposal["body"]).strip()
+                if "tags" in proposal:
+                    frontmatter["tags"] = [str(item) for item in proposal["tags"]]
+                if "concepts" in proposal:
+                    frontmatter["concepts"] = [str(item) for item in proposal["concepts"]]
+                if "sources" in proposal:
+                    frontmatter["sources"] = proposal["sources"]
+
+            moment = isoformat(utcnow())
+            frontmatter["status"] = "approved"
+            frontmatter["reviewed_by"] = actor
+            frontmatter["reviewed_at"] = moment
+            frontmatter["updated_at"] = moment
+            approved = replace(
+                page,
+                title=title,
+                body=body,
+                status="approved",
+                frontmatter=frontmatter,
+            )
+            ensure_valid_page(approved)
+            report, commit = await self._persist(
+                session,
+                approved,
+                actor=actor,
+                action="approve",
+            )
+            return approved, report, commit
 
     async def review_page(
         self,

@@ -6,6 +6,7 @@ import { LoadingScreen } from "./components/LoadingScreen";
 import { AppLayout } from "./pages/AppLayout";
 import { DashboardPage } from "./pages/DashboardPage";
 import { LoginPage } from "./pages/LoginPage";
+import { ReviewPage } from "./pages/ReviewPage";
 import { SearchPage } from "./pages/SearchPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { SourcesPage } from "./pages/SourcesPage";
@@ -47,6 +48,7 @@ export function App() {
         <Route path="/search" element={<SearchPage />} />
         <Route path="/wiki" element={<WikiIndexPage />} />
         <Route path="/wiki/:pageId" element={<WikiPageView />} />
+        <Route path="/review" element={<ReviewPage />} />
         <Route path="/system" element={<SystemPage />} />
         <Route path="/settings" element={<SettingsPage />} />
       </Route>

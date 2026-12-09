@@ -1,0 +1,805 @@
+"""Review queue for wiki pages, quiz items, and exam simulations.
+
+A review item records the proposed change, who asked for the review, and the
+human decision. Wiki decisions are applied through :class:`atlas.wiki.WikiService`
+so the page frontmatter and Git history change together. Every decision also
+writes an audit row.
+"""
+
+from __future__ import annotations
+
+import difflib
+import json
+import uuid
+from dataclasses import replace
+from datetime import datetime
+from typing import Any, Literal, cast
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from atlas.config import Settings
+from atlas.evidence import (
+    EvidenceRecord,
+    EvidenceResolver,
+    has_valid_bbox,
+)
+from atlas.models import AuditLog, ReviewItem, utcnow
+from atlas.wiki import (
+    WikiConflict,
+    WikiError,
+    WikiNotFound,
+    WikiPageLocked,
+    WikiPageRecord,
+    WikiService,
+    WikiValidationError,
+    ensure_valid_page,
+    isoformat,
+    json_safe,
+    page_content_hash,
+)
+
+REVIEW_KINDS = ("wiki_page", "quiz_item", "exam_simulation")
+REVIEW_TIERS = ("normal", "exam-critical")
+REVIEW_STATUSES = ("pending", "approved", "rejected", "changes_requested")
+REVIEW_DECISIONS = ("approved", "rejected", "changes_requested")
+WIKI_PROPOSAL_KEYS = {"title", "body", "tags", "concepts", "sources"}
+
+
+class ReviewError(Exception):
+    """Stable review-domain error translated by the API layer."""
+
+    def __init__(
+        self,
+        code: str,
+        message: str,
+        *,
+        status_code: int = 400,
+        details: dict[str, Any] | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+        self.status_code = status_code
+        self.details = details or {}
+
+
+def _iso(value: datetime | None) -> str | None:
+    return isoformat(value)
+
+
+def _diff_lines(old_text: str, new_text: str) -> list[dict[str, Any]]:
+    old_lines = old_text.splitlines()
+    new_lines = new_text.splitlines()
+    matcher = difflib.SequenceMatcher(None, old_lines, new_lines)
+    diff: list[dict[str, Any]] = []
+
+    def append(kind: str, text: str, old_line: int | None, new_line: int | None) -> None:
+        diff.append(
+            {
+                "kind": kind,
+                "text": text,
+                "old_line": old_line,
+                "new_line": new_line,
+            }
+        )
+
+    for tag, old_start, old_end, new_start, new_end in matcher.get_opcodes():
+        if tag == "equal":
+            for offset in range(old_end - old_start):
+                append(
+                    "equal",
+                    old_lines[old_start + offset],
+                    old_start + offset + 1,
+                    new_start + offset + 1,
+                )
+        elif tag == "delete":
+            for offset in range(old_end - old_start):
+                append("removed", old_lines[old_start + offset], old_start + offset + 1, None)
+        elif tag == "insert":
+            for offset in range(new_end - new_start):
+                append("added", new_lines[new_start + offset], None, new_start + offset + 1)
+        else:  # replace
+            for offset in range(old_end - old_start):
+                append("removed", old_lines[old_start + offset], old_start + offset + 1, None)
+            for offset in range(new_end - new_start):
+                append("added", new_lines[new_start + offset], None, new_start + offset + 1)
+    return diff
+
+
+def _collect_evidence(value: Any, found: list[EvidenceRecord]) -> None:
+    if isinstance(value, dict):
+        if "source_id" in value and "page" in value:
+            source_id = value.get("source_id")
+            page_number = value.get("page")
+            if isinstance(source_id, str) and source_id:
+                found.append(
+                    EvidenceRecord(
+                        source_id=source_id,
+                        page=page_number if isinstance(page_number, int) else None,
+                        quote=str(value.get("quote") or ""),
+                        bbox=(
+                            [float(number) for number in cast(list[float], value["bbox"])]
+                            if has_valid_bbox(value.get("bbox"))
+                            else []
+                        ),
+                    )
+                )
+            return
+        for item in value.values():
+            _collect_evidence(item, found)
+    elif isinstance(value, list):
+        for item in value:
+            _collect_evidence(item, found)
+
+
+def _page_content(page: WikiPageRecord) -> dict[str, Any]:
+    return {
+        "title": page.title,
+        "body": page.body,
+        "tags": page.tags,
+        "concepts": page.concepts,
+        "sources": page.sources,
+        "status": page.status,
+        "path": page.path,
+    }
+
+
+def _proposed_page_content(page: WikiPageRecord, proposal: dict[str, Any]) -> dict[str, Any]:
+    content = _page_content(page)
+    for key in WIKI_PROPOSAL_KEYS:
+        if key in proposal:
+            content[key] = proposal[key]
+    content["status"] = "approved"
+    return content
+
+
+class ReviewService:
+    """Queue, diff, decide, and audit review items."""
+
+    def __init__(self, settings: Settings, wiki: WikiService) -> None:
+        self.settings = settings
+        self.wiki = wiki
+        self.public_base_url = settings.public_base_url
+
+    async def list_items(
+        self,
+        session: AsyncSession,
+        *,
+        kind: str | None = None,
+        tier: str | None = None,
+        status: str | None = None,
+        course: str | None = None,
+        limit: int = 50,
+    ) -> list[dict[str, Any]]:
+        statement = select(ReviewItem)
+        if kind is not None:
+            statement = statement.where(ReviewItem.kind == kind)
+        if tier is not None:
+            statement = statement.where(ReviewItem.tier == tier)
+        if status is not None:
+            statement = statement.where(ReviewItem.status == status)
+        if course is not None:
+            statement = statement.where(ReviewItem.course == course)
+        statement = statement.order_by(ReviewItem.created_at.desc(), ReviewItem.id).limit(limit)
+        rows = list(await session.scalars(statement))
+        return [self._summary(row) for row in rows]
+
+    async def get_item(self, session: AsyncSession, item_id: uuid.UUID) -> dict[str, Any]:
+        row = await session.get(ReviewItem, item_id)
+        if row is None:
+            raise ReviewError(
+                "review.item_not_found",
+                "The review item was not found.",
+                status_code=404,
+                details={"review_item_id": str(item_id)},
+            )
+        return await self._detail(session, row)
+
+    async def submit(
+        self,
+        session: AsyncSession,
+        *,
+        actor: str,
+        kind: str,
+        target_id: str,
+        tier: str = "normal",
+        title: str | None = None,
+        course: str | None = None,
+        assignee: str | None = None,
+        reason: str | None = None,
+        proposal: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        if kind not in REVIEW_KINDS:
+            raise ReviewError(
+                "review.invalid_kind",
+                "The review kind is not supported.",
+                status_code=422,
+                details={"kind": kind, "supported": list(REVIEW_KINDS)},
+            )
+        if tier not in REVIEW_TIERS:
+            raise ReviewError(
+                "review.invalid_tier",
+                "The review tier is not supported.",
+                status_code=422,
+                details={"tier": tier, "supported": list(REVIEW_TIERS)},
+            )
+        if not target_id.strip():
+            raise ReviewError(
+                "review.invalid_target",
+                "A review target is required.",
+                status_code=422,
+            )
+
+        proposal_content = dict(proposal or {})
+        page: WikiPageRecord | None = None
+        base_content_hash: str | None = None
+        if kind == "wiki_page":
+            page = await self._find_page(target_id)
+            if page.status == "deprecated":
+                raise ReviewError(
+                    "review.page_deprecated",
+                    "A deprecated page cannot enter review.",
+                    status_code=409,
+                    details={"page_id": page.id},
+                )
+            self._validate_wiki_proposal(
+                page,
+                proposal_content,
+                require_change=page.status == "approved",
+            )
+            base_content_hash = page_content_hash(page)
+            course = page.course
+            title = title or str(proposal_content.get("title") or page.title)
+        else:
+            if not title or not title.strip():
+                raise ReviewError(
+                    "review.title_required",
+                    "A title is required for this review item.",
+                    status_code=422,
+                )
+            if course is None:
+                raw_course = proposal_content.get("course")
+                course = str(raw_course) if isinstance(raw_course, str) else None
+            if not course:
+                raise ReviewError(
+                    "review.course_required",
+                    "A course is required for this review item.",
+                    status_code=422,
+                )
+            title = title.strip()
+
+        pending = await session.scalar(
+            select(ReviewItem).where(
+                ReviewItem.kind == kind,
+                ReviewItem.target_id == target_id,
+                ReviewItem.status == "pending",
+            )
+        )
+        if pending is not None:
+            raise ReviewError(
+                "review.item_exists",
+                "This target already has a pending review item.",
+                status_code=409,
+                details={
+                    "review_item_id": str(pending.id),
+                    "kind": kind,
+                    "target_id": target_id,
+                },
+            )
+
+        row = ReviewItem(
+            kind=kind,
+            target_id=target_id,
+            course=course,
+            tier=tier,
+            status="pending",
+            title=title,
+            requester=actor,
+            assignee=assignee or actor,
+            reason=reason.strip() if reason and reason.strip() else None,
+            proposed_content=json_safe(proposal_content),
+            base_content_hash=base_content_hash,
+        )
+        session.add(row)
+        await session.flush()
+        self._audit(
+            session,
+            actor=actor,
+            action="review.submit",
+            row=row,
+            details={
+                "kind": kind,
+                "target_id": target_id,
+                "tier": tier,
+                "reason": row.reason,
+            },
+        )
+        await session.commit()
+        return await self._detail(session, row)
+
+    async def decide(
+        self,
+        session: AsyncSession,
+        *,
+        actor: str,
+        item_id: uuid.UUID,
+        decision: Literal["approved", "rejected", "changes_requested"],
+        reason: str | None = None,
+    ) -> dict[str, Any]:
+        if decision not in REVIEW_DECISIONS:
+            raise ReviewError(
+                "review.invalid_decision",
+                "The review decision is not supported.",
+                status_code=422,
+                details={"decision": decision, "supported": list(REVIEW_DECISIONS)},
+            )
+        row = await session.get(ReviewItem, item_id)
+        if row is None:
+            raise ReviewError(
+                "review.item_not_found",
+                "The review item was not found.",
+                status_code=404,
+                details={"review_item_id": str(item_id)},
+            )
+        if row.status != "pending":
+            raise ReviewError(
+                "review.item_closed",
+                "This review item has already been decided.",
+                status_code=409,
+                details={"review_item_id": str(row.id), "status": row.status},
+            )
+        if decision != "approved" and not (reason and reason.strip()):
+            raise ReviewError(
+                "review.reason_required",
+                "A reason is required for this decision.",
+                status_code=422,
+                details={"decision": decision},
+            )
+
+        evidence = await self._evidence_status(session, row)
+        if decision == "approved" and row.tier == "exam-critical" and not evidence["satisfied"]:
+            raise ReviewError(
+                "review.evidence_required",
+                "Exam-critical approval requires at least one official or "
+                "external evidence record.",
+                status_code=409,
+                details=evidence,
+            )
+
+        commit: str | None = None
+        page: WikiPageRecord | None = None
+        if decision == "approved" and row.kind == "wiki_page":
+            page = await self._find_page(row.target_id)
+            page, _lint, commit = await self.wiki.approve_from_review(
+                session,
+                actor=actor,
+                page_id=row.target_id,
+                proposal=dict(row.proposed_content or {}),
+                base_content_hash=row.base_content_hash,
+            )
+
+        now = utcnow()
+        row.status = decision
+        row.decision = decision
+        row.decided_by = actor
+        row.decided_at = now
+        row.reason = reason.strip() if reason and reason.strip() else row.reason
+        row.updated_at = now
+        self._audit(
+            session,
+            actor=actor,
+            action=f"review.{decision}",
+            row=row,
+            details={
+                "kind": row.kind,
+                "target_id": row.target_id,
+                "tier": row.tier,
+                "decision": decision,
+                "reason": row.reason,
+                "reviewer": actor,
+                "decided_at": _iso(now),
+                "commit": commit,
+                "page_id": page.id if page is not None else None,
+            },
+        )
+        await session.commit()
+        detail = await self._detail(session, row)
+        detail["commit"] = commit
+        return detail
+
+    async def approve_page_now(
+        self,
+        session: AsyncSession,
+        *,
+        actor: str,
+        page_id: str,
+        reason: str | None = None,
+    ) -> tuple[WikiPageRecord, dict[str, Any], str | None, dict[str, Any]]:
+        """Approve a draft from the wiki page, still applying the review rules."""
+
+        page = await self._find_page(page_id)
+        if page.status == "approved":
+            raise WikiConflict(
+                "wiki.status_unchanged",
+                "The page is already approved.",
+                details={"page_id": page.id, "status": "approved"},
+            )
+        if page.status == "deprecated":
+            raise WikiPageLocked(page.id, page.status)
+
+        pending = await session.scalar(
+            select(ReviewItem).where(
+                ReviewItem.kind == "wiki_page",
+                ReviewItem.target_id == page.id,
+                ReviewItem.status == "pending",
+            )
+        )
+        if pending is None:
+            tier = "exam-critical" if page.frontmatter.get("exam_critical") is True else "normal"
+            await self.submit(
+                session,
+                actor=actor,
+                kind="wiki_page",
+                target_id=page.id,
+                tier=tier,
+                reason=reason or "Approved from the wiki page.",
+            )
+            pending = await session.scalar(
+                select(ReviewItem).where(
+                    ReviewItem.kind == "wiki_page",
+                    ReviewItem.target_id == page.id,
+                    ReviewItem.status == "pending",
+                )
+            )
+        if pending is None:
+            raise ReviewError(
+                "review.submit_failed",
+                "The review item could not be created.",
+                status_code=500,
+                details={"page_id": page.id},
+            )
+
+        result = await self.decide(
+            session,
+            actor=actor,
+            item_id=pending.id,
+            decision="approved",
+            reason=reason or pending.reason or "Approved from the wiki page.",
+        )
+        approved = await self._find_page(page.id)
+        lint = await self.wiki.lint(session)
+        return approved, lint, result.get("commit"), result
+
+    async def seed_demo(
+        self,
+        session: AsyncSession,
+        *,
+        actor: str,
+        course: str = "ada",
+    ) -> dict[str, Any]:
+        """Create (or reuse) a seeded AI draft and its pending review item."""
+
+        pending = await session.scalar(
+            select(ReviewItem)
+            .where(
+                ReviewItem.kind == "wiki_page",
+                ReviewItem.status == "pending",
+                ReviewItem.title.like("Review queue demo%"),
+            )
+            .order_by(ReviewItem.created_at.desc())
+        )
+        if pending is not None:
+            return await self._detail(session, pending)
+
+        body = (
+            "# Recursion\n\n"
+            "A recursive function calls itself until it reaches a base case.\n\n"
+            "- The base case stops the recursion.\n"
+            "- Each recursive call moves closer to the base case.\n\n"
+            "_This seeded draft demonstrates the review queue._"
+        )
+        page, _lint, _commit = await self.wiki.create_draft_page(
+            session,
+            actor="atlas",
+            course=course,
+            page_type="concept",
+            title="Review queue demo",
+            body=body,
+            origin="ai",
+            ai_generated=True,
+            concepts=[f"{course}.concept.recursion"],
+            tags=["demo", "recursion"],
+        )
+        row = ReviewItem(
+            kind="wiki_page",
+            target_id=page.id,
+            course=page.course,
+            tier="normal",
+            status="pending",
+            title=page.title,
+            requester="atlas",
+            assignee=actor,
+            reason="Seeded draft for demonstrating the review queue.",
+            proposed_content={},
+            base_content_hash=page_content_hash(page),
+        )
+        session.add(row)
+        await session.flush()
+        self._audit(
+            session,
+            actor=actor,
+            action="review.submit",
+            row=row,
+            details={
+                "kind": row.kind,
+                "target_id": row.target_id,
+                "tier": row.tier,
+                "seeded": True,
+            },
+        )
+        await session.commit()
+        return await self._detail(session, row)
+
+    async def _find_page(self, page_id: str) -> WikiPageRecord:
+        try:
+            return self.wiki.repository.find(page_id)
+        except WikiNotFound as exc:
+            raise ReviewError(
+                "review.target_not_found",
+                "The review target was not found.",
+                status_code=404,
+                details={"target_id": page_id},
+            ) from exc
+
+    def _validate_wiki_proposal(
+        self,
+        page: WikiPageRecord,
+        proposal: dict[str, Any],
+        *,
+        require_change: bool,
+    ) -> None:
+        if require_change and not proposal:
+            raise ReviewError(
+                "review.proposal_required",
+                "An approved page needs a proposed change before it can enter review.",
+                status_code=422,
+                details={"page_id": page.id},
+            )
+        unknown = set(proposal) - WIKI_PROPOSAL_KEYS
+        if unknown:
+            raise ReviewError(
+                "review.invalid_proposal",
+                "The proposed change contains unsupported fields.",
+                status_code=422,
+                details={"page_id": page.id, "unknown": sorted(unknown)},
+            )
+        if "title" in proposal:
+            title = proposal["title"]
+            if not isinstance(title, str) or not title.strip():
+                raise ReviewError(
+                    "review.invalid_proposal",
+                    "The proposed title must be a non-empty string.",
+                    status_code=422,
+                    details={"page_id": page.id, "field": "title"},
+                )
+        if "body" in proposal and not isinstance(proposal["body"], str):
+            raise ReviewError(
+                "review.invalid_proposal",
+                "The proposed body must be a string.",
+                status_code=422,
+                details={"page_id": page.id, "field": "body"},
+            )
+        for key in ("tags", "concepts"):
+            if key in proposal and (
+                not isinstance(proposal[key], list)
+                or not all(isinstance(item, str) for item in proposal[key])
+            ):
+                raise ReviewError(
+                    "review.invalid_proposal",
+                    f"The proposed {key} must be a list of strings.",
+                    status_code=422,
+                    details={"page_id": page.id, "field": key},
+                )
+        if "sources" in proposal and not isinstance(proposal["sources"], list):
+            raise ReviewError(
+                "review.invalid_proposal",
+                "The proposed sources must be a list.",
+                status_code=422,
+                details={"page_id": page.id, "field": "sources"},
+            )
+
+        frontmatter = dict(page.frontmatter)
+        body = page.body
+        title = page.title
+        if "title" in proposal:
+            title = str(proposal["title"]).strip()
+            frontmatter["title"] = title
+        if "body" in proposal:
+            body = str(proposal["body"]).strip()
+        if "tags" in proposal:
+            frontmatter["tags"] = proposal["tags"]
+        if "concepts" in proposal:
+            frontmatter["concepts"] = proposal["concepts"]
+        if "sources" in proposal:
+            frontmatter["sources"] = proposal["sources"]
+        candidate = replace(page, title=title, body=body, frontmatter=frontmatter)
+        try:
+            ensure_valid_page(candidate)
+        except WikiValidationError as exc:
+            raise ReviewError(
+                "review.invalid_proposal",
+                "The proposed page is invalid.",
+                status_code=422,
+                details={"page_id": page.id, "errors": exc.errors},
+            ) from exc
+
+    async def _evidence_status(
+        self,
+        session: AsyncSession,
+        row: ReviewItem,
+    ) -> dict[str, Any]:
+        records: list[EvidenceRecord] = []
+        if row.kind == "wiki_page":
+            try:
+                page = self.wiki.repository.find(row.target_id)
+            except WikiNotFound:
+                page = None
+            proposal = dict(row.proposed_content or {})
+            if "sources" in proposal:
+                _collect_evidence(proposal["sources"], records)
+            elif page is not None:
+                _collect_evidence(page.sources, records)
+        else:
+            _collect_evidence(row.proposed_content or {}, records)
+
+        resolver = EvidenceResolver(session, public_base_url=self.public_base_url)
+        resolved = await resolver.resolve_many(records)
+        official_external = sum(
+            1
+            for item in resolved
+            if item.resolved
+            and item.source is not None
+            and item.source.kind in ("slides", "td", "exam", "external")
+            and item.source.sensitivity == "course"
+        )
+        resolved_count = sum(1 for item in resolved if item.resolved)
+        broken_count = len(resolved) - resolved_count
+        required = row.tier == "exam-critical"
+        satisfied = official_external > 0
+        if not required or satisfied:
+            block_reason = None
+        elif not records:
+            block_reason = "review.evidence.missing"
+        elif broken_count == len(records):
+            block_reason = "review.evidence.broken"
+        else:
+            block_reason = "review.evidence.not_official"
+
+        return {
+            "required": required,
+            "satisfied": satisfied,
+            "official_external": official_external,
+            "resolved": resolved_count,
+            "broken": broken_count,
+            "total": len(records),
+            "block_reason": block_reason,
+            "sources": [
+                {
+                    "source_id": item.source_id,
+                    "page": item.page,
+                    "resolved": item.resolved,
+                    "kind": item.source.kind if item.source is not None else None,
+                    "title": item.source.title if item.source is not None else None,
+                    "citation_anchor": item.citation_anchor,
+                }
+                for item in resolved
+            ],
+        }
+
+    def _summary(self, row: ReviewItem) -> dict[str, Any]:
+        return {
+            "id": str(row.id),
+            "kind": row.kind,
+            "target_id": row.target_id,
+            "course": row.course,
+            "tier": row.tier,
+            "status": row.status,
+            "title": row.title,
+            "requester": row.requester,
+            "assignee": row.assignee,
+            "decision": row.decision,
+            "decided_by": row.decided_by,
+            "decided_at": _iso(row.decided_at),
+            "reason": row.reason,
+            "created_at": _iso(row.created_at),
+            "updated_at": _iso(row.updated_at),
+            "proposal": json_safe(row.proposed_content or {}),
+        }
+
+    async def _detail(self, session: AsyncSession, row: ReviewItem) -> dict[str, Any]:
+        item = self._summary(row)
+        proposal = dict(row.proposed_content or {})
+        current: dict[str, Any] | None = None
+        proposed: dict[str, Any] | None = None
+        diff: list[dict[str, Any]] = []
+
+        if row.kind == "wiki_page":
+            try:
+                page = self.wiki.repository.find(row.target_id)
+            except WikiNotFound:
+                page = None
+            if page is not None:
+                current = _page_content(page)
+                proposed = _proposed_page_content(page, proposal)
+                baseline = "" if page.status == "draft" else str(current["body"])
+                diff = _diff_lines(baseline, str(proposed["body"]))
+        else:
+            proposed = {"title": row.title, **proposal}
+            diff = _diff_lines("", json.dumps(proposed, ensure_ascii=False, indent=2))
+
+        item.update(
+            {
+                "current": current,
+                "proposed": proposed,
+                "diff": diff,
+                "evidence": await self._evidence_status(session, row),
+                "audit": await self._audit_entries(session, row),
+            }
+        )
+        return item
+
+    def _audit(
+        self,
+        session: AsyncSession,
+        *,
+        actor: str,
+        action: str,
+        row: ReviewItem,
+        details: dict[str, Any],
+    ) -> None:
+        session.add(
+            AuditLog(
+                actor=actor,
+                action=action,
+                target_type="review_item",
+                target_id=str(row.id),
+                details=json_safe(details),
+            )
+        )
+
+    async def _audit_entries(
+        self,
+        session: AsyncSession,
+        row: ReviewItem,
+    ) -> list[dict[str, Any]]:
+        entries = list(
+            await session.scalars(
+                select(AuditLog)
+                .where(
+                    AuditLog.target_type == "review_item",
+                    AuditLog.target_id == str(row.id),
+                )
+                .order_by(AuditLog.created_at, AuditLog.id)
+            )
+        )
+        return [
+            {
+                "actor": entry.actor,
+                "action": entry.action,
+                "details": json_safe(entry.details or {}),
+                "created_at": _iso(entry.created_at),
+            }
+            for entry in entries
+        ]
+
+
+__all__ = [
+    "REVIEW_DECISIONS",
+    "REVIEW_KINDS",
+    "REVIEW_STATUSES",
+    "REVIEW_TIERS",
+    "ReviewError",
+    "ReviewService",
+    "WikiError",
+]

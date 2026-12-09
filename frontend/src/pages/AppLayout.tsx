@@ -31,6 +31,7 @@ export function AppLayout() {
           </NavLink>
           <NavLink to="/sources">{t("nav.sources")}</NavLink>
           <NavLink to="/wiki">{t("nav.wiki")}</NavLink>
+          <NavLink to="/review">{t("nav.review")}</NavLink>
           <NavLink to="/search">{t("nav.search")}</NavLink>
           <NavLink to="/system">{t("nav.system")}</NavLink>
           <NavLink to="/settings">{t("nav.settings")}</NavLink>
