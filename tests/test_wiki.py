@@ -305,6 +305,7 @@ async def test_non_note_drafts_can_be_approved_but_not_edited_or_reverted(
         title="Recursion",
         body="A recursive function calls itself.",
         sources=evidence,
+        ai_generated=False,
     )
     assert (await client.post("/api/wiki/reindex", headers=headers)).status_code == 200
 
@@ -549,6 +550,7 @@ def _write_page(
     body: str,
     sources: list[dict] | None = None,
     updated_at: datetime | None = None,
+    ai_generated: bool | None = None,
 ) -> Path:
     collections = {
         "concept": "concepts",
@@ -568,7 +570,7 @@ def _write_page(
         "type": page_type,
         "title": title,
         "origin": "official" if page_type == "source" else "ai",
-        "ai_generated": page_type != "note",
+        "ai_generated": page_type != "note" if ai_generated is None else ai_generated,
         "status": "draft",
         "reviewed_by": None,
         "reviewed_at": None,

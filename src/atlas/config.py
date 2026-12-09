@@ -73,6 +73,8 @@ class Settings(BaseSettings):
     embedding_model: str = "openai/text-embedding-3-small"
     embedding_dimension: int | None = None
     doctor_timeout_seconds: float = 30.0
+    drafting_timeout_seconds: float = 60.0
+    drafting_max_evidence: int = 8
 
     embedding_timeout_seconds: float = 30.0
     embedding_batch_size: int = 32
@@ -200,6 +202,10 @@ class Settings(BaseSettings):
             raise ValueError("ATLAS_LLAMAPARSE_POLL_SECONDS must not be negative")
         if self.embedding_timeout_seconds <= 0:
             raise ValueError("ATLAS_EMBEDDING_TIMEOUT_SECONDS must be positive")
+        if self.drafting_timeout_seconds <= 0:
+            raise ValueError("ATLAS_DRAFTING_TIMEOUT_SECONDS must be positive")
+        if self.drafting_max_evidence < 1:
+            raise ValueError("ATLAS_DRAFTING_MAX_EVIDENCE must be at least 1")
         if self.embedding_batch_size < 1:
             raise ValueError("ATLAS_EMBEDDING_BATCH_SIZE must be at least 1")
         if self.embedding_max_chars < 100:

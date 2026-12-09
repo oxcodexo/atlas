@@ -1255,6 +1255,7 @@ class WikiService:
         concepts: list[str] | None = None,
         tags: list[str] | None = None,
         exam_critical: bool = False,
+        extra_frontmatter: dict[str, Any] | None = None,
     ) -> tuple[WikiPageRecord, dict[str, Any], str | None]:
         """Create a reviewable draft for an AI-written or imported knowledge page."""
 
@@ -1291,6 +1292,27 @@ class WikiService:
             }
             if exam_critical:
                 frontmatter["exam_critical"] = True
+            if extra_frontmatter:
+                reserved = {
+                    "schema",
+                    "id",
+                    "course",
+                    "type",
+                    "title",
+                    "origin",
+                    "ai_generated",
+                    "status",
+                    "reviewed_by",
+                    "reviewed_at",
+                    "sources",
+                    "concepts",
+                    "tags",
+                    "created_at",
+                    "updated_at",
+                }
+                frontmatter.update(
+                    {key: value for key, value in extra_frontmatter.items() if key not in reserved}
+                )
             page = WikiPageRecord(
                 id=page_id,
                 course=course,

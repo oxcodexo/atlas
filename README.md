@@ -307,6 +307,7 @@ filters and citation deep links, and logout.
 - `GET /api/search/sources` — source-only French/English full-text chunks with source, page, bounding box, snippet, and citation link; filter with `course`, `kind`, and `format`.
 - `GET /api/wiki/pages` — browse and rank wiki pages with `q`, `course`, `type`, and `status` filters; approved pages rank above drafts.
 - `POST /api/wiki/notes` — create a student note in `ADA`-style course namespaces, commit it to Git, and regenerate the indexes (CSRF required).
+- `POST /api/wiki/concepts/draft` — draft a cited AI concept page from approved source evidence, with request-language detection, an optional exam-critical tier, and a pending review item; router failures save a retryable draft (CSRF required).
 - `GET /api/wiki/pages/{id}` and `GET /api/wiki/pages/{id}/history` — page content, provenance, evidence, and Git history.
 - `PUT /api/wiki/pages/{id}` and `POST /api/wiki/pages/{id}/revert` — edit or revert a draft note (CSRF required); approved pages return `wiki.page_locked`.
 - `POST /api/wiki/pages/{id}/approve` and `/deprecate` — approve a draft through the review rules or deprecate a page, committing the result to Git (CSRF required).

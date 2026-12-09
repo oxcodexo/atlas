@@ -700,6 +700,29 @@ export async function createWikiNote(
   });
 }
 
+export interface ConceptDraftInput {
+  course: SourceCourse;
+  topic: string;
+  language?: "en" | "fr";
+  exam_critical?: boolean;
+}
+
+export interface ConceptDraftResponse extends WikiWriteResponse {
+  language: "en" | "fr";
+  language_source: "request" | "ui";
+  review_item: ReviewItem;
+  evidence: WikiResolvedEvidence[];
+}
+
+export async function draftConceptPage(
+  input: ConceptDraftInput,
+): Promise<ConceptDraftResponse> {
+  return request<ConceptDraftResponse>("/api/wiki/concepts/draft", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
 export interface UpdateWikiPageInput {
   title?: string;
   body?: string;
@@ -796,6 +819,7 @@ export interface ReviewEvidenceSource {
 export interface ReviewEvidenceSummary {
   required: boolean;
   satisfied: boolean;
+  requires_official: boolean;
   official_external: number;
   resolved: number;
   broken: number;

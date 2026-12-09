@@ -376,8 +376,8 @@ class ReviewService:
         if decision == "approved" and evidence["required"] and not evidence["satisfied"]:
             raise ReviewError(
                 "review.evidence_required",
-                "Exam-critical approval requires at least one official or "
-                "external evidence record.",
+                "Approval requires at least one valid evidence record. Exam-critical "
+                "pages require official or external evidence.",
                 status_code=409,
                 details=evidence,
             )
@@ -518,7 +518,7 @@ class ReviewService:
             session,
             actor="atlas",
             course=course,
-            page_type="concept",
+            page_type="note",
             title="Review queue demo",
             body=body,
             origin="ai",
@@ -668,8 +668,14 @@ class ReviewService:
         resolved_count = sum(1 for item in resolved if item.resolved)
         broken_count = len(resolved) - resolved_count
         page_exam_critical = page is not None and page.frontmatter.get("exam_critical") is True
-        required = row.tier == "exam-critical" or page_exam_critical
-        satisfied = official_external > 0
+        generated_knowledge = (
+            page is not None
+            and page.ai_generated
+            and page.type in ("concept", "synthesis", "report")
+        )
+        requires_official = row.tier == "exam-critical" or page_exam_critical
+        required = requires_official or generated_knowledge
+        satisfied = official_external > 0 if requires_official else resolved_count > 0
         if not required or satisfied:
             block_reason = None
         elif not records:
@@ -682,6 +688,7 @@ class ReviewService:
         return {
             "required": required,
             "satisfied": satisfied,
+            "requires_official": requires_official,
             "official_external": official_external,
             "resolved": resolved_count,
             "broken": broken_count,

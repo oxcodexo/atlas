@@ -12,8 +12,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from atlas.api.common import actor_name, refresh_embedding
 from atlas.api.deps import get_current_session, get_db, require_session_csrf
 from atlas.api.sources import Course
+from atlas.drafting import DraftingService, ui_language_or_default
 from atlas.embeddings import EmbeddingService
-from atlas.models import AuthSession
+from atlas.language import UserLanguage
+from atlas.models import AuthSession, User
 from atlas.review import ReviewService
 from atlas.wiki import WikiPageRecord, WikiService, page_dict
 
@@ -48,6 +50,15 @@ class RevertRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     commit: str = Field(min_length=7, max_length=64)
+
+
+class ConceptDraftRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    course: Course
+    topic: str = Field(min_length=1, max_length=300)
+    language: UserLanguage | None = None
+    exam_critical: bool = False
 
 
 def _wiki(request: Request) -> WikiService:
@@ -97,6 +108,43 @@ async def create_note(
         concepts=payload.concepts,
     )
     return await _write_response(service, page, lint, commit)
+
+
+@router.post("/concepts/draft", status_code=201)
+async def draft_concept(
+    payload: ConceptDraftRequest,
+    request: Request,
+    session: Annotated[AuthSession, Depends(require_session_csrf)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> dict[str, Any]:
+    actor = await actor_name(db, session)
+    user = await db.get(User, session.user_id)
+    service = _wiki(request)
+    drafting = DraftingService(
+        request.app.state.settings,
+        service,
+        _review(request),
+        http_transport=request.app.state.doctor_transport,
+    )
+    result = await drafting.draft_concept(
+        db,
+        actor=actor,
+        course=payload.course,
+        topic=payload.topic,
+        requested_language=payload.language,
+        ui_language=ui_language_or_default(user.language if user is not None else None),
+        exam_critical=payload.exam_critical,
+    )
+    response = await _write_response(service, result.page, result.lint, result.commit)
+    response.update(
+        {
+            "language": result.language,
+            "language_source": result.language_source,
+            "review_item": result.review_item,
+            "evidence": [item.as_dict() for item in result.evidence],
+        }
+    )
+    return response
 
 
 @router.get("/pages")

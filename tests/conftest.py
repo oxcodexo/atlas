@@ -63,6 +63,10 @@ class FakeUpstream:
         self.chat_content: str | None = "OK"
         self.tool_mode = "ok"
         self.json_mode = "ok"
+        self.drafting_status = 200
+        self.drafting_mode = "ok"
+        self.drafting_content: str | None = None
+        self.drafting_requests: list[dict[str, Any]] = []
         self.embedding_mode = "ok"
         self.embedding_dimension = 3
         self.embedding_fn: Callable[[str], list[float]] | None = None
@@ -106,6 +110,13 @@ class FakeUpstream:
                     return self._api_error(self.tool_status)
                 return self._tool_call()
             if "response_format" in body:
+                schema = (
+                    body["response_format"].get("json_schema", {})
+                    if isinstance(body.get("response_format"), dict)
+                    else {}
+                )
+                if isinstance(schema, dict) and schema.get("name") == "atlas_concept_draft":
+                    return self._drafting(body)
                 if self.json_status >= 400:
                     return self._api_error(self.json_status)
                 return self._json_response()
@@ -182,6 +193,55 @@ class FakeUpstream:
             200,
             json={
                 "id": "chatcmpl-doctor-json",
+                "object": "chat.completion",
+                "model": self.chat_response_model,
+                "choices": [
+                    {
+                        "index": 0,
+                        "message": {"role": "assistant", "content": content},
+                        "finish_reason": "stop",
+                    }
+                ],
+            },
+        )
+
+    def _drafting(self, body: dict[str, Any]) -> httpx.Response:
+        self.drafting_requests.append(body)
+        if self.drafting_status >= 400:
+            return self._api_error(self.drafting_status)
+        if self.drafting_mode == "invalid_json":
+            content = "Voici le brouillon, sans JSON."
+        elif self.drafting_mode == "missing_citation":
+            content = json.dumps(
+                {
+                    "title": "Uncited concept",
+                    "claims": [{"text": "A claim without evidence.", "evidence_ids": []}],
+                    "concepts": ["ada.concept.uncited"],
+                    "tags": ["uncited"],
+                }
+            )
+        elif self.drafting_mode == "unknown_evidence":
+            content = json.dumps(
+                {
+                    "title": "Invented citation",
+                    "claims": [{"text": "A claim.", "evidence_ids": ["E99"]}],
+                    "concepts": ["ada.concept.invented"],
+                    "tags": ["invented"],
+                }
+            )
+        else:
+            content = self.drafting_content or json.dumps(
+                {
+                    "title": "Draft concept",
+                    "claims": [{"text": "A grounded claim.", "evidence_ids": ["E1"]}],
+                    "concepts": ["ada.concept.recursion"],
+                    "tags": ["recursion"],
+                }
+            )
+        return httpx.Response(
+            200,
+            json={
+                "id": "chatcmpl-draft",
                 "object": "chat.completion",
                 "model": self.chat_response_model,
                 "choices": [
