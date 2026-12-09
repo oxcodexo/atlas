@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import Any
+from typing import Any, cast
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request
@@ -14,7 +14,6 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
-from starlette.routing import Route
 
 from atlas.api import auth, review, search, sources, system, wiki
 from atlas.api import settings as settings_api
@@ -98,7 +97,7 @@ def create_app(
 
     mcp = MCPEndpoint(app)
     app.state.mcp = mcp
-    app.router.routes.append(Route("/mcp/{scope}", endpoint=mcp, include_in_schema=False))
+    app.add_route("/mcp/{scope}", cast(Any, mcp), include_in_schema=False)
 
     @app.get("/health", tags=["system"])
     async def liveness() -> dict[str, str]:

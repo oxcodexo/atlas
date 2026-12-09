@@ -19,6 +19,7 @@ from sqlalchemy import select
 from atlas.db import Database
 from atlas.mcp_tokens import rotate_mcp_token
 from atlas.models import Chunk, McpToken, Source, SourcePage, User
+from atlas.scopes import MCP_SCOPES
 from atlas.security import Security
 from atlas.wiki import WikiPageRecord, isoformat, page_id_for, page_path_for
 
@@ -249,6 +250,14 @@ async def test_mcp_rejects_missing_invalid_and_mismatched_tokens(
     assert unknown.json()["error"]["code"] == "mcp.not_found"
 
 
+async def test_every_scope_accepts_its_own_token(app: Any, database: Database) -> None:
+    for scope in MCP_SCOPES:
+        token = await issue_token(database, scope)
+        async with mcp_session(app, scope, token) as session:
+            profile = await session.call_tool("user_profile", {})
+            assert profile.is_error is False
+
+
 async def test_mcp_tokens_are_hashed_and_rotate_without_restart(
     app: Any, database: Database
 ) -> None:
@@ -302,6 +311,13 @@ async def test_mcp_reads_across_courses_but_filters_sensitive_pages(
         title="Euler restricted answer key",
         text="Secret graph answer key",
     )
+    _personal_source, _ = await seed_source(
+        database,
+        course="euler",
+        sensitivity="personal",
+        title="Euler personal notes",
+        text="Private graph notes",
+    )
     seed_wiki_page(
         app,
         course="ada",
@@ -324,8 +340,8 @@ async def test_mcp_reads_across_courses_but_filters_sensitive_pages(
         page_type="concept",
         slug="private-graph",
         title="Private Euler graph",
-        body="A restricted graph note.",
-        sensitivity="restricted",
+        body="A personal graph note.",
+        sensitivity="personal",
     )
     hidden_by_evidence = seed_wiki_page(
         app,
@@ -360,6 +376,11 @@ async def test_mcp_reads_across_courses_but_filters_sensitive_pages(
         assert [page["id"] for page in course_payload["course"]["pages"]] == [
             "euler.concept.graphs"
         ]
+
+        own_index = await session.call_tool("wiki_index", {"course": "ada"})
+        assert own_index.is_error is False
+        own_payload = cast(dict[str, Any], own_index.structured_content)
+        assert [page["id"] for page in own_payload["course"]["pages"]] == ["ada.concept.recursion"]
 
         search = await session.call_tool("wiki_search", {"query": "graph"})
         assert search.is_error is False
@@ -408,6 +429,13 @@ async def test_mcp_source_search_and_page_reads_exclude_sensitive_sources(
         title="Euler restricted slides",
         text="Secret graph answer key",
     )
+    personal_source, _personal_page = await seed_source(
+        database,
+        course="euler",
+        sensitivity="personal",
+        title="Euler personal slides",
+        text="Private graph notebook",
+    )
     await seed_source(
         database,
         course="ada",
@@ -424,6 +452,11 @@ async def test_mcp_source_search_and_page_reads_exclude_sensitive_sources(
         source_ids = {item["source_id"] for item in search_payload["items"]}
         assert course_source in source_ids
         assert restricted_source not in source_ids
+        assert personal_source not in source_ids
+
+        private = await session.call_tool("source_search", {"query": "private"})
+        assert private.is_error is False
+        assert cast(dict[str, Any], private.structured_content)["items"] == []
 
         secret = await session.call_tool("source_search", {"query": "secret"})
         assert secret.is_error is False
@@ -445,6 +478,11 @@ async def test_mcp_source_search_and_page_reads_exclude_sensitive_sources(
             "source_id": restricted_source,
             "page": 1,
         }
+
+        hidden_personal = await session.call_tool(
+            "source_get_page", {"source_id": personal_source, "page": 1}
+        )
+        assert error_payload(hidden_personal)["code"] == "mcp.not_found"
 
         unknown_page = await session.call_tool(
             "source_get_page", {"source_id": course_source, "page": 2}

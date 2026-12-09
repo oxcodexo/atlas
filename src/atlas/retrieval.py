@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any
 
 from sqlalchemy import func, or_, select
@@ -33,7 +34,7 @@ from atlas.models import (
     WikiPageEmbedding,
 )
 from atlas.scopes import Course, SourceKind
-from atlas.search import RankingSignals
+from atlas.search import RankingSignals, ranking_boost
 from atlas.serialization import source_summary
 
 logger = logging.getLogger("atlas.retrieval")
@@ -42,7 +43,7 @@ HEADLINE_OPTIONS = "StartSel=<mark>, StopSel=</mark>, MaxWords=35, MinWords=15, 
 
 
 @dataclass
-class _Candidate:
+class Candidate:
     key: str
     result_type: str
     payload: dict[str, Any]
@@ -51,7 +52,7 @@ class _Candidate:
 
 
 @dataclass(frozen=True)
-class _Diagnostic:
+class Diagnostic:
     """A user-facing code, parameters, and English fallback message."""
 
     code: str
@@ -115,7 +116,7 @@ def _source_evidence(
     ]
 
 
-def _plain_snippet(text: str, term: str) -> str:
+def plain_snippet(text: str, term: str) -> str:
     folded = text.casefold()
     positions = [
         position for token in term.split() if (position := folded.find(token.casefold())) >= 0
@@ -127,7 +128,7 @@ def _plain_snippet(text: str, term: str) -> str:
     return f"{prefix}{text[start:end].strip()}{suffix}"
 
 
-def _choose_snippet(
+def choose_snippet(
     text: str,
     term: str,
     *,
@@ -145,7 +146,7 @@ def _choose_snippet(
     else:
         snippet = None
     if not snippet or "<mark>" not in snippet:
-        return _plain_snippet(text, term)
+        return plain_snippet(text, term)
     return snippet
 
 
@@ -165,7 +166,7 @@ def _wiki_exam_relevant(page: WikiPage) -> bool:
     return isinstance(tags, list) and "exam" in tags
 
 
-def _source_signals(source: Source) -> RankingSignals:
+def source_signals(source: Source) -> RankingSignals:
     return RankingSignals(
         status="approved" if source.status == "ready" else source.status,
         origin=_source_origin(source),
@@ -174,7 +175,7 @@ def _source_signals(source: Source) -> RankingSignals:
     )
 
 
-def _wiki_signals(page: WikiPage) -> RankingSignals:
+def wiki_signals(page: WikiPage) -> RankingSignals:
     return RankingSignals(
         status=page.status,
         origin=page.origin,
@@ -183,7 +184,7 @@ def _wiki_signals(page: WikiPage) -> RankingSignals:
     )
 
 
-def _source_payload(
+def source_payload(
     chunk: Chunk,
     source: Source,
     *,
@@ -219,7 +220,7 @@ def _source_payload(
     }
 
 
-def _wiki_payload(
+def wiki_payload(
     page: WikiPage,
     *,
     snippet: str,
@@ -245,7 +246,7 @@ def _wiki_payload(
     }
 
 
-def _fts_chunk_statement(
+def fts_chunk_statement(
     term: str,
     *,
     course: Course | None,
@@ -302,7 +303,7 @@ def _fts_chunk_statement(
     ).limit(limit)
 
 
-def _fts_wiki_statement(
+def fts_wiki_statement(
     term: str,
     *,
     course: Course | None,
@@ -339,7 +340,7 @@ def _fts_wiki_statement(
     ).limit(limit)
 
 
-def _vector_chunk_statement(
+def vector_chunk_statement(
     query_vector: list[float],
     *,
     model: str,
@@ -370,7 +371,7 @@ def _vector_chunk_statement(
     return statement.order_by(distance, Chunk.id).limit(limit)
 
 
-def _vector_wiki_statement(
+def vector_wiki_statement(
     query_vector: list[float],
     *,
     model: str,
@@ -393,7 +394,7 @@ def _vector_wiki_statement(
     return statement.order_by(distance, WikiPage.id).limit(limit)
 
 
-async def _wiki_evidence(
+async def wiki_evidence(
     session: AsyncSession,
     page_id: str,
     settings: Settings,
@@ -418,3 +419,32 @@ async def _wiki_evidence(
         for row in rows
     ]
     return [item.as_dict() for item in await resolver.resolve_many(records)]
+
+
+def ranked_payloads(
+    candidates: dict[str, Candidate],
+    fused: dict[str, float],
+    *,
+    now: datetime,
+    limit: int,
+) -> list[dict[str, Any]]:
+    """Apply the trust boost and return the top payloads with ranking metadata."""
+
+    ranked: list[tuple[float, float, float, Candidate]] = []
+    for key, rrf_score in fused.items():
+        candidate = candidates.get(key)
+        if candidate is None:  # pragma: no cover - defensive
+            continue
+        boost = ranking_boost(candidate.signals, now=now)
+        ranked.append((rrf_score * (1.0 + boost), rrf_score, boost, candidate))
+    ranked.sort(key=lambda item: (-item[0], item[3].key))
+    return [
+        {
+            **candidate.payload,
+            "score": score,
+            "rrf_score": rrf_score,
+            "boost": boost,
+            "matched_by": sorted(candidate.matched_by),
+        }
+        for score, rrf_score, boost, candidate in ranked[:limit]
+    ]

@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import logging
 import uuid
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from typing import Any, Literal, cast
 
@@ -43,20 +44,23 @@ from atlas.models import (
     WikiPage as WikiPageRow,
 )
 from atlas.retrieval import (
-    _Candidate,
-    _choose_snippet,
-    _Diagnostic,
-    _fts_chunk_statement,
-    _fts_wiki_statement,
-    _plain_snippet,
-    _source_payload,
-    _source_signals,
-    _vector_chunk_statement,
-    _vector_wiki_statement,
-    _wiki_evidence,
-    _wiki_signals,
+    Candidate,
+    Diagnostic,
+    choose_snippet,
+    fts_chunk_statement,
+    fts_wiki_statement,
+    plain_snippet,
+    ranked_payloads,
+    source_payload,
+    source_signals,
+    vector_chunk_statement,
+    vector_wiki_statement,
+    wiki_evidence,
+    wiki_payload,
+    wiki_signals,
 )
 from atlas.scopes import COURSE_CODES, MCP_SCOPES, Course, SourceKind
+from atlas.search import reciprocal_rank_fusion
 from atlas.serialization import page_dict as source_page_dict
 from atlas.serialization import source_summary
 from atlas.wiki import (
@@ -413,15 +417,15 @@ TOOL_DEFINITIONS = [
         name="user_profile",
         title="Read the account UI language",
         description=(
-            "Return only the local account UI language for agent fallback. No "
-            "credentials, tokens, or other account data are exposed."
+            "Return only the authenticated local study account's UI language for "
+            "agent fallback. No credentials, tokens, or other account data are "
+            "exposed."
         ),
         input_schema=UserProfileInput.model_json_schema(),
         output_schema=UserProfileOutput.model_json_schema(),
         annotations=READ_ONLY_ANNOTATIONS,
     ),
 ]
-TOOLS_BY_NAME = {tool.name: tool for tool in TOOL_DEFINITIONS}
 
 
 def _validate(model: type[BaseModel], arguments: dict[str, Any] | None) -> Any:
@@ -509,7 +513,7 @@ async def _sensitive_evidence_pages(session: AsyncSession, sensitive_ids: set[st
     return set(rows)
 
 
-def _page_references(page: WikiPageRecord | WikiPageRow) -> set[str]:
+def _referenced_source_ids(page: WikiPageRecord | WikiPageRow) -> set[str]:
     frontmatter = page.frontmatter or {}
     refs: set[str] = set()
     source_id = frontmatter.get("source_id")
@@ -529,7 +533,7 @@ def _page_frontmatter_visible(page: WikiPageRecord | WikiPageRow, sensitive_ids:
     frontmatter = page.frontmatter or {}
     if str(frontmatter.get("sensitivity") or "").lower() in SENSITIVE:
         return False
-    return not (_page_references(page) & sensitive_ids)
+    return not (_referenced_source_ids(page) & sensitive_ids)
 
 
 async def _filter_visible_pages(
@@ -555,7 +559,7 @@ async def _mcp_wiki_evidence(
     settings: Settings,
     sensitive_ids: set[str],
 ) -> list[dict[str, Any]]:
-    items = await _wiki_evidence(session, page_id, settings)
+    items = await wiki_evidence(session, page_id, settings)
     return [item for item in items if str(item.get("source_id") or "") not in sensitive_ids]
 
 
@@ -566,24 +570,10 @@ def _wiki_search_item(
     evidence: list[dict[str, Any]],
     settings: Settings,
 ) -> dict[str, Any]:
-    return {
-        "id": page.id,
-        "course": page.course,
-        "type": page.type,
-        "title": page.title,
-        "origin": page.origin,
-        "ai_generated": page.ai_generated,
-        "status": page.status,
-        "path": page.path,
-        "snippet": snippet,
-        "citation_anchor": f"/wiki/{page.id}",
-        "citation_url": f"{settings.public_base_url}/wiki/{page.id}",
-        "evidence": evidence,
-        "score": 0.0,
-        "rrf_score": 0.0,
-        "boost": 0.0,
-        "matched_by": [],
-    }
+    payload = wiki_payload(page, snippet=snippet, evidence=evidence, settings=settings)
+    payload.pop("result_type", None)
+    payload.pop("result_id", None)
+    return payload
 
 
 def _source_search_item(
@@ -593,27 +583,10 @@ def _source_search_item(
     snippet: str,
     settings: Settings,
 ) -> dict[str, Any]:
-    payload = _source_payload(chunk, source, snippet=snippet, settings=settings)
-    return {
-        "chunk_id": payload["chunk_id"],
-        "chunk_index": payload["chunk_index"],
-        "text": payload["text"],
-        "snippet": payload["snippet"],
-        "page": payload["page"],
-        "bbox": payload["bbox"],
-        "citation_anchor": payload["citation_anchor"],
-        "citation_url": payload["citation_url"],
-        "source_id": payload["source_id"],
-        "course": payload["course"],
-        "kind": payload["kind"],
-        "format": payload["format"],
-        "status": payload["status"],
-        "source": payload["source"],
-        "score": 0.0,
-        "rrf_score": 0.0,
-        "boost": 0.0,
-        "matched_by": [],
-    }
+    payload = source_payload(chunk, source, snippet=snippet, settings=settings)
+    for key in ("result_type", "result_id", "evidence"):
+        payload.pop(key, None)
+    return payload
 
 
 class MCPTools:
@@ -627,27 +600,28 @@ class MCPTools:
         return cast(Settings, self.app.state.settings)
 
     async def call(self, name: str, arguments: dict[str, Any] | None) -> BaseModel:
-        if name not in TOOLS_BY_NAME:
+        handlers: dict[
+            str,
+            tuple[type[BaseModel], Callable[[Any], Awaitable[BaseModel]]],
+        ] = {
+            "wiki_index": (WikiIndexInput, self._wiki_index),
+            "wiki_search": (WikiSearchInput, self._wiki_search),
+            "wiki_get": (WikiGetInput, self._wiki_get),
+            "source_search": (SourceSearchInput, self._source_search),
+            "source_get_page": (SourceGetPageInput, self._source_get_page),
+            "wiki_lint": (WikiLintInput, self._wiki_lint),
+            "user_profile": (UserProfileInput, self._user_profile),
+        }
+        entry = handlers.get(name)
+        if entry is None:
             raise MCPToolError(
                 "mcp.unsupported_tool",
                 "The requested MCP tool is not supported.",
                 details={"tool": name},
             )
+        input_model, handler = entry
         try:
-            if name == "wiki_index":
-                return await self._wiki_index(_validate(WikiIndexInput, arguments))
-            if name == "wiki_search":
-                return await self._wiki_search(_validate(WikiSearchInput, arguments))
-            if name == "wiki_get":
-                return await self._wiki_get(_validate(WikiGetInput, arguments))
-            if name == "source_search":
-                return await self._source_search(_validate(SourceSearchInput, arguments))
-            if name == "source_get_page":
-                return await self._source_get_page(_validate(SourceGetPageInput, arguments))
-            if name == "wiki_lint":
-                return await self._wiki_lint(_validate(WikiLintInput, arguments))
-            if name == "user_profile":
-                return await self._user_profile(_validate(UserProfileInput, arguments))
+            return await handler(_validate(input_model, arguments))
         except MCPToolError:
             raise
         except WikiNotFound as exc:
@@ -674,11 +648,6 @@ class MCPTools:
                 "mcp.internal_error",
                 "The MCP tool failed.",
             ) from exc
-        raise MCPToolError(
-            "mcp.unsupported_tool",
-            "The requested MCP tool is not supported.",
-            details={"tool": name},
-        )
 
     async def _wiki_index(self, arguments: WikiIndexInput) -> WikiIndexOutput:
         async with self.app.state.db.session() as session:
@@ -743,58 +712,58 @@ class MCPTools:
         async with self.app.state.db.session() as session:
             query_vector, model, degraded = await self._query_vector(session, term)
             sensitive_ids = await _sensitive_source_ids(session)
+            sensitive_pages = await _sensitive_evidence_pages(session, sensitive_ids)
             candidate_limit = max(settings.hybrid_candidate_limit, arguments.limit)
 
-            fts_statement = _fts_wiki_statement(
-                term,
-                course=arguments.course,
-                limit=candidate_limit,
-            ).where(_visible_wiki_clause())
-            if arguments.type is not None:
-                fts_statement = fts_statement.where(WikiPageRow.type == arguments.type)
-            if arguments.status is not None:
-                fts_statement = fts_statement.where(WikiPageRow.status == arguments.status)
+            def _with_wiki_filters(statement: Any) -> Any:
+                if arguments.type is not None:
+                    statement = statement.where(WikiPageRow.type == arguments.type)
+                if arguments.status is not None:
+                    statement = statement.where(WikiPageRow.status == arguments.status)
+                return statement
+
+            fts_statement = _with_wiki_filters(
+                fts_wiki_statement(
+                    term,
+                    course=arguments.course,
+                    limit=candidate_limit,
+                ).where(_visible_wiki_clause())
+            )
             fts_rows = (await session.execute(fts_statement)).all()
 
             vector_rows: list[Any] = []
             if query_vector is not None:
                 try:
-                    vector_statement = _vector_wiki_statement(
-                        query_vector,
-                        model=model,
-                        max_distance=settings.hybrid_max_cosine_distance,
-                        course=arguments.course,
-                        limit=candidate_limit,
-                    ).where(_visible_wiki_clause())
-                    if arguments.type is not None:
-                        vector_statement = vector_statement.where(
-                            WikiPageRow.type == arguments.type
-                        )
-                    if arguments.status is not None:
-                        vector_statement = vector_statement.where(
-                            WikiPageRow.status == arguments.status
-                        )
+                    vector_statement = _with_wiki_filters(
+                        vector_wiki_statement(
+                            query_vector,
+                            model=model,
+                            max_distance=settings.hybrid_max_cosine_distance,
+                            course=arguments.course,
+                            limit=candidate_limit,
+                        ).where(_visible_wiki_clause())
+                    )
                     vector_rows = list((await session.execute(vector_statement)).all())
                 except Exception:
                     logger.exception("MCP wiki vector search failed")
                     await session.rollback()
                     vector_rows = []
-                    degraded = _Diagnostic(
+                    degraded = Diagnostic(
                         "embedding.index_unavailable",
                         "Semantic search could not read its index.",
                     )
 
-            candidates: dict[str, _Candidate] = {}
+            candidates: dict[str, Candidate] = {}
             fts_keys: list[str] = []
             vector_keys: list[str] = []
 
             for row in fts_rows:
                 page = cast(WikiPageRow, row[0])
-                if not _page_frontmatter_visible(page, sensitive_ids):
+                if page.id in sensitive_pages or not _page_frontmatter_visible(page, sensitive_ids):
                     continue
                 key = f"wiki:{page.id}"
                 if key not in candidates:
-                    snippet = _choose_snippet(
+                    snippet = choose_snippet(
                         f"{page.title}\n\n{page.body}",
                         term,
                         french_snippet=cast(str | None, row[2]),
@@ -804,7 +773,7 @@ class MCPTools:
                         french_rank=float(row[6]),
                         english_rank=float(row[7]),
                     )
-                    candidates[key] = _Candidate(
+                    candidates[key] = Candidate(
                         key=key,
                         result_type="wiki",
                         payload=_wiki_search_item(
@@ -815,61 +784,42 @@ class MCPTools:
                             ),
                             settings=settings,
                         ),
-                        signals=_wiki_signals(page),
+                        signals=wiki_signals(page),
                     )
                 candidates[key].matched_by.add("fulltext")
                 fts_keys.append(key)
 
             for row in vector_rows:
                 page = cast(WikiPageRow, row[0])
-                if not _page_frontmatter_visible(page, sensitive_ids):
+                if page.id in sensitive_pages or not _page_frontmatter_visible(page, sensitive_ids):
                     continue
                 key = f"wiki:{page.id}"
                 if key not in candidates:
-                    candidates[key] = _Candidate(
+                    candidates[key] = Candidate(
                         key=key,
                         result_type="wiki",
                         payload=_wiki_search_item(
                             page,
-                            snippet=_plain_snippet(f"{page.title}\n\n{page.body}", term),
+                            snippet=plain_snippet(f"{page.title}\n\n{page.body}", term),
                             evidence=await _mcp_wiki_evidence(
                                 session, page.id, settings, sensitive_ids
                             ),
                             settings=settings,
                         ),
-                        signals=_wiki_signals(page),
+                        signals=wiki_signals(page),
                     )
                 candidates[key].matched_by.add("vector")
                 vector_keys.append(key)
-
-            from atlas.search import ranking_boost, reciprocal_rank_fusion
 
             fused = reciprocal_rank_fusion(
                 [fts_keys, vector_keys],
                 k=settings.hybrid_rrf_k,
             )
             now = datetime.now(UTC)
-            ranked: list[tuple[float, float, float, _Candidate]] = []
-            for key, rrf_score in fused.items():
-                candidate = candidates.get(key)
-                if candidate is None:  # pragma: no cover - defensive
-                    continue
-                boost = ranking_boost(candidate.signals, now=now)
-                ranked.append((rrf_score * (1.0 + boost), rrf_score, boost, candidate))
-            ranked.sort(key=lambda item: (-item[0], item[3].key))
-
-            items: list[WikiSearchItem] = []
-            for score, rrf_score, boost, candidate in ranked[: arguments.limit]:
-                payload = dict(candidate.payload)
-                payload.update(
-                    {
-                        "score": score,
-                        "rrf_score": rrf_score,
-                        "boost": boost,
-                        "matched_by": sorted(candidate.matched_by),
-                    }
-                )
-                items.append(WikiSearchItem.model_validate(payload))
+            items = [
+                WikiSearchItem.model_validate(payload)
+                for payload in ranked_payloads(candidates, fused, now=now, limit=arguments.limit)
+            ]
 
             return WikiSearchOutput(
                 query=term,
@@ -936,7 +886,7 @@ class MCPTools:
             query_vector, model, degraded = await self._query_vector(session, term)
             candidate_limit = max(settings.hybrid_candidate_limit, arguments.limit)
 
-            fts_statement = _fts_chunk_statement(
+            fts_statement = fts_chunk_statement(
                 term,
                 course=arguments.course,
                 kind=arguments.kind,
@@ -948,7 +898,7 @@ class MCPTools:
             vector_rows: list[Any] = []
             if query_vector is not None:
                 try:
-                    vector_statement = _vector_chunk_statement(
+                    vector_statement = vector_chunk_statement(
                         query_vector,
                         model=model,
                         max_distance=settings.hybrid_max_cosine_distance,
@@ -962,12 +912,12 @@ class MCPTools:
                     logger.exception("MCP source vector search failed")
                     await session.rollback()
                     vector_rows = []
-                    degraded = _Diagnostic(
+                    degraded = Diagnostic(
                         "embedding.index_unavailable",
                         "Semantic search could not read its index.",
                     )
 
-            candidates: dict[str, _Candidate] = {}
+            candidates: dict[str, Candidate] = {}
             fts_keys: list[str] = []
             vector_keys: list[str] = []
 
@@ -976,7 +926,7 @@ class MCPTools:
                 source = cast(Source, row[1])
                 key = f"chunk:{chunk.id}"
                 if key not in candidates:
-                    snippet = _choose_snippet(
+                    snippet = choose_snippet(
                         chunk.text,
                         term,
                         french_snippet=cast(str | None, row[3]),
@@ -986,13 +936,13 @@ class MCPTools:
                         french_rank=float(row[7]),
                         english_rank=float(row[8]),
                     )
-                    candidates[key] = _Candidate(
+                    candidates[key] = Candidate(
                         key=key,
                         result_type="source",
                         payload=_source_search_item(
                             chunk, source, snippet=snippet, settings=settings
                         ),
-                        signals=_source_signals(source),
+                        signals=source_signals(source),
                     )
                 candidates[key].matched_by.add("fulltext")
                 fts_keys.append(key)
@@ -1002,48 +952,29 @@ class MCPTools:
                 source = cast(Source, row[1])
                 key = f"chunk:{chunk.id}"
                 if key not in candidates:
-                    candidates[key] = _Candidate(
+                    candidates[key] = Candidate(
                         key=key,
                         result_type="source",
                         payload=_source_search_item(
                             chunk,
                             source,
-                            snippet=_plain_snippet(chunk.text, term),
+                            snippet=plain_snippet(chunk.text, term),
                             settings=settings,
                         ),
-                        signals=_source_signals(source),
+                        signals=source_signals(source),
                     )
                 candidates[key].matched_by.add("vector")
                 vector_keys.append(key)
-
-            from atlas.search import ranking_boost, reciprocal_rank_fusion
 
             fused = reciprocal_rank_fusion(
                 [fts_keys, vector_keys],
                 k=settings.hybrid_rrf_k,
             )
             now = datetime.now(UTC)
-            ranked: list[tuple[float, float, float, _Candidate]] = []
-            for key, rrf_score in fused.items():
-                candidate = candidates.get(key)
-                if candidate is None:  # pragma: no cover - defensive
-                    continue
-                boost = ranking_boost(candidate.signals, now=now)
-                ranked.append((rrf_score * (1.0 + boost), rrf_score, boost, candidate))
-            ranked.sort(key=lambda item: (-item[0], item[3].key))
-
-            items: list[SourceSearchItem] = []
-            for score, rrf_score, boost, candidate in ranked[: arguments.limit]:
-                payload = dict(candidate.payload)
-                payload.update(
-                    {
-                        "score": score,
-                        "rrf_score": rrf_score,
-                        "boost": boost,
-                        "matched_by": sorted(candidate.matched_by),
-                    }
-                )
-                items.append(SourceSearchItem.model_validate(payload))
+            items = [
+                SourceSearchItem.model_validate(payload)
+                for payload in ranked_payloads(candidates, fused, now=now, limit=arguments.limit)
+            ]
 
             return SourceSearchOutput(
                 query=term,
@@ -1146,6 +1077,8 @@ class MCPTools:
         return WikiLintOutput.model_validate(filtered)
 
     async def _user_profile(self, arguments: UserProfileInput) -> UserProfileOutput:
+        # This deployment serves one local account; the MCP token identifies the
+        # scope, not a separate user, so the account row is the language source.
         async with self.app.state.db.session() as session:
             user = await session.scalar(select(User).order_by(User.id).limit(1))
         return UserProfileOutput(
@@ -1154,14 +1087,14 @@ class MCPTools:
 
     async def _query_vector(
         self, session: AsyncSession, term: str
-    ) -> tuple[list[float] | None, str, _Diagnostic | None]:
+    ) -> tuple[list[float] | None, str, Diagnostic | None]:
         settings = self.settings
         embedding: EmbeddingService | None = getattr(self.app.state, "embedding", None)
         if embedding is None:
             return (
                 None,
                 settings.embedding_model,
-                _Diagnostic(
+                Diagnostic(
                     "embedding.unavailable",
                     "Semantic search is unavailable right now.",
                 ),
@@ -1173,7 +1106,7 @@ class MCPTools:
                 return (
                     None,
                     model,
-                    _Diagnostic(
+                    Diagnostic(
                         "embedding.index_empty",
                         "No semantic index is available yet.",
                     ),
@@ -1186,30 +1119,18 @@ class MCPTools:
             )
             return vectors[0], model, None
         except EmbeddingError as exc:
-            return None, model, _Diagnostic(exc.code, exc.message, exc.params)
+            return None, model, Diagnostic(exc.code, exc.message, exc.params)
         except Exception:
             logger.exception("MCP query embedding failed")
             await session.rollback()
             return (
                 None,
                 model,
-                _Diagnostic(
+                Diagnostic(
                     "embedding.unavailable",
                     "Semantic search is unavailable right now.",
                 ),
             )
-
-
-def _request_scope(context: ServerRequestContext[Any]) -> str:
-    request = context.request
-    state = getattr(request, "state", None) if request is not None else None
-    scope = getattr(state, "mcp_scope", None)
-    if isinstance(scope, str) and scope in MCP_SCOPES:
-        return scope
-    raise MCPToolError(
-        "mcp.internal_error",
-        "The MCP request scope could not be established.",
-    )
 
 
 class MCPEndpoint:
@@ -1248,7 +1169,6 @@ class MCPEndpoint:
         params: types.CallToolRequestParams,
     ) -> types.CallToolResult:
         try:
-            _request_scope(context)
             output = await self.tools.call(params.name, params.arguments)
             return _success_result(output)
         except MCPToolError as exc:
@@ -1332,7 +1252,6 @@ class MCPEndpoint:
             )
             return
 
-        scope.setdefault("state", {})["mcp_scope"] = path_scope
         await self.manager.handle_request(scope, receive, send)
 
 

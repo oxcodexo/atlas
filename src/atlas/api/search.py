@@ -21,22 +21,23 @@ from atlas.errors import ApiError
 from atlas.formats import SourceFormat
 from atlas.models import AuthSession, Chunk, Source, WikiPage
 from atlas.retrieval import (
-    _Candidate,
-    _choose_snippet,
-    _Diagnostic,
-    _fts_chunk_statement,
-    _fts_wiki_statement,
-    _plain_snippet,
-    _source_payload,
-    _source_signals,
-    _vector_chunk_statement,
-    _vector_wiki_statement,
-    _wiki_evidence,
-    _wiki_payload,
-    _wiki_signals,
+    Candidate,
+    Diagnostic,
+    choose_snippet,
+    fts_chunk_statement,
+    fts_wiki_statement,
+    plain_snippet,
+    ranked_payloads,
+    source_payload,
+    source_signals,
+    vector_chunk_statement,
+    vector_wiki_statement,
+    wiki_evidence,
+    wiki_payload,
+    wiki_signals,
 )
 from atlas.scopes import Course, SourceKind
-from atlas.search import ranking_boost, reciprocal_rank_fusion
+from atlas.search import reciprocal_rank_fusion
 
 logger = logging.getLogger("atlas.api.search")
 
@@ -70,13 +71,13 @@ async def hybrid_search(
     embedding: EmbeddingService | None = getattr(request.app.state, "embedding", None)
     model = await embedding.active_model(db) if embedding is not None else settings.embedding_model
     candidate_limit = max(settings.hybrid_candidate_limit, limit)
-    degraded_error: _Diagnostic | None = None
+    degraded_error: Diagnostic | None = None
     query_vector: list[float] | None = None
 
     chunk_vector_rows: list[Any] = []
     wiki_vector_rows: list[Any] = []
     if embedding is None:
-        degraded_error = _Diagnostic(
+        degraded_error = Diagnostic(
             "embedding.unavailable",
             "Semantic search is unavailable right now.",
         )
@@ -84,7 +85,7 @@ async def hybrid_search(
         try:
             indexed = await embedding.count_indexed(db, model=model)
             if indexed == 0:
-                degraded_error = _Diagnostic(
+                degraded_error = Diagnostic(
                     "embedding.index_empty",
                     "No semantic index is available yet.",
                 )
@@ -97,11 +98,11 @@ async def hybrid_search(
                 )
                 query_vector = vectors[0]
         except EmbeddingError as exc:
-            degraded_error = _Diagnostic(exc.code, exc.message, exc.params)
+            degraded_error = Diagnostic(exc.code, exc.message, exc.params)
         except Exception:
             logger.exception("query embedding failed")
             await db.rollback()
-            degraded_error = _Diagnostic(
+            degraded_error = Diagnostic(
                 "embedding.unavailable",
                 "Semantic search is unavailable right now.",
             )
@@ -109,7 +110,7 @@ async def hybrid_search(
     if query_vector is not None:
         try:
             chunk_vector_result = await db.execute(
-                _vector_chunk_statement(
+                vector_chunk_statement(
                     query_vector,
                     model=model,
                     max_distance=settings.hybrid_max_cosine_distance,
@@ -121,7 +122,7 @@ async def hybrid_search(
             )
             chunk_vector_rows = list(chunk_vector_result.all())
             wiki_vector_result = await db.execute(
-                _vector_wiki_statement(
+                vector_wiki_statement(
                     query_vector,
                     model=model,
                     max_distance=settings.hybrid_max_cosine_distance,
@@ -132,7 +133,7 @@ async def hybrid_search(
             wiki_vector_rows = list(wiki_vector_result.all())
         except Exception:
             logger.exception("vector search failed")
-            degraded_error = _Diagnostic(
+            degraded_error = Diagnostic(
                 "embedding.index_unavailable",
                 "Semantic search could not read its index.",
             )
@@ -142,7 +143,7 @@ async def hybrid_search(
 
     chunk_fts_rows = (
         await db.execute(
-            _fts_chunk_statement(
+            fts_chunk_statement(
                 term,
                 course=course,
                 kind=kind,
@@ -152,10 +153,10 @@ async def hybrid_search(
         )
     ).all()
     wiki_fts_rows = (
-        await db.execute(_fts_wiki_statement(term, course=course, limit=candidate_limit))
+        await db.execute(fts_wiki_statement(term, course=course, limit=candidate_limit))
     ).all()
 
-    candidates: dict[str, _Candidate] = {}
+    candidates: dict[str, Candidate] = {}
     chunk_fts_keys: list[str] = []
     wiki_fts_keys: list[str] = []
     chunk_vector_keys: list[str] = []
@@ -167,7 +168,7 @@ async def hybrid_search(
         key = f"chunk:{chunk.id}"
         candidate = candidates.get(key)
         if candidate is None:
-            snippet = _choose_snippet(
+            snippet = choose_snippet(
                 chunk.text,
                 term,
                 french_snippet=cast(str | None, row[3]),
@@ -177,11 +178,11 @@ async def hybrid_search(
                 french_rank=float(row[7]),
                 english_rank=float(row[8]),
             )
-            candidate = _Candidate(
+            candidate = Candidate(
                 key=key,
                 result_type="source",
-                payload=_source_payload(chunk, source, snippet=snippet, settings=settings),
-                signals=_source_signals(source),
+                payload=source_payload(chunk, source, snippet=snippet, settings=settings),
+                signals=source_signals(source),
             )
             candidates[key] = candidate
         candidate.matched_by.add("fulltext")
@@ -192,7 +193,7 @@ async def hybrid_search(
         key = f"wiki:{page.id}"
         candidate = candidates.get(key)
         if candidate is None:
-            snippet = _choose_snippet(
+            snippet = choose_snippet(
                 f"{page.title}\n\n{page.body}",
                 term,
                 french_snippet=cast(str | None, row[2]),
@@ -202,16 +203,16 @@ async def hybrid_search(
                 french_rank=float(row[6]),
                 english_rank=float(row[7]),
             )
-            candidate = _Candidate(
+            candidate = Candidate(
                 key=key,
                 result_type="wiki",
-                payload=_wiki_payload(
+                payload=wiki_payload(
                     page,
                     snippet=snippet,
-                    evidence=await _wiki_evidence(db, page.id, settings),
+                    evidence=await wiki_evidence(db, page.id, settings),
                     settings=settings,
                 ),
-                signals=_wiki_signals(page),
+                signals=wiki_signals(page),
             )
             candidates[key] = candidate
         candidate.matched_by.add("fulltext")
@@ -223,16 +224,16 @@ async def hybrid_search(
         key = f"chunk:{chunk.id}"
         candidate = candidates.get(key)
         if candidate is None:
-            candidate = _Candidate(
+            candidate = Candidate(
                 key=key,
                 result_type="source",
-                payload=_source_payload(
+                payload=source_payload(
                     chunk,
                     source,
-                    snippet=_plain_snippet(chunk.text, term),
+                    snippet=plain_snippet(chunk.text, term),
                     settings=settings,
                 ),
-                signals=_source_signals(source),
+                signals=source_signals(source),
             )
             candidates[key] = candidate
         candidate.matched_by.add("vector")
@@ -243,16 +244,16 @@ async def hybrid_search(
         key = f"wiki:{page.id}"
         candidate = candidates.get(key)
         if candidate is None:
-            candidate = _Candidate(
+            candidate = Candidate(
                 key=key,
                 result_type="wiki",
-                payload=_wiki_payload(
+                payload=wiki_payload(
                     page,
-                    snippet=_plain_snippet(f"{page.title}\n\n{page.body}", term),
-                    evidence=await _wiki_evidence(db, page.id, settings),
+                    snippet=plain_snippet(f"{page.title}\n\n{page.body}", term),
+                    evidence=await wiki_evidence(db, page.id, settings),
                     settings=settings,
                 ),
-                signals=_wiki_signals(page),
+                signals=wiki_signals(page),
             )
             candidates[key] = candidate
         candidate.matched_by.add("vector")
@@ -268,26 +269,7 @@ async def hybrid_search(
         k=settings.hybrid_rrf_k,
     )
     now = datetime.now(UTC)
-    ranked: list[tuple[float, float, float, _Candidate]] = []
-    for key, rrf_score in fused.items():
-        candidate = candidates.get(key)
-        if candidate is None:  # pragma: no cover - defensive
-            continue
-        boost = ranking_boost(candidate.signals, now=now)
-        ranked.append((rrf_score * (1.0 + boost), rrf_score, boost, candidate))
-    ranked.sort(key=lambda item: (-item[0], item[3].key))
-
-    items: list[dict[str, Any]] = []
-    for score, rrf_score, boost, candidate in ranked[:limit]:
-        items.append(
-            {
-                **candidate.payload,
-                "score": score,
-                "rrf_score": rrf_score,
-                "boost": boost,
-                "matched_by": sorted(candidate.matched_by),
-            }
-        )
+    items = ranked_payloads(candidates, fused, now=now, limit=limit)
 
     return {
         "query": term,
@@ -317,7 +299,7 @@ async def search_sources(
 
     rows = (
         await db.execute(
-            _fts_chunk_statement(
+            fts_chunk_statement(
                 term,
                 course=course,
                 kind=kind,
@@ -331,7 +313,7 @@ async def search_sources(
         chunk = cast(Chunk, row[0])
         source = cast(Source, row[1])
         score = cast(float, row[2])
-        snippet = _choose_snippet(
+        snippet = choose_snippet(
             chunk.text,
             term,
             french_snippet=cast(str | None, row[3]),
@@ -341,7 +323,7 @@ async def search_sources(
             french_rank=float(row[7]),
             english_rank=float(row[8]),
         )
-        payload = _source_payload(chunk, source, snippet=snippet, settings=settings)
+        payload = source_payload(chunk, source, snippet=snippet, settings=settings)
         payload.pop("result_type", None)
         payload.pop("result_id", None)
         payload.pop("status", None)
