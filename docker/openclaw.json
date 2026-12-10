@@ -32,8 +32,8 @@
             "name": "ADA tutor (9Router)",
             "reasoning": false,
             "input": ["text"],
-            "contextWindow": 200000,
-            "maxTokens": 16384
+            "contextWindow": 32000,
+            "maxTokens": 4096
           }
         ]
       }

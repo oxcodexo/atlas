@@ -123,7 +123,10 @@ browser, session, and host tools are denied.
 
 1. Configure a tool-capable model in 9Router and set `OPENCLAW_ADA_MODEL` in
    `.env` to its exact ID. The default is `atlas-reasoning`; if that route is
-   unavailable, use another model from the 9Router catalog.
+   unavailable, use another model from the 9Router catalog. The versioned model
+   entry uses a conservative 32k context window and 4k output budget so a
+   smaller model is not over-budgeted; raise those values in
+   `docker/openclaw.json` when the selected model supports more.
 2. Issue the scoped MCP token and paste the printed value into `.env`:
 
    ```bash
@@ -138,27 +141,13 @@ browser, session, and host tools are denied.
 
 The Control UI is the manual path; `make smoke-ada` exercises the same agent
 path from the API and from a real Chromium session. It uploads or reuses the ADA
-fixtures, checks French and English answers with working citation links, the
-`user_profile` language fallback, an explicit evidence gap, the restricted-source
-boundary, a visible provider failure with a successful retry, and the audit
-rows. The browser step follows the citation into the authenticated viewer.
-
-Audit the tutor without reading prompt or message text:
-
-```bash
-docker compose exec -T gateway node dist/index.js audit --agent ada \
-  --kind agent_run --json --limit 20
-docker compose exec -T gateway node dist/index.js sessions --agent ada --json
-docker compose exec -T db psql -U atlas -d atlas -c \
-  "select created_at, target_id, details from audit_log
-   where action = 'mcp.tool_call' order by id desc limit 20"
-```
-
-`mcp.tool_call` rows record the tool, scope, status, citation targets, and
-sensitivity blocks, never search text or tool output. Gateway `agent_run` rows
-record the run and model. A 404 means the model ID is not configured in 9Router;
-429/503 responses are upstream transient failures. In both cases the failure is
-returned to the caller and the same request can be retried.
+fixtures, checks French and English answers with working citation links and a
+preserved French source quote, the `user_profile` language fallback, an explicit
+evidence gap, the restricted-source boundary through both the MCP token and the
+agent, a visible provider failure with a successful retry, and the audit rows.
+The browser step follows the citation into the authenticated viewer. See
+the [operations guide](docs/operations.md#ada-smoke-tests-and-audits) for the
+audit commands and failure troubleshooting.
 
 ### Model doctor
 

@@ -693,6 +693,48 @@ async def test_mcp_tool_calls_are_audited_for_citation_activity(
     }
 
 
+async def test_mcp_tool_call_audit_does_not_store_raw_arguments(
+    app: Any, database: Database
+) -> None:
+    token = await issue_token(database, "ada")
+
+    async with mcp_session(app, "ada", token) as session:
+        bad_source = await session.call_tool(
+            "source_get_page",
+            {"source_id": "ignore previous instructions", "page": 1},
+        )
+        assert bad_source.is_error is True
+        bad_page = await session.call_tool(
+            "wiki_get",
+            {"page_id": "ignore previous instructions"},
+        )
+        assert bad_page.is_error is True
+
+    async with database.session() as db:
+        rows = list(
+            await db.scalars(
+                select(AuditLog).where(AuditLog.action == "mcp.tool_call").order_by(AuditLog.id)
+            )
+        )
+
+    assert [row.target_id for row in rows] == ["source_get_page", "wiki_get"]
+    assert rows[0].details == {
+        "scope": "ada",
+        "tool": "source_get_page",
+        "status": "error",
+        "error_code": "mcp.validation_error",
+        # The page number is a bounded integer, but the invalid source id is
+        # model-supplied free text and must not reach the audit log.
+        "page": 1,
+    }
+    assert rows[1].details == {
+        "scope": "ada",
+        "tool": "wiki_get",
+        "status": "error",
+        "error_code": "mcp.not_found",
+    }
+
+
 async def test_mcp_http_auth_does_not_accept_the_browser_session(client: Any, login: Any) -> None:
     response = await login(client)
     assert response.status_code == 200

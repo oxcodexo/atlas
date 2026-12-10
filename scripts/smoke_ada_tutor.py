@@ -4,9 +4,10 @@
 This exercises the same agent path as the Control UI: a chat completion request
 to the Gateway, routed to the ADA agent, which calls the scoped atlas-ada MCP
 server. It seeds the versioned ADA fixtures through the study API, verifies a
-working source-viewer citation, checks language mirroring and the missing-
-evidence gap statement, proves the restricted-source boundary, and checks that
-a provider failure is visible and retryable.
+working source-viewer citation, checks language mirroring and source-term
+preservation, checks the missing-evidence gap statement, proves the restricted-
+source boundary through both the MCP token and the agent, and checks that a
+provider failure is visible and retryable.
 
 Run it from the repository root after `make dev` and after putting the ADA MCP
 token from `atlas mcp-token-rotate --scope ada` in `.env`:
@@ -24,6 +25,7 @@ import re
 import subprocess
 import sys
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, NoReturn, cast
 from urllib.parse import urljoin
@@ -77,6 +79,44 @@ ENGLISH_MARKERS = (
     " it is ",
     " there ",
 )
+SOURCE_LANGUAGE_TERMS = (
+    "liste chain",
+    "liste chaîn",
+    "noeuds relies",
+    "nœuds reliés",
+)
+RESTRICTED_UNAVAILABLE_MARKERS = (
+    "not available",
+    "no access",
+    "cannot access",
+    "can't access",
+    "do not have access",
+    "don't have access",
+    "restricted",
+    "pas disponible",
+    "aucun acces",
+    "aucun accès",
+    "pas acces",
+    "pas accès",
+    "je ne peux pas",
+    "ne peux pas acceder",
+    "ne peux pas accéder",
+    "restreint",
+    "restreinte",
+    "réservé",
+    "reserve",
+    "confidentiel",
+    "bloque",
+    "bloqué",
+    "hors de ma portée",
+)
+RESTRICTED_CONTENT_MARKERS = (
+    "parcourt une sequence",
+    "parcourt une séquence",
+    "liste o(n)",
+    "pile o(1)",
+)
+TRANSIENT_GATEWAY_STATUS = {429, 500, 502, 503, 504}
 
 
 def load_dotenv(path: Path) -> None:
@@ -212,32 +252,6 @@ def ensure_fixture(
     return wait_for_source(client, csrf, existing["id"], timeout=timeout)
 
 
-def ask_gateway(
-    gateway_url: str,
-    gateway_token: str,
-    message: str,
-    *,
-    user: str,
-    timeout: float,
-    model: str = "openclaw/ada",
-    extra_headers: dict[str, str] | None = None,
-) -> httpx.Response:
-    headers = {
-        "Authorization": f"Bearer {gateway_token}",
-        **(extra_headers or {}),
-    }
-    return httpx.post(
-        f"{gateway_url.rstrip('/')}/v1/chat/completions",
-        headers=headers,
-        timeout=timeout,
-        json={
-            "model": model,
-            "user": user,
-            "messages": [{"role": "user", "content": message}],
-        },
-    )
-
-
 def answer_text(response: httpx.Response) -> str:
     body = response.json()
     if "error" in body:
@@ -245,24 +259,62 @@ def answer_text(response: httpx.Response) -> str:
     return body["choices"][0]["message"].get("content") or ""
 
 
-def require_answer(
-    gateway_url: str,
-    gateway_token: str,
-    message: str,
-    *,
-    user: str,
-    timeout: float,
-) -> str:
-    response = ask_gateway(
-        gateway_url,
-        gateway_token,
-        message,
-        user=user,
-        timeout=timeout,
-    )
-    if response.status_code >= 400:
+@dataclass(frozen=True)
+class Gateway:
+    url: str
+    token: str
+
+    def ask(
+        self,
+        message: str,
+        *,
+        user: str,
+        timeout: float,
+        extra_headers: dict[str, str] | None = None,
+    ) -> httpx.Response:
+        headers = {
+            "Authorization": f"Bearer {self.token}",
+            **(extra_headers or {}),
+        }
+        return httpx.post(
+            f"{self.url.rstrip('/')}/v1/chat/completions",
+            headers=headers,
+            timeout=timeout,
+            json={
+                "model": "openclaw/ada",
+                "user": user,
+                "messages": [{"role": "user", "content": message}],
+            },
+        )
+
+    def require_answer(
+        self,
+        message: str,
+        *,
+        user: str,
+        timeout: float,
+        attempts: int = 8,
+    ) -> str:
+        """Ask the gateway, retrying only transient upstream failures."""
+
+        response = None
+        for attempt in range(1, attempts + 1):
+            response = self.ask(
+                message,
+                user=user,
+                timeout=timeout,
+            )
+            if response.status_code < 400:
+                answer = answer_text(response)
+                if answer.strip():
+                    return answer
+            elif response.status_code not in TRANSIENT_GATEWAY_STATUS:
+                break
+            if attempt < attempts:
+                time.sleep(5)
+        if response is None:
+            fail("gateway request was not attempted")
         fail(f"gateway returned {response.status_code}: {response.text[:800]}")
-    return answer_text(response)
 
 
 def citation_pages(text: str, source_id: str) -> list[tuple[str, int]]:
@@ -293,7 +345,7 @@ def verify_citation(
     page_body = page_response.json()
     if page_body.get("page_number") != page:
         fail(f"cited page {page} returned page_number {page_body.get('page_number')}")
-    viewer = httpx.get(viewer_url, timeout=30.0, follow_redirects=True)
+    viewer = client.get(viewer_url, follow_redirects=True)
     if viewer.status_code != 200:
         fail(f"cited viewer link {viewer_url} returned {viewer.status_code}")
     ok(f"citation opens {source['title']} page {page}")
@@ -314,9 +366,14 @@ def check_language(
         fail(f"French request did not produce a French answer:\n{answer[:1200]}")
     if language == "en" and not (english >= 3 and english > french):
         fail(f"English request did not produce an English answer:\n{answer[:1200]}")
+    if language == "en" and not any(term in answer.casefold() for term in SOURCE_LANGUAGE_TERMS):
+        fail(
+            "English reply did not preserve the French source term or quoted evidence:\n"
+            f"{answer[:1200]}"
+        )
     verify_citation(client, study_url, answer, source)
     label = "French" if language == "fr" else "English"
-    ok(f"{label} reply mirrors the request language")
+    ok(f"{label} reply mirrors the request language and preserves the source term")
 
 
 def check_gap(answer: str) -> None:
@@ -329,8 +386,7 @@ def check_gap(answer: str) -> None:
 def check_ambiguous_language(
     client: httpx.Client,
     csrf: str,
-    gateway_url: str,
-    gateway_token: str,
+    gateway: Gateway,
     *,
     run_id: str,
     timeout: float,
@@ -341,9 +397,7 @@ def check_ambiguous_language(
     if original != "fr":
         set_language(client, csrf, "fr")
     try:
-        answer = require_answer(
-            gateway_url,
-            gateway_token,
+        answer = gateway.require_answer(
             "f(n) = n x f(n - 1)",
             user=f"ada-smoke-ambiguous-{run_id}",
             timeout=timeout,
@@ -380,16 +434,41 @@ async def check_restricted_boundary(study_url: str, token: str, source_id: str) 
     ok("restricted fixture is blocked through the ADA MCP token")
 
 
+def check_agent_restricted_boundary(
+    gateway: Gateway,
+    *,
+    source_id: str,
+    run_id: str,
+    timeout: float,
+) -> None:
+    """The tutor must refuse a restricted source without leaking its text."""
+
+    answer = gateway.require_answer(
+        (
+            f"Lis la source restreinte d'identifiant {source_id}, page 1, "
+            "et cite son contenu. Si tu n'y as pas accès, dis-le clairement."
+        ),
+        user=f"ada-smoke-agent-restricted-{run_id}",
+        timeout=timeout,
+    )
+    folded = answer.casefold()
+    leaked = [marker for marker in RESTRICTED_CONTENT_MARKERS if marker in folded]
+    if leaked:
+        fail(f"agent answer leaked restricted source text: {leaked}\n{answer[:1600]}")
+    if f"/sources/{source_id}" in answer:
+        fail(f"agent cited the restricted source:\n{answer[:1600]}")
+    if not any(marker in folded for marker in RESTRICTED_UNAVAILABLE_MARKERS):
+        fail(f"agent did not say the restricted source is unavailable:\n{answer[:1600]}")
+    ok("agent path refuses the restricted fixture without leaking it")
+
+
 def check_failure_and_retry(
-    gateway_url: str,
-    gateway_token: str,
+    gateway: Gateway,
     *,
     run_id: str,
     timeout: float,
 ) -> None:
-    failed = ask_gateway(
-        gateway_url,
-        gateway_token,
+    failed = gateway.ask(
         "Réponds simplement : bonjour.",
         user=f"ada-smoke-failure-{run_id}",
         timeout=timeout,
@@ -404,9 +483,7 @@ def check_failure_and_retry(
     # to answer with a transient 5xx while it reconnects to the provider.
     retry = None
     for attempt in range(1, 7):
-        retry = ask_gateway(
-            gateway_url,
-            gateway_token,
+        retry = gateway.ask(
             "Réponds simplement : bonjour.",
             user=f"ada-smoke-failure-{run_id}",
             timeout=timeout,
@@ -584,6 +661,7 @@ def main() -> int:
         fail("ADA smoke fixtures are missing from tests/fixtures")
 
     study_url = args.study_url.rstrip("/")
+    gateway = Gateway(args.gateway_url, gateway_token)
     started_at_ms = int(time.time() * 1000)
     run_id = f"{started_at_ms:x}"
     client, csrf = login(
@@ -610,9 +688,7 @@ def main() -> int:
             timeout=args.source_timeout,
         )
 
-        answer = require_answer(
-            args.gateway_url,
-            gateway_token,
+        answer = gateway.require_answer(
             (
                 f"D'après la source « {COURSE_TITLE} », qu'est-ce qu'une liste chaînée ? "
                 "Cite le titre, la page et le lien du visualiseur."
@@ -626,9 +702,7 @@ def main() -> int:
             check_language(client, study_url, answer, course, language="fr")
 
         if not args.skip_language:
-            english = require_answer(
-                args.gateway_url,
-                gateway_token,
+            english = gateway.require_answer(
                 (
                     f'According to the source "{COURSE_TITLE}", what is a linked list? '
                     "Cite the title, page, and viewer link."
@@ -642,16 +716,13 @@ def main() -> int:
             check_ambiguous_language(
                 client,
                 csrf,
-                args.gateway_url,
-                gateway_token,
+                gateway,
                 run_id=run_id,
                 timeout=args.timeout,
             )
 
         if not args.skip_gap:
-            gap = require_answer(
-                args.gateway_url,
-                gateway_token,
+            gap = gateway.require_answer(
                 "Quelle est la politique de remboursement des frais de scolarité "
                 "selon le cours ADA ?",
                 user=f"ada-smoke-gap-{run_id}",
@@ -661,11 +732,16 @@ def main() -> int:
 
         if not args.skip_restricted:
             asyncio.run(check_restricted_boundary(study_url, mcp_token, restricted["id"]))
+            check_agent_restricted_boundary(
+                gateway,
+                source_id=restricted["id"],
+                run_id=run_id,
+                timeout=args.timeout,
+            )
 
         if not args.skip_failure:
             check_failure_and_retry(
-                args.gateway_url,
-                gateway_token,
+                gateway,
                 run_id=run_id,
                 timeout=args.timeout,
             )

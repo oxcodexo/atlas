@@ -8,10 +8,11 @@ before anything reaches an agent.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
 from datetime import UTC, datetime
 from typing import Any, Literal, cast
 
@@ -470,31 +471,53 @@ class MCPErrorOutput(_Output):
     error: MCPErrorDetail
 
 
+def _walk_json(value: Any) -> Iterator[dict[str, Any]]:
+    """Yield every object embedded in a JSON-like value."""
+
+    if isinstance(value, dict):
+        yield value
+        for item in value.values():
+            yield from _walk_json(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _walk_json(item)
+
+
 def _citation_targets(output: BaseModel, *, limit: int = 20) -> list[dict[str, Any]]:
     """Extract source/page pairs from a tool result without retaining text."""
 
     targets: list[dict[str, Any]] = []
     seen: set[tuple[str, int]] = set()
-
-    def walk(node: Any) -> None:
+    for node in _walk_json(output.model_dump(mode="json")):
         if len(targets) >= limit:
-            return
-        if isinstance(node, dict):
-            source_id = node.get("source_id")
-            page = node.get("page")
-            if isinstance(source_id, str) and isinstance(page, int) and not isinstance(page, bool):
-                key = (source_id, page)
-                if key not in seen:
-                    seen.add(key)
-                    targets.append({"source_id": source_id, "page": page})
-            for value in node.values():
-                walk(value)
-        elif isinstance(node, list):
-            for value in node:
-                walk(value)
-
-    walk(output.model_dump(mode="json"))
+            break
+        source_id = node.get("source_id")
+        page = node.get("page")
+        if isinstance(source_id, str) and isinstance(page, int) and not isinstance(page, bool):
+            key = (source_id, page)
+            if key not in seen:
+                seen.add(key)
+                targets.append({"source_id": source_id, "page": page})
     return targets
+
+
+def _audit_target(arguments: dict[str, Any]) -> dict[str, Any]:
+    """Keep only well-formed source/page identifiers from tool arguments.
+
+    Model-supplied identifiers are not trusted: an invalid UUID or page is
+    omitted so a validation failure cannot smuggle prompt text into the audit
+    log.
+    """
+
+    target: dict[str, Any] = {}
+    source_id = arguments.get("source_id")
+    if isinstance(source_id, str):
+        with contextlib.suppress(ValueError):
+            target["source_id"] = str(uuid.UUID(source_id))
+    page = arguments.get("page")
+    if isinstance(page, int) and not isinstance(page, bool) and page >= 1:
+        target["page"] = page
+    return target
 
 
 class MCPToolError(Exception):
@@ -904,17 +927,11 @@ def _evidence_payload(values: list[WikiEvidenceInput] | None) -> list[dict[str, 
 def _proposal_source_ids(value: Any) -> set[str]:
     """Collect source ids from nested review proposal evidence records."""
 
-    found: set[str] = set()
-    if isinstance(value, dict):
-        source_id = value.get("source_id")
-        if isinstance(source_id, str) and source_id:
-            found.add(source_id)
-        for item in value.values():
-            found.update(_proposal_source_ids(item))
-    elif isinstance(value, list):
-        for item in value:
-            found.update(_proposal_source_ids(item))
-    return found
+    return {
+        source_id
+        for node in _walk_json(value)
+        if isinstance(source_id := node.get("source_id"), str) and source_id
+    }
 
 
 async def _audit_write(
@@ -2072,9 +2089,9 @@ class MCPEndpoint:
 
         OpenClaw audits its own agent runs and native tools. MCP tools cross a
         separate process boundary, so the study service records its half of the
-        trail here. Arguments that identify a citation target are retained,
-        together with the source/page targets returned by search and wiki tools.
-        Free text, credentials, and tool text output are never recorded.
+        trail here. Well-formed source/page identifiers are retained, together
+        with the source/page targets returned by search and wiki tools. Free
+        text, credentials, and tool text output are never recorded.
         """
 
         arguments = params.arguments if isinstance(params.arguments, dict) else {}
@@ -2082,29 +2099,24 @@ class MCPEndpoint:
             "scope": scope,
             "tool": params.name,
             "status": status,
+            **_audit_target(arguments),
         }
         if error_code is not None:
             details["error_code"] = error_code
-        for key in ("source_id", "page", "page_id"):
-            value = arguments.get(key)
-            if isinstance(value, str | int) and not isinstance(value, bool):
-                details[key] = value
         if output is not None and params.name in {"source_search", "wiki_search", "wiki_get"}:
             citations = _citation_targets(output)
             if citations:
                 details["citations"] = citations
         try:
             async with self.app.state.db.session() as session:
-                session.add(
-                    AuditLog(
-                        actor=scope or "mcp",
-                        action="mcp.tool_call",
-                        target_type="mcp_tool",
-                        target_id=params.name,
-                        details=details,
-                    )
+                await _audit_write(
+                    session,
+                    actor=scope or "mcp",
+                    action="mcp.tool_call",
+                    target_type="mcp_tool",
+                    target_id=params.name,
+                    details=details,
                 )
-                await session.commit()
         except Exception:
             # Auditing is best-effort and must never change a tool outcome.
             logger.exception("MCP tool call audit failed", extra={"tool": params.name})

@@ -83,8 +83,10 @@ def test_provider_points_at_ninerouter_with_an_openai_compatible_api() -> None:
     assert [model["id"] for model in provider["models"]] == [EXPECTED_ENV["OPENCLAW_ADA_MODEL"]]
     model = provider["models"][0]
     assert model["input"] == ["text"]
-    assert model["contextWindow"] >= 100_000
-    assert model["maxTokens"] > 0
+    # The model id is operator-selectable, so the default budget must fit a
+    # small tool-capable 9Router model rather than assume a 200k context.
+    assert 8_000 <= model["contextWindow"] <= 64_000
+    assert 1_024 <= model["maxTokens"] <= 8_192
 
 
 def test_ada_has_an_isolated_workspace_model_session_and_tool_policy() -> None:
@@ -149,6 +151,8 @@ def test_workspace_bootstrap_files_exist_and_state_the_tutor_contract() -> None:
     assert "latest user message" in prompt
     assert "citation_url" in prompt
     assert "evidence gap" in prompt
+    assert "**external**" in prompt
+    assert "**externe**" in prompt
 
 
 def test_compose_passes_provider_and_mcp_secrets_to_the_gateway() -> None:

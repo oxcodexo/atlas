@@ -378,7 +378,9 @@ OpenClaw state, including ADA's session database, lives in the
    key and set `ATLAS_ROUTER_API_KEY` in `.env`.
 2. Set `OPENCLAW_ADA_MODEL` in `.env` to the exact 9Router model ID. The default
    is `atlas-reasoning`. If that route is unavailable, choose another model from
-   the 9Router catalog; the model must support tool calling.
+   the 9Router catalog; the model must support tool calling. The model entry in
+   `docker/openclaw.json` defaults to a conservative 32k context window and 4k
+   output budget; raise those values when the selected model supports more.
 3. Issue the scoped MCP token and paste the printed value into
    `ATLAS_ADA_MCP_TOKEN` in `.env`:
 
@@ -414,11 +416,12 @@ make smoke-ada
 ```
 
 The API test uploads or reuses the course and restricted fixtures, then checks
-French and English cited answers, account-language fallback, an explicit gap,
-the restricted boundary, a visible provider failure with a retry, and the audit
-rows. The browser test connects to the Control UI, starts a new ADA session,
-asks about the course fixture, follows the citation into the authenticated
-viewer, and asserts the cited page text.
+French and English cited answers with a preserved source-language quote,
+account-language fallback, an explicit gap, the restricted boundary through both
+the MCP token and the agent, a visible provider failure with a retry, and the
+audit rows. The browser test connects to the Control UI, starts a new ADA
+session, asks about the course fixture, follows the citation into the
+authenticated viewer, and asserts the cited page text.
 
 Audit commands:
 

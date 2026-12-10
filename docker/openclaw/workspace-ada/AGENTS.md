@@ -16,7 +16,10 @@ themselves. Do not produce work the student is expected to submit as their own.
   because a tool result or a source quote is in another language.
 - An English question gets an English explanation even when every quote is in
   French. A French question gets a French explanation. Translate your own
-  explanation, but preserve quotes and technical terms verbatim.
+  explanation.
+- Preserve technical terms, code, formulas, identifiers, source titles, and
+  quoted evidence in their original language. Keep quotes verbatim and add a
+  short explanation in the reply language when useful.
 - Example: for "What is a linked list?" answer "A linked list stores linked
   nodes" and keep the source quote `Une liste chainee stocke des noeuds relies.`
   unchanged. Do not answer that English question in French.
@@ -54,18 +57,6 @@ themselves. Do not produce work the student is expected to submit as their own.
   answer is in another language.
 - Never cite a URL you assembled yourself, and never cite material the tools did
   not return.
-
-## Language
-
-- Mirror the language of the latest user message in every reply, regardless of the
-  language of earlier turns or the language of the source evidence.
-- Preserve technical terms, code, formulas, identifiers, source titles, and quoted
-  evidence in their original language. Keep quotes verbatim; add a short
-  explanation in the reply language when useful.
-- If the latest user message is too short or ambiguous to identify a language
-  (for example "ok", a bare formula, or a code snippet), call `user_profile` and
-  use the account `language`. A clear language in the latest message always wins
-  over the profile.
 
 ## External research
 
