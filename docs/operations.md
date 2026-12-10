@@ -366,6 +366,87 @@ the study image so the entrypoint is present, and confirm the service uses
 The `/system` health page checks gateway reachability and the 9Router
 `/api/health` endpoint. It does not prove that a model works.
 
+### ADA tutor
+
+`docker/openclaw.json` is versioned and mounted read-only into the gateway. It
+defines the `ninerouter` provider, the ADA agent, and the `atlas-ada` MCP server.
+OpenClaw state, including ADA's session database, lives in the
+`openclaw-state` volume. The workspace files are versioned in
+`docker/openclaw/workspace-ada`.
+
+1. Configure a provider and a tool-capable model in 9Router, then create an API
+   key and set `ATLAS_ROUTER_API_KEY` in `.env`.
+2. Set `OPENCLAW_ADA_MODEL` in `.env` to the exact 9Router model ID. The default
+   is `atlas-reasoning`. If that route is unavailable, choose another model from
+   the 9Router catalog; the model must support tool calling.
+3. Issue the scoped MCP token and paste the printed value into
+   `ATLAS_ADA_MCP_TOKEN` in `.env`:
+
+   ```bash
+   docker compose run --rm study atlas mcp-token-rotate --scope ada
+   ```
+
+4. Recreate the gateway and confirm the resolved model:
+
+   ```bash
+   docker compose up -d --force-recreate gateway
+   docker compose exec -T gateway node dist/index.js agents list
+   ```
+
+Rotating the ADA token invalidates the old value immediately. Update `.env` and
+recreate the gateway after every rotation. The gateway's OpenAI-compatible
+endpoint `/v1/chat/completions` accepts `model: "openclaw/ada"` and runs the same
+agent path as the Control UI; it is authenticated with
+`OPENCLAW_GATEWAY_TOKEN`.
+
+The tutor contract lives in `workspace-ada/AGENTS.md`: evidence first, source
+title plus page plus `citation_url`, reply-language mirroring with `user_profile`
+for ambiguous messages, explicit evidence gaps, labelled external research, and
+the personal/restricted boundary. Do not replace those instructions with a
+shorter prompt in a different layer.
+
+### ADA smoke tests and audits
+
+Run the API-level and Control UI smoke tests together:
+
+```bash
+make smoke-ada
+```
+
+The API test uploads or reuses the course and restricted fixtures, then checks
+French and English cited answers, account-language fallback, an explicit gap,
+the restricted boundary, a visible provider failure with a retry, and the audit
+rows. The browser test connects to the Control UI, starts a new ADA session,
+asks about the course fixture, follows the citation into the authenticated
+viewer, and asserts the cited page text.
+
+Audit commands:
+
+```bash
+docker compose exec -T gateway node dist/index.js audit --agent ada \
+  --kind agent_run --json --limit 20
+docker compose exec -T gateway node dist/index.js sessions --agent ada --json
+docker compose exec -T db psql -U atlas -d atlas -c \
+  "select created_at, target_id, details from audit_log
+   where action = 'mcp.tool_call' order by id desc limit 20"
+```
+
+The gateway records agent runs and native tools; the study service records every
+MCP call at its own boundary. `mcp.tool_call` rows include the tool, scope,
+status, source/page citation targets, and `mcp.sensitivity_blocked` errors, but
+never search text, prompts, credentials, or tool output. `sensitivity.blocked`
+rows remain the hard-boundary audit trail.
+
+Common tutor failures:
+
+| Symptom | Check |
+|---|---|
+| `model_not_found` / HTTP 404 | `OPENCLAW_ADA_MODEL` must match an enabled 9Router model ID exactly. Recreate the gateway after changing it. |
+| HTTP 429 or 503 | The upstream provider is rate-limited or unavailable. The reply fails visibly; retry the same request after the router recovers. Do not substitute a guessed answer. |
+| Answer has no citation | Check the `mcp.tool_call` rows for the search/page reads, and confirm the fixture is `course` sensitivity and ready. |
+| Wrong reply language | A clear latest message always wins. For a formula or other language-neutral message, check the account language in study settings and confirm `user_profile` was called. |
+| Control UI cannot connect | Paste `OPENCLAW_GATEWAY_TOKEN`; the allowed origins are `http://127.0.0.1:18789` and `http://localhost:18789`. |
+
 ## Model doctor
 
 Run the doctor after configuring a provider and `ATLAS_ROUTER_API_KEY` in

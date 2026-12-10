@@ -2,7 +2,7 @@ SHELL := /bin/bash
 COMPOSE := docker compose
 COMPOSE_DEV := $(COMPOSE) -f compose.yaml -f compose.dev.yaml
 
-.PHONY: init up down logs ps dev dev-migrate migrate test e2e lint typecheck fmt compose-config
+.PHONY: init up down logs ps dev dev-migrate migrate test e2e lint typecheck fmt compose-config smoke-ada
 
 init:
 	./scripts/init-secrets.sh
@@ -44,8 +44,8 @@ e2e:
 	cd frontend && npx playwright test
 
 lint:
-	uv run ruff check src tests migrations
-	uv run ruff format --check src tests migrations
+	uv run ruff check src tests migrations scripts
+	uv run ruff format --check src tests migrations scripts
 	cd frontend && npm run typecheck
 
 typecheck:
@@ -53,8 +53,12 @@ typecheck:
 	cd frontend && npm run typecheck
 
 fmt:
-	uv run ruff check --fix src tests migrations
-	uv run ruff format src tests migrations
+	uv run ruff check --fix src tests migrations scripts
+	uv run ruff format src tests migrations scripts
+
+smoke-ada:
+	uv run python scripts/smoke_ada_tutor.py
+	node scripts/smoke_openclaw_control_ui.cjs
 
 compose-config: init
 	$(COMPOSE) config --quiet

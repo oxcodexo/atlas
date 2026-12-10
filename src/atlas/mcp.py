@@ -470,6 +470,33 @@ class MCPErrorOutput(_Output):
     error: MCPErrorDetail
 
 
+def _citation_targets(output: BaseModel, *, limit: int = 20) -> list[dict[str, Any]]:
+    """Extract source/page pairs from a tool result without retaining text."""
+
+    targets: list[dict[str, Any]] = []
+    seen: set[tuple[str, int]] = set()
+
+    def walk(node: Any) -> None:
+        if len(targets) >= limit:
+            return
+        if isinstance(node, dict):
+            source_id = node.get("source_id")
+            page = node.get("page")
+            if isinstance(source_id, str) and isinstance(page, int) and not isinstance(page, bool):
+                key = (source_id, page)
+                if key not in seen:
+                    seen.add(key)
+                    targets.append({"source_id": source_id, "page": page})
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value)
+
+    walk(output.model_dump(mode="json"))
+    return targets
+
+
 class MCPToolError(Exception):
     def __init__(
         self,
@@ -2032,23 +2059,82 @@ class MCPEndpoint:
         value = raw_scope.get("atlas_mcp_scope")
         return value if isinstance(value, str) else None
 
+    async def _audit_tool_call(
+        self,
+        scope: str | None,
+        params: types.CallToolRequestParams,
+        *,
+        status: str,
+        error_code: str | None = None,
+        output: BaseModel | None = None,
+    ) -> None:
+        """Record metadata-only tool activity, including citation reads.
+
+        OpenClaw audits its own agent runs and native tools. MCP tools cross a
+        separate process boundary, so the study service records its half of the
+        trail here. Arguments that identify a citation target are retained,
+        together with the source/page targets returned by search and wiki tools.
+        Free text, credentials, and tool text output are never recorded.
+        """
+
+        arguments = params.arguments if isinstance(params.arguments, dict) else {}
+        details: dict[str, Any] = {
+            "scope": scope,
+            "tool": params.name,
+            "status": status,
+        }
+        if error_code is not None:
+            details["error_code"] = error_code
+        for key in ("source_id", "page", "page_id"):
+            value = arguments.get(key)
+            if isinstance(value, str | int) and not isinstance(value, bool):
+                details[key] = value
+        if output is not None and params.name in {"source_search", "wiki_search", "wiki_get"}:
+            citations = _citation_targets(output)
+            if citations:
+                details["citations"] = citations
+        try:
+            async with self.app.state.db.session() as session:
+                session.add(
+                    AuditLog(
+                        actor=scope or "mcp",
+                        action="mcp.tool_call",
+                        target_type="mcp_tool",
+                        target_id=params.name,
+                        details=details,
+                    )
+                )
+                await session.commit()
+        except Exception:
+            # Auditing is best-effort and must never change a tool outcome.
+            logger.exception("MCP tool call audit failed", extra={"tool": params.name})
+
     async def _call_tool(
         self,
         context: ServerRequestContext[Any],
         params: types.CallToolRequestParams,
     ) -> types.CallToolResult:
+        scope = self._request_scope(context)
         try:
             output = await self.tools.call(
                 params.name,
                 params.arguments,
-                scope=self._request_scope(context),
+                scope=scope,
             )
-            return _success_result(output)
         except MCPToolError as exc:
+            await self._audit_tool_call(scope, params, status="error", error_code=exc.code)
             return _error_result(exc)
         except Exception:
             logger.exception("unexpected MCP tool failure", extra={"tool": params.name})
+            await self._audit_tool_call(
+                scope,
+                params,
+                status="error",
+                error_code="mcp.internal_error",
+            )
             return _error_result(MCPToolError("mcp.internal_error", "The MCP tool failed."))
+        await self._audit_tool_call(scope, params, status="ok", output=output)
+        return _success_result(output)
 
     async def _authenticate(self, authorization: str | None) -> str:
         if authorization is None:

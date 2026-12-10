@@ -628,6 +628,71 @@ async def test_user_profile_returns_only_the_account_language(app: Any, database
         assert listing.is_error is False
 
 
+async def test_mcp_tool_calls_are_audited_for_citation_activity(
+    app: Any, database: Database
+) -> None:
+    source_id, _page_id = await seed_source(
+        database,
+        course="ada",
+        sensitivity="course",
+        title="Ada citation activity",
+        text="Recursive functions call themselves.",
+    )
+    token = await issue_token(database, "ada")
+
+    async with mcp_session(app, "ada", token) as session:
+        page = await session.call_tool(
+            "source_get_page",
+            {"source_id": source_id, "page": 1},
+        )
+        assert page.is_error is False
+        missing = await session.call_tool(
+            "source_get_page",
+            {"source_id": source_id, "page": 2},
+        )
+        assert missing.is_error is True
+        search = await session.call_tool("source_search", {"query": "Recursive"})
+        assert search.is_error is False
+
+    async with database.session() as db:
+        rows = list(
+            await db.scalars(
+                select(AuditLog).where(AuditLog.action == "mcp.tool_call").order_by(AuditLog.id)
+            )
+        )
+
+    assert [row.target_id for row in rows] == [
+        "source_get_page",
+        "source_get_page",
+        "source_search",
+    ]
+    assert {row.actor for row in rows} == {"ada"}
+    assert {row.target_type for row in rows} == {"mcp_tool"}
+    assert rows[0].details == {
+        "scope": "ada",
+        "tool": "source_get_page",
+        "status": "ok",
+        "source_id": source_id,
+        "page": 1,
+    }
+    assert rows[1].details == {
+        "scope": "ada",
+        "tool": "source_get_page",
+        "status": "error",
+        "error_code": "mcp.not_found",
+        "source_id": source_id,
+        "page": 2,
+    }
+    assert rows[2].details == {
+        "scope": "ada",
+        "tool": "source_search",
+        "status": "ok",
+        # Search queries are free text and are never audited. The returned
+        # citation targets are metadata and make citation activity reviewable.
+        "citations": [{"source_id": source_id, "page": 1}],
+    }
+
+
 async def test_mcp_http_auth_does_not_accept_the_browser_session(client: Any, login: Any) -> None:
     response = await login(client)
     assert response.status_code == 200
