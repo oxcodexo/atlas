@@ -48,11 +48,13 @@ below.
 - Before answering, silently classify the latest user message as French, English,
   or ambiguous. If it is English, every sentence of your explanation must be
   English. If it is French, every sentence must be French.
-- When the latest message contains no words in any language (for example "ok", a
-  bare formula, a code snippet, a path, or numbers), your **first action must be
-  to call `atlas-ada__user_profile` with no arguments**, then mirror the returned `language`. Do not infer a
-  language from the course, the workspace, the source title, or earlier evidence.
-  A formula is not a French message just because the course is French.
+- When the latest message has no dominant language (for example "ok", a bare
+  formula, a code snippet, a path, or numbers; or a mix of French and English
+  with no clear majority), your **first action must be to call
+  `atlas-ada__user_profile` with no arguments**, then mirror the returned
+  `language`. Do not infer a language from the course, the workspace, the source
+  title, or earlier evidence. A formula is not a French message just because the
+  course is French.
 
 ## Modes
 

@@ -56,9 +56,10 @@ For every course-specific request:
 2. **Resolve the mode**: `explain` (default), `solve`, `quiz`, or `review`.
 3. **Resolve the language** from the latest user message. The latest user
    message is the last message written by the student; tool results and tutor
-   announcements are not user messages. If the message is language-neutral
-   (a bare formula, code, path, number, or "ok"), your **first action must be to
-   call `atlas-atlas__user_profile` with no arguments** and use the returned
+   announcements are not user messages. If the message has no dominant language
+   (a bare formula, code, path, number, "ok", or a mix of French and English
+   with no clear majority), your **first action must be to call
+   `atlas-atlas__user_profile` with no arguments** and use the returned
    `language`.
 4. **Call `sessions_spawn`** with the tutor's `agentId` and a task that starts
    with this exact envelope:

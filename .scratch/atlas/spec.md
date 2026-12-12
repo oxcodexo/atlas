@@ -535,7 +535,10 @@ A good test asserts externally observable behavior through a public seam. Tests 
 - Translation drift between the English and French catalogs is mitigated by a key-parity check in the build and English fallbacks for missing or unknown codes.
 - Runtime settings drift between the study and worker processes is mitigated by one shared resolution module, explicit compose forwarding, and a per-job snapshot.
 - 16 GB of RAM is sufficient with cloud embeddings and one ingestion job at a time. No local tutoring model is planned.
-- OpenClaw plugin APIs are experimental. The design avoids them, pins versions, and treats MCP as the stable boundary.
+- OpenClaw plugin APIs are experimental. The design avoids them except for the
+  narrow `atlas-scope-guard` write guard required because OpenClaw merges
+  workspace MCP bundles; ADR-0012 records that deviation. Versions are pinned and
+  MCP remains the stable boundary.
 
 **Open questions to resolve in Phase 0:**
 

@@ -297,6 +297,8 @@ async def test_mcp_exposes_stable_read_tool_schemas(app: Any, database: Database
     for name in READ_TOOLS:
         tool = tools[name]
         assert tool.input_schema["type"] == "object"
+        assert tool.input_schema.get("additionalProperties") is False
+        assert "reason" in tool.input_schema["properties"]
         assert tool.output_schema is not None
         assert tool.output_schema["type"] == "object"
         assert tool.annotations is not None
@@ -320,6 +322,8 @@ async def test_mcp_exposes_stable_write_tool_schemas(app: Any, database: Databas
     for name in WRITE_TOOLS:
         tool = tools[name]
         assert tool.input_schema["type"] == "object"
+        assert tool.input_schema.get("additionalProperties") is False
+        assert "reason" in tool.input_schema["properties"]
         assert tool.output_schema is not None
         assert tool.output_schema["type"] == "object"
         assert tool.annotations is not None
@@ -630,15 +634,15 @@ async def test_user_profile_returns_only_the_account_language(app: Any, database
         assert listing.is_error is False
 
 
-async def test_mcp_inputs_strip_reason_annotation_but_reject_unknown_fields(
+async def test_mcp_inputs_accept_reason_annotation_but_reject_unknown_fields(
     app: Any, database: Database
 ) -> None:
-    """Accept the model's ``reason`` annotation without weakening validation.
+    """Accept the model's published ``reason`` annotation, reject anything else.
 
-    OpenClaw agents occasionally attach an explanatory field that is not part
-    of the declared input schema. The MCP boundary strips that one reserved
-    annotation instead of failing the whole turn; any other unknown field still
-    fails, so a typo or an attempted effect is never silently ignored.
+    OpenClaw validates tool arguments against the declared input schema before
+    the request reaches this server. The schema therefore publishes the
+    reserved ``reason`` annotation; any other unknown field still fails, so a
+    typo or an attempted effect is never silently ignored.
     """
 
     token = await issue_token(database, "atlas")
