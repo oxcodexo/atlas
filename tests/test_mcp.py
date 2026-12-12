@@ -31,12 +31,17 @@ READ_TOOLS = {
     "source_get_page",
     "wiki_lint",
     "user_profile",
+    "quiz_get",
+    "progress_get",
+    "mastery_get",
 }
 WRITE_TOOLS = {
     "wiki_apply",
     "wiki_propose",
     "review_submit",
     "review_status",
+    "quiz_generate",
+    "quiz_grade",
 }
 
 
@@ -333,13 +338,27 @@ async def test_mcp_exposes_stable_write_tool_schemas(app: Any, database: Databas
     assert tools["wiki_propose"].annotations.read_only_hint is False
     assert tools["review_submit"].annotations.read_only_hint is False
     assert tools["review_status"].annotations.read_only_hint is True
+    assert tools["quiz_generate"].annotations.read_only_hint is False
+    assert tools["quiz_grade"].annotations.read_only_hint is False
+    assert tools["quiz_get"].annotations.read_only_hint is True
+    assert tools["progress_get"].annotations.read_only_hint is True
+    assert tools["mastery_get"].annotations.read_only_hint is True
 
     assert tools["wiki_apply"].input_schema.get("required", []) == []
     assert tools["wiki_propose"].input_schema["required"] == ["page_id"]
     assert tools["review_submit"].input_schema["required"] == ["kind", "target_id"]
     assert tools["review_status"].input_schema.get("required", []) == []
+    assert tools["quiz_generate"].input_schema["required"] == ["concept_ids"]
+    assert tools["quiz_get"].input_schema["required"] == ["quiz_id"]
+    assert tools["quiz_grade"].input_schema["required"] == ["quiz_id", "answers"]
+    assert tools["progress_get"].input_schema.get("required", []) == []
+    assert tools["mastery_get"].input_schema.get("required", []) == []
     assert "review_item" in tools["wiki_propose"].output_schema["properties"]
     assert "items" in tools["review_status"].output_schema["properties"]
+    assert "quiz" in tools["quiz_generate"].output_schema["properties"]
+    assert "attempt" in tools["quiz_grade"].output_schema["properties"]
+    assert "concepts" in tools["progress_get"].output_schema["properties"]
+    assert "concept" in tools["mastery_get"].output_schema["properties"]
 
 
 async def test_mcp_reads_across_courses_but_filters_sensitive_pages(
@@ -602,10 +621,10 @@ async def test_mcp_errors_have_stable_structured_shapes(
         assert missing_error["code"] == "mcp.not_found"
         assert missing_error["details"] == {"page_id": "ada.concept.missing"}
 
-        unsupported = await session.call_tool("quiz_generate", {})
+        unsupported = await session.call_tool("sandbox_run", {})
         unsupported_error = error_payload(unsupported)
         assert unsupported_error["code"] == "mcp.unsupported_tool"
-        assert unsupported_error["details"] == {"tool": "quiz_generate"}
+        assert unsupported_error["details"] == {"tool": "sandbox_run"}
 
         async def fail(_arguments: Any) -> Any:
             raise RuntimeError("simulated failure")

@@ -14,6 +14,8 @@ const WRITE_TOOLS = new Set([
   "wiki_apply",
   "wiki_propose",
   "review_submit",
+  "quiz_generate",
+  "quiz_grade",
 ]);
 
 module.exports = {

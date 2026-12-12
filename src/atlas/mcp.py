@@ -32,11 +32,12 @@ from atlas.config import Settings
 from atlas.embeddings import EmbeddingError, EmbeddingService
 from atlas.evidence import citation_anchor
 from atlas.formats import SourceFormat
-from atlas.language import UserLanguage, ui_language_or_default
+from atlas.language import LanguageSource, UserLanguage, ui_language_or_default
 from atlas.mcp_tokens import resolve_token_scope
 from atlas.models import (
     AuditLog,
     Chunk,
+    Quiz,
     Source,
     SourcePage,
     User,
@@ -45,6 +46,12 @@ from atlas.models import (
 from atlas.models import (
     WikiPage as WikiPageRow,
 )
+from atlas.progress import (
+    MASTERY_STRONG_THRESHOLD,
+    MASTERY_WEAK_THRESHOLD,
+    ProgressService,
+)
+from atlas.quizzes import QuizService, SubmittedAnswer
 from atlas.retrieval import (
     Candidate,
     Diagnostic,
@@ -108,6 +115,8 @@ WikiOrigin = Literal["official", "external", "student", "ai", "mixed"]
 ReviewKind = Literal["wiki_page", "quiz_item", "exam_simulation"]
 ReviewTier = Literal["normal", "exam-critical"]
 ReviewStatus = Literal["pending", "approved", "rejected", "changes_requested"]
+QuizMode = Literal["multiple_choice", "numeric"]
+QuizDifficulty = Literal["easy", "medium", "hard"]
 
 
 class _Input(BaseModel):
@@ -470,6 +479,221 @@ class ReviewStatusOutput(_Output):
     items: list[ReviewItemDetail]
 
 
+class QuizGenerateInput(_Input):
+    course: Course | None = Field(
+        default=None,
+        description="Must match the token's course when supplied; the token is authoritative.",
+    )
+    concept_ids: list[str] = Field(min_length=1, max_length=10)
+    mode: QuizMode = "multiple_choice"
+    count: int = Field(default=5, ge=1, le=20)
+    difficulty: QuizDifficulty | None = None
+    language: UserLanguage | None = Field(
+        default=None,
+        description="Request language; falls back to the account UI language.",
+    )
+    exam_critical: bool = False
+
+
+class QuizCitation(_Output):
+    source_id: str
+    page: int | None = None
+    quote: str
+    bbox: list[float] = Field(default_factory=list)
+    resolved: bool = False
+    issues: list[dict[str, Any]] = Field(default_factory=list)
+    citation_anchor: str | None = None
+    citation_url: str | None = None
+    source: dict[str, Any] | None = None
+    source_page_id: str | None = None
+
+
+class QuizItemDetail(_Output):
+    id: str
+    position: int
+    mode: str
+    prompt: str
+    choices: list[dict[str, Any]]
+    answer_key: dict[str, Any]
+    rationale: str
+    difficulty: str
+    concept_ids: list[str]
+    status: str
+    ai_generated: bool
+    citations: list[QuizCitation]
+    created_at: str | None = None
+    updated_at: str | None = None
+
+
+class QuizDetail(_Output):
+    id: str
+    course: str
+    title: str
+    mode: str
+    status: str
+    tier: str
+    difficulty: str
+    language: str
+    language_source: str
+    ai_generated: bool
+    origin: str
+    concept_ids: list[str]
+    item_count: int
+    citation_count: int
+    provenance: dict[str, Any]
+    created_by: str
+    items: list[QuizItemDetail]
+    error: dict[str, Any] | None = None
+    error_detail: dict[str, Any] | None = None
+    created_at: str | None = None
+    updated_at: str | None = None
+
+
+class QuizGenerateOutput(_Output):
+    quiz: QuizDetail
+    language: UserLanguage
+    language_source: LanguageSource
+    review_items: list[ReviewItemDetail] = Field(default_factory=list)
+
+
+class QuizGetInput(_Input):
+    quiz_id: str = Field(min_length=1, max_length=64)
+
+
+class QuizGetOutput(_Output):
+    quiz: QuizDetail
+
+
+class QuizGradeAnswerInput(_Input):
+    item_id: str = Field(min_length=1, max_length=100)
+    choice_id: str | None = Field(default=None, max_length=100)
+    value: str | None = Field(default=None, max_length=100)
+
+
+class QuizGradeInput(_Input):
+    quiz_id: str = Field(min_length=1, max_length=64)
+    answers: list[QuizGradeAnswerInput] = Field(max_length=100)
+    duration_seconds: int = Field(default=0, ge=0)
+
+
+class QuizGradedAnswer(_Output):
+    item_id: str
+    position: int
+    mode: str
+    prompt: str
+    difficulty: str
+    concept_ids: list[str]
+    response: dict[str, Any]
+    answer_key: dict[str, Any]
+    is_correct: bool
+    score: float
+    rationale: str
+    citations: list[QuizCitation]
+
+
+class QuizAttemptDetail(_Output):
+    id: str
+    quiz_id: str
+    course: str
+    quiz_title: str
+    mode: str
+    score: float
+    correct_count: int
+    item_count: int
+    duration_seconds: int
+    item_ids: list[str]
+    concept_ids: list[str]
+    answers: list[QuizGradedAnswer]
+    ai_generated: bool
+    origin: str
+    tier: str
+    difficulty: str
+    quiz_provenance: dict[str, Any]
+    created_by: str
+    submitted_at: str | None = None
+    created_at: str | None = None
+
+
+class QuizGradeOutput(_Output):
+    attempt: QuizAttemptDetail
+
+
+class ProgressGetInput(_Input):
+    course: Course | None = None
+    recent: int = Field(default=10, ge=1, le=50)
+
+
+class MasteryBands(_Output):
+    weak: float
+    strong: float
+
+
+class MasteryEstimate(_Output):
+    concept_id: str
+    label: str
+    course: str
+    alpha: float
+    beta: float
+    mastery: float
+    confidence: float
+    band: str
+    last_evidence_at: str | None = None
+    attempt_count: int
+
+
+class MasteryConcept(MasteryEstimate):
+    prerequisites: list[MasteryEstimate] = Field(default_factory=list)
+
+
+class SuggestedMasteryConcept(MasteryConcept):
+    reason: str
+
+
+class ProgressAttempt(_Output):
+    id: str
+    quiz_id: str
+    quiz_title: str
+    course: str
+    score: float
+    correct_count: int
+    item_count: int
+    duration_seconds: int
+    concept_ids: list[str]
+    band: str | None = None
+    submitted_at: str | None = None
+
+
+class ProgressGetOutput(_Output):
+    course: str | None = None
+    bands: MasteryBands
+    concepts: list[MasteryConcept]
+    weak_concepts: list[MasteryConcept]
+    recent_attempts: list[ProgressAttempt]
+    suggested_next: SuggestedMasteryConcept | None = None
+
+
+class MasteryGetInput(_Input):
+    concept_id: str | None = Field(default=None, min_length=1, max_length=200)
+    course: Course | None = None
+
+
+class MasterySupportingAttempt(ProgressAttempt):
+    items: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class MasteryConceptDetail(MasteryConcept):
+    prerequisite_of: list[MasteryEstimate] = Field(default_factory=list)
+    supporting_attempts: list[MasterySupportingAttempt] = Field(default_factory=list)
+
+
+class MasteryGetOutput(_Output):
+    course: str | None = None
+    bands: MasteryBands
+    concepts: list[MasteryConcept] = Field(default_factory=list)
+    weak_concepts: list[MasteryConcept] = Field(default_factory=list)
+    concept: MasteryConceptDetail | None = None
+
+
 class MCPErrorDetail(_Output):
     code: str
     message: str
@@ -523,6 +747,10 @@ def _audit_target(arguments: dict[str, Any]) -> dict[str, Any]:
     if isinstance(source_id, str):
         with contextlib.suppress(ValueError):
             target["source_id"] = str(uuid.UUID(source_id))
+    quiz_id = arguments.get("quiz_id")
+    if isinstance(quiz_id, str):
+        with contextlib.suppress(ValueError):
+            target["quiz_id"] = str(uuid.UUID(quiz_id))
     page = arguments.get("page")
     if isinstance(page, int) and not isinstance(page, bool) and page >= 1:
         target["page"] = page
@@ -671,6 +899,64 @@ TOOL_DEFINITIONS = [
         output_schema=ReviewStatusOutput.model_json_schema(),
         annotations=READ_ONLY_ANNOTATIONS,
     ),
+    types.Tool(
+        name="quiz_generate",
+        title="Generate a course quiz",
+        description=(
+            "Generate a validated quiz from approved course evidence. Only a course "
+            "tutor can generate for its own course. Exam-critical quizzes remain "
+            "pending human review and cannot be graded until every item is approved."
+        ),
+        input_schema=QuizGenerateInput.model_json_schema(),
+        output_schema=QuizGenerateOutput.model_json_schema(),
+        annotations=WRITE_ANNOTATIONS,
+    ),
+    types.Tool(
+        name="quiz_get",
+        title="Read a course quiz",
+        description=(
+            "Read one quiz and its items. A tutor can read only its own course; "
+            "cross-course quizzes return mcp.forbidden_scope."
+        ),
+        input_schema=QuizGetInput.model_json_schema(),
+        output_schema=QuizGetOutput.model_json_schema(),
+        annotations=READ_ONLY_ANNOTATIONS,
+    ),
+    types.Tool(
+        name="quiz_grade",
+        title="Grade a quiz attempt",
+        description=(
+            "Grade a complete attempt deterministically and update mastery. Only a "
+            "course tutor can grade its own course; an exam-critical quiz is "
+            "blocked until human review approves every item."
+        ),
+        input_schema=QuizGradeInput.model_json_schema(),
+        output_schema=QuizGradeOutput.model_json_schema(),
+        annotations=WRITE_ANNOTATIONS,
+    ),
+    types.Tool(
+        name="progress_get",
+        title="Read course progress",
+        description=(
+            "Read mastery estimates, weak concepts, recent attempts, and the "
+            "suggested next concept. A tutor sees only its own course; ATLAS can "
+            "read every course."
+        ),
+        input_schema=ProgressGetInput.model_json_schema(),
+        output_schema=ProgressGetOutput.model_json_schema(),
+        annotations=READ_ONLY_ANNOTATIONS,
+    ),
+    types.Tool(
+        name="mastery_get",
+        title="Read concept mastery",
+        description=(
+            "Read one concept's mastery detail or list course mastery estimates. A "
+            "tutor sees only its own course; ATLAS can read every course."
+        ),
+        input_schema=MasteryGetInput.model_json_schema(),
+        output_schema=MasteryGetOutput.model_json_schema(),
+        annotations=READ_ONLY_ANNOTATIONS,
+    ),
 ]
 
 
@@ -692,6 +978,25 @@ def _validate(model: type[BaseModel], arguments: dict[str, Any] | None) -> Any:
             "mcp.validation_error",
             "The tool arguments are invalid.",
             details=details,
+        ) from exc
+
+
+def _parse_uuid(value: str, field: str) -> uuid.UUID:
+    try:
+        return uuid.UUID(value)
+    except ValueError as exc:
+        raise MCPToolError(
+            "mcp.validation_error",
+            f"{field} must be a UUID.",
+            details={
+                "errors": [
+                    {
+                        "loc": [field],
+                        "msg": "must be a UUID",
+                        "type": "value_error",
+                    }
+                ]
+            },
         ) from exc
 
 
@@ -873,6 +1178,34 @@ def _forbidden_scope(scope: str, message: str, **details: Any) -> MCPToolError:
     )
 
 
+def _require_tutor(scope: str, *, action: str) -> Course:
+    if scope not in COURSE_CODES:
+        raise _forbidden_scope(
+            scope,
+            "This tool is available only to course tutors.",
+            action=action,
+        )
+    return cast(Course, scope)
+
+
+def _require_tutor_course(scope: str, course: str | None, *, action: str) -> Course:
+    own = _require_tutor(scope, action=action)
+    if course is not None and course != own:
+        raise _forbidden_scope(
+            scope,
+            "This token cannot access another course.",
+            action=action,
+            course=course,
+        )
+    return own
+
+
+def _read_course_scope(scope: str, course: Course | None, *, action: str) -> Course | None:
+    if scope == "atlas":
+        return course
+    return _require_tutor_course(scope, course, action=action)
+
+
 def _require_page_write(scope: str, page: WikiPageRecord, *, action: str) -> None:
     if scope == "atlas":
         if page.type != "synthesis":
@@ -1004,6 +1337,11 @@ class MCPTools:
             "wiki_propose": (WikiProposeInput, self._wiki_propose),
             "review_submit": (ReviewSubmitInput, self._review_submit),
             "review_status": (ReviewStatusInput, self._review_status),
+            "quiz_generate": (QuizGenerateInput, self._quiz_generate),
+            "quiz_get": (QuizGetInput, self._quiz_get),
+            "quiz_grade": (QuizGradeInput, self._quiz_grade),
+            "progress_get": (ProgressGetInput, self._progress_get),
+            "mastery_get": (MasteryGetInput, self._mastery_get),
         }
         entry = handlers.get(name)
         scoped_entry = scoped_handlers.get(name)
@@ -2001,6 +2339,212 @@ class MCPTools:
                     continue
                 items.append(ReviewItemDetail.model_validate(detail))
             return ReviewStatusOutput(items=items)
+
+    def _quizzes(self) -> QuizService:
+        return QuizService(
+            self.settings,
+            self._review(),
+            http_transport=getattr(self.app.state, "router_transport", None),
+        )
+
+    async def _local_user(self, session: AsyncSession) -> User:
+        # This deployment serves one local account; the MCP token identifies the
+        # scope, not a separate user, so the account row owns attempts and mastery.
+        user = await session.scalar(select(User).order_by(User.id).limit(1))
+        if user is None:
+            raise MCPToolError(
+                "mcp.internal_error",
+                "The local study account is not initialized.",
+            )
+        return user
+
+    def _bands(self) -> MasteryBands:
+        return MasteryBands(
+            weak=MASTERY_WEAK_THRESHOLD,
+            strong=MASTERY_STRONG_THRESHOLD,
+        )
+
+    async def _quiz_generate(self, arguments: QuizGenerateInput, scope: str) -> QuizGenerateOutput:
+        course = _require_tutor_course(scope, arguments.course, action="quiz_generate")
+        async with self.app.state.db.session() as session:
+            user = await self._local_user(session)
+            result = await self._quizzes().generate(
+                session,
+                actor=scope,
+                course=course,
+                concept_ids=arguments.concept_ids,
+                mode=arguments.mode,
+                count=arguments.count,
+                difficulty=arguments.difficulty,
+                requested_language=arguments.language,
+                ui_language=ui_language_or_default(user.language),
+                exam_critical=arguments.exam_critical,
+            )
+            quiz_id = str(result.quiz["id"])
+            await _audit_write(
+                session,
+                actor=scope,
+                action="mcp.quiz_generate",
+                target_type="quiz",
+                target_id=quiz_id,
+                details={
+                    "scope": scope,
+                    "course": course,
+                    "quiz_id": quiz_id,
+                    "status": result.quiz["status"],
+                    "tier": result.quiz["tier"],
+                    "language": result.language,
+                    "language_source": result.language_source,
+                    "review_items": len(result.review_items),
+                },
+            )
+        return QuizGenerateOutput(
+            quiz=QuizDetail.model_validate(result.quiz),
+            language=result.language,
+            language_source=result.language_source,
+            review_items=[ReviewItemDetail.model_validate(item) for item in result.review_items],
+        )
+
+    async def _quiz_get(self, arguments: QuizGetInput, scope: str) -> QuizGetOutput:
+        _require_tutor(scope, action="quiz_get")
+        quiz_id = _parse_uuid(arguments.quiz_id, "quiz_id")
+        async with self.app.state.db.session() as session:
+            quiz = await session.get(Quiz, quiz_id)
+            if quiz is None:
+                raise MCPToolError(
+                    "mcp.not_found",
+                    "The requested quiz was not found.",
+                    details={"quiz_id": str(quiz_id)},
+                )
+            if quiz.course != scope:
+                raise _forbidden_scope(
+                    scope,
+                    "This token cannot read quizzes outside its course.",
+                    action="quiz_get",
+                    course=quiz.course,
+                    quiz_id=str(quiz.id),
+                )
+            detail = await self._quizzes().get_quiz(session, quiz_id)
+        return QuizGetOutput(quiz=QuizDetail.model_validate(detail))
+
+    async def _quiz_grade(self, arguments: QuizGradeInput, scope: str) -> QuizGradeOutput:
+        _require_tutor(scope, action="quiz_grade")
+        quiz_id = _parse_uuid(arguments.quiz_id, "quiz_id")
+        async with self.app.state.db.session() as session:
+            quiz = await session.get(Quiz, quiz_id)
+            if quiz is None:
+                raise MCPToolError(
+                    "mcp.not_found",
+                    "The requested quiz was not found.",
+                    details={"quiz_id": str(quiz_id)},
+                )
+            if quiz.course != scope:
+                raise _forbidden_scope(
+                    scope,
+                    "This token cannot grade quizzes outside its course.",
+                    action="quiz_grade",
+                    course=quiz.course,
+                    quiz_id=str(quiz.id),
+                )
+            user = await self._local_user(session)
+            attempt = await self._quizzes().submit_attempt(
+                session,
+                quiz_id=quiz_id,
+                user_id=user.id,
+                actor=scope,
+                answers=[
+                    SubmittedAnswer(
+                        item_id=answer.item_id,
+                        choice_id=answer.choice_id,
+                        value=answer.value,
+                    )
+                    for answer in arguments.answers
+                ],
+                duration_seconds=arguments.duration_seconds,
+            )
+            await _audit_write(
+                session,
+                actor=scope,
+                action="mcp.quiz_grade",
+                target_type="quiz",
+                target_id=str(quiz_id),
+                details={
+                    "scope": scope,
+                    "course": quiz.course,
+                    "quiz_id": str(quiz_id),
+                    "attempt_id": attempt["id"],
+                    "score": attempt["score"],
+                    "correct_count": attempt["correct_count"],
+                    "item_count": attempt["item_count"],
+                },
+            )
+        return QuizGradeOutput(attempt=QuizAttemptDetail.model_validate(attempt))
+
+    async def _progress_get(self, arguments: ProgressGetInput, scope: str) -> ProgressGetOutput:
+        course = _read_course_scope(scope, arguments.course, action="progress_get")
+        async with self.app.state.db.session() as session:
+            user = await self._local_user(session)
+            payload = await ProgressService().overview(
+                session,
+                user_id=user.id,
+                course=course,
+                recent_limit=arguments.recent,
+            )
+        return ProgressGetOutput.model_validate(payload)
+
+    async def _mastery_get(self, arguments: MasteryGetInput, scope: str) -> MasteryGetOutput:
+        scope_course = _read_course_scope(scope, arguments.course, action="mastery_get")
+        async with self.app.state.db.session() as session:
+            user = await self._local_user(session)
+            progress = ProgressService()
+            if arguments.concept_id is not None:
+                concept = await progress.concept_detail(
+                    session,
+                    user_id=user.id,
+                    concept_id=arguments.concept_id,
+                )
+                if scope in COURSE_CODES and concept["course"] != scope:
+                    raise _forbidden_scope(
+                        scope,
+                        "This token cannot read mastery outside its course.",
+                        action="mastery_get",
+                        course=concept["course"],
+                        concept_id=arguments.concept_id,
+                    )
+                if scope_course is not None and concept["course"] != scope_course:
+                    raise MCPToolError(
+                        "mcp.validation_error",
+                        "course does not match the concept.",
+                        details={
+                            "errors": [
+                                {
+                                    "loc": ["course"],
+                                    "msg": "must match the concept course",
+                                    "type": "value_error",
+                                }
+                            ],
+                            "concept_id": arguments.concept_id,
+                            "course": concept["course"],
+                        },
+                    )
+                return MasteryGetOutput(
+                    course=concept["course"],
+                    bands=self._bands(),
+                    concept=MasteryConceptDetail.model_validate(concept),
+                )
+            payload = await progress.overview(
+                session,
+                user_id=user.id,
+                course=scope_course,
+            )
+        return MasteryGetOutput(
+            course=payload["course"],
+            bands=self._bands(),
+            concepts=[MasteryConcept.model_validate(item) for item in payload["concepts"]],
+            weak_concepts=[
+                MasteryConcept.model_validate(item) for item in payload["weak_concepts"]
+            ],
+        )
 
     async def _query_vector(
         self, session: AsyncSession, term: str

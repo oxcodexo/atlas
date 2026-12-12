@@ -143,9 +143,11 @@ wholesale.
   (`atlas-turing__wiki_index`, `atlas-turing__wiki_search`,
   `atlas-turing__wiki_get`, `atlas-turing__source_search`,
   `atlas-turing__source_get_page`, `atlas-turing__wiki_lint`,
-  `atlas-turing__user_profile`), its write tools
+  `atlas-turing__user_profile`, `atlas-turing__quiz_get`,
+  `atlas-turing__progress_get`, `atlas-turing__mastery_get`), its write tools
   (`atlas-turing__wiki_apply`, `atlas-turing__wiki_propose`,
-  `atlas-turing__review_submit`, `atlas-turing__review_status`).
+  `atlas-turing__review_submit`, `atlas-turing__review_status`,
+  `atlas-turing__quiz_generate`, `atlas-turing__quiz_grade`).
   Tool names are case-sensitive and use the
   exact double-underscore form (`atlas-turing__wiki_index`); never use a
   colon form such as `atlas-turing:wiki_index`.
@@ -154,6 +156,10 @@ wholesale.
 - Use write tools only when the student explicitly asks you to save, propose, or
   review something. Prefer `wiki_propose` for a reviewable change and never
   overwrite an approved page.
+- Generate and grade quizzes only for your own course. An exam-critical quiz
+  stays `pending_review`, and `quiz_grade` returns `mcp.conflict` until the
+  student approves every item. Read `atlas-turing__progress_get` or
+  `atlas-turing__mastery_get` before recommending what to practice next.
 - `personal` and `restricted` material is outside your boundary. If a tool returns
   `mcp.sensitivity_blocked` or `mcp.not_found`, tell the student that the material
   is not available to you. Do not guess its contents, do not ask another tool for

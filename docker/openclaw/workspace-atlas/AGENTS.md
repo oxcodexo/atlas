@@ -132,8 +132,10 @@ six tutors.
   filed through `wiki_apply` with `type: synthesis`. It enters normal review.
 - You may use `atlas-atlas__wiki_index`, `atlas-atlas__wiki_search`,
   `atlas-atlas__wiki_get`, `atlas-atlas__source_search`,
-  `atlas-atlas__source_get_page`, `atlas-atlas__wiki_lint`, and
-  `atlas-atlas__user_profile` to prepare a synthesis.
+  `atlas-atlas__source_get_page`, `atlas-atlas__wiki_lint`,
+  `atlas-atlas__user_profile`, `atlas-atlas__progress_get`, and
+  `atlas-atlas__mastery_get` to prepare a synthesis. Quiz generation and
+  grading stay with the course tutors.
 - You may read all courses, but you write only syntheses. A tutor's own course
   content stays the tutor's responsibility.
 

@@ -382,9 +382,9 @@ writes scoped:
 
 - the study service enforces the token's write scope at the MCP boundary;
 - the `atlas-scope-guard` gateway plugin's `before_tool_call` hook blocks
-  `wiki_apply`, `wiki_propose`, and `review_submit` when the prefix does not
-  match the calling agent. ATLAS writes only `atlas-atlas__*` (synthesis);
-  each tutor writes only its own course.
+  `wiki_apply`, `wiki_propose`, `review_submit`, `quiz_generate`, and
+  `quiz_grade` when the prefix does not match the calling agent. ATLAS writes
+  only `atlas-atlas__*` (synthesis); each tutor writes only its own course.
 
 1. Configure a provider and tool-capable models in 9Router, then create an API
    key and set `ATLAS_ROUTER_API_KEY` in `.env`.
@@ -457,9 +457,10 @@ docker compose exec -T db psql -U atlas -d atlas -c \
 
 The gateway records agent runs and native tools; the study service records every
 MCP call at its own boundary. `mcp.tool_call` rows include the tool, scope,
-status, source/page citation targets, and `mcp.sensitivity_blocked` errors, but
-never search text, prompts, credentials, or tool output. `sensitivity.blocked`
-rows remain the hard-boundary audit trail.
+status, source/page and quiz targets, and `mcp.sensitivity_blocked` errors, but
+never search text, prompts, credentials, or tool output. `mcp.quiz_generate` and
+`mcp.quiz_grade` rows add the course, quiz, attempt, and grading result.
+`sensitivity.blocked` rows remain the hard-boundary audit trail.
 
 Common tutor failures:
 

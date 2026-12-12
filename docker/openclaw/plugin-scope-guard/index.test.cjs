@@ -25,19 +25,38 @@ function call(toolName, agentId) {
 }
 
 test("allows cross-course reads through any scoped prefix", () => {
-  for (const tool of ["source_search", "source_get_page", "wiki_get", "user_profile"]) {
+  for (const tool of [
+    "source_search",
+    "source_get_page",
+    "wiki_get",
+    "user_profile",
+    "progress_get",
+    "mastery_get",
+  ]) {
     assert.equal(call(`atlas-codd__${tool}`, "ada"), undefined);
   }
 });
 
 test("allows an agent to write through its own prefix", () => {
-  for (const tool of ["wiki_apply", "wiki_propose", "review_submit"]) {
+  for (const tool of [
+    "wiki_apply",
+    "wiki_propose",
+    "review_submit",
+    "quiz_generate",
+    "quiz_grade",
+  ]) {
     assert.equal(call(`atlas-ada__${tool}`, "ada"), undefined);
   }
 });
 
 test("blocks every scoped write through another agent's prefix", () => {
-  for (const tool of ["wiki_apply", "wiki_propose", "review_submit"]) {
+  for (const tool of [
+    "wiki_apply",
+    "wiki_propose",
+    "review_submit",
+    "quiz_generate",
+    "quiz_grade",
+  ]) {
     const result = call(`atlas-codd__${tool}`, "ada");
     assert.equal(result.block, true);
     assert.match(result.blockReason, /Cross-scope write blocked/);

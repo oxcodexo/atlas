@@ -79,19 +79,30 @@ READ_TOOLS = {
     "source_get_page",
     "wiki_lint",
     "user_profile",
+    "quiz_get",
+    "progress_get",
+    "mastery_get",
 }
 TUTOR_WRITE_TOOLS = {
     "wiki_apply",
     "wiki_propose",
     "review_submit",
     "review_status",
+    "quiz_generate",
+    "quiz_grade",
 }
 ATLAS_WRITE_TOOLS = {
     "wiki_apply",
     "review_submit",
     "review_status",
 }
-MCP_WRITE_TOOLS = {"wiki_apply", "wiki_propose", "review_submit"}
+MCP_WRITE_TOOLS = {
+    "wiki_apply",
+    "wiki_propose",
+    "review_submit",
+    "quiz_generate",
+    "quiz_grade",
+}
 FORBIDDEN_TOOL_GROUPS = {
     "group:runtime",
     "group:fs",

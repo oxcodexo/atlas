@@ -84,7 +84,8 @@ The rotate command prints each plaintext token once. Configure the matching
 token in the agent as `Authorization: Bearer <token>`. A token only works at its
 own `/mcp/{scope}` URL, and a rotation invalidates the old token on the next
 request. The read tools are `wiki_index`, `wiki_search`, `wiki_get`,
-`source_search`, `source_get_page`, `wiki_lint`, and `user_profile`.
+`source_search`, `source_get_page`, `wiki_lint`, `user_profile`, `quiz_get`,
+`progress_get`, and `mastery_get`.
 
 The write tools are scoped to the token, never to arguments supplied by the
 model. `wiki_apply` creates or updates a draft and commits it to Git with the
@@ -94,8 +95,13 @@ pending review item without changing the approved page; approved and deprecated
 pages cannot be overwritten through either tool. `review_submit` files a normal
 or exam-critical review item, and `review_status` reads one item or lists
 items. Tutors see only their own course in `review_status`; ATLAS sees every
-course. Every write is audited, and `wiki_apply` also updates the wiki indexes
-and write log in its Git commit.
+course. `quiz_generate` and `quiz_grade` are tutor-only and use the token's
+course; `quiz_get` reads a quiz only inside that course. Exam-critical quizzes
+remain `pending_review` and `quiz_grade` refuses them until a human approves
+every item. `progress_get` and `mastery_get` read mastery for a tutor's own
+course and for every course when called with the ATLAS token. Every write is
+audited, and `wiki_apply` also updates the wiki indexes and write log in its Git
+commit.
 
 `personal` and `restricted` source material is excluded from every MCP result;
 an explicit read attempt returns the structured `mcp.sensitivity_blocked` error
