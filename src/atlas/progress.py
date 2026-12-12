@@ -65,6 +65,25 @@ class _Estimate:
     attempt_count: int
 
 
+@dataclass(frozen=True)
+class GradedAnswer:
+    """One graded quiz item as mastery evidence."""
+
+    score: float
+    difficulty: str | None
+    concept_ids: tuple[str, ...]
+
+
+@dataclass
+class _EstimateContext:
+    session: AsyncSession
+    rows: dict[str, ConceptMastery]
+    labels: dict[str, str]
+    page_courses: dict[str, str]
+    attempt_counts: dict[str, int]
+    now: datetime
+
+
 def posterior_mastery(alpha: float, beta: float) -> float:
     return alpha / (alpha + beta)
 
@@ -113,16 +132,8 @@ def decay_estimate(
     )
 
 
-def _difficulty_weight(difficulty: object) -> float:
+def _difficulty_weight(difficulty: str | None) -> float:
     return DIFFICULTY_WEIGHTS.get(str(difficulty), 1.0)
-
-
-def _score(value: object) -> float:
-    if isinstance(value, bool):
-        return 1.0 if value else 0.0
-    if isinstance(value, int | float):
-        return max(0.0, min(1.0, float(value)))
-    return 0.0
 
 
 def apply_score(
@@ -141,7 +152,7 @@ async def record_attempt(
     *,
     user_id: int,
     course: str,
-    answers: list[dict[str, Any]],
+    answers: list[GradedAnswer],
     submitted_at: datetime,
 ) -> list[ConceptMastery]:
     """Apply one graded attempt to the user's concept posteriors.
@@ -152,18 +163,11 @@ async def record_attempt(
 
     observations: dict[str, list[tuple[float, float]]] = {}
     for answer in answers:
-        concepts = answer.get("concept_ids")
-        if not isinstance(concepts, list):
-            continue
-        weight = _difficulty_weight(answer.get("difficulty"))
-        raw_score = answer.get("score")
-        if raw_score is None:
-            raw_score = answer.get("is_correct")
-        score = _score(raw_score)
-        for concept_id in dict.fromkeys(concepts):
-            if not isinstance(concept_id, str) or not concept_id.strip():
+        weight = _difficulty_weight(answer.difficulty)
+        for concept_id in dict.fromkeys(answer.concept_ids):
+            if not concept_id.strip():
                 continue
-            observations.setdefault(concept_id.strip(), []).append((score, weight))
+            observations.setdefault(concept_id.strip(), []).append((answer.score, weight))
     if not observations:
         return []
 
@@ -218,7 +222,7 @@ def _course_from_concept(concept_id: str) -> str:
     return concept_id.split(".", 1)[0] if "." in concept_id else ""
 
 
-def _estimate(
+def _build_estimate(
     *,
     concept_id: str,
     label: str,
@@ -293,6 +297,17 @@ def _attempt_summary(
     }
 
 
+def _count_attempt_concepts(
+    attempt_rows: list[tuple[QuizAttempt, str, str]],
+) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for attempt, _course, _title in attempt_rows:
+        for concept_id in attempt.concept_ids or []:
+            key = str(concept_id)
+            counts[key] = counts.get(key, 0) + 1
+    return counts
+
+
 class ProgressService:
     """Read the mastery heatmap, weak concepts, attempts, and next action."""
 
@@ -321,10 +336,7 @@ class ProgressService:
         all_rows = {row.concept_id: row for row in mastery_rows}
 
         attempt_rows = await self._attempt_rows(session, user_id=user_id, course=course)
-        attempt_counts: dict[str, int] = {}
-        for attempt, _quiz_course, _title in attempt_rows:
-            for concept_id in attempt.concept_ids or []:
-                attempt_counts[str(concept_id)] = attempt_counts.get(str(concept_id), 0) + 1
+        attempt_counts = _count_attempt_concepts(attempt_rows)
 
         concept_ids: set[str] = set()
         for page in all_pages:
@@ -334,37 +346,29 @@ class ProgressService:
             if course is None or mastery_row.course == course:
                 concept_ids.add(mastery_row.concept_id)
 
+        estimate_context = _EstimateContext(
+            session=session,
+            rows=all_rows,
+            labels=labels,
+            page_courses=page_courses,
+            attempt_counts=attempt_counts,
+            now=now,
+        )
         estimates: dict[str, _Estimate] = {}
         for concept_id in concept_ids:
-            row: ConceptMastery | None = all_rows.get(concept_id)
-            estimates[concept_id] = _estimate(
-                concept_id=concept_id,
-                label=labels.get(concept_id) or _humanize(concept_id),
-                course=(
-                    row.course
-                    if row is not None
-                    else page_courses.get(concept_id) or _course_from_concept(concept_id)
-                ),
-                alpha=row.alpha if row is not None else MASTERY_PRIOR_ALPHA,
-                beta=row.beta if row is not None else MASTERY_PRIOR_BETA,
-                last_evidence_at=row.last_evidence_at if row is not None else None,
-                attempt_count=attempt_counts.get(concept_id, 0),
-                now=now,
+            estimates[concept_id] = await self._estimate_for_concept(
+                concept_id,
+                estimate_context,
             )
 
         edges = await self._edges_for(session, concept_ids=sorted(concept_ids))
         prerequisites: dict[str, list[dict[str, Any]]] = {}
         for edge in edges:
-            prerequisite = await self._estimate_for_id(
-                session,
+            prerequisite = await self._estimate_for_concept(
                 edge.prerequisite_id,
-                rows=all_rows,
-                labels=labels,
-                page_courses=page_courses,
-                attempt_counts=attempt_counts,
-                now=now,
+                estimate_context,
             )
-            prerequisites.setdefault(edge.concept_id, []).append(_estimate_dict(prerequisite))
+            prerequisites.setdefault(edge.source_page_id, []).append(_estimate_dict(prerequisite))
 
         concepts: list[dict[str, Any]] = []
         for estimate in sorted(
@@ -452,26 +456,17 @@ class ProgressService:
             user_id=user_id,
             course=row.course if row is not None else page.course if page is not None else None,
         )
-        attempt_counts: dict[str, int] = {}
-        supporting_rows: list[tuple[QuizAttempt, str, str]] = []
-        for attempt, quiz_course, title in attempt_rows:
-            for attempt_concept in attempt.concept_ids or []:
-                key = str(attempt_concept)
-                attempt_counts[key] = attempt_counts.get(key, 0) + 1
-            if concept_id in (attempt.concept_ids or []):
-                supporting_rows.append((attempt, quiz_course, title))
+        attempt_counts = _count_attempt_concepts(attempt_rows)
+        supporting_rows = [
+            (attempt, quiz_course, title)
+            for attempt, quiz_course, title in attempt_rows
+            if concept_id in (attempt.concept_ids or [])
+        ]
 
-        estimate = await self._estimate_for_id(
-            session,
-            concept_id,
-            rows=all_rows,
-            labels=labels,
-            page_courses=page_courses,
-            attempt_counts=attempt_counts,
-            now=now,
-        )
         edges = list(
-            await session.scalars(select(ConceptEdge).where(ConceptEdge.concept_id == concept_id))
+            await session.scalars(
+                select(ConceptEdge).where(ConceptEdge.source_page_id == concept_id)
+            )
         )
         reverse_edges = list(
             await session.scalars(
@@ -479,7 +474,7 @@ class ProgressService:
             )
         )
         prerequisite_ids = list(dict.fromkeys(edge.prerequisite_id for edge in edges))
-        dependent_ids = list(dict.fromkeys(edge.concept_id for edge in reverse_edges))
+        dependent_ids = list(dict.fromkeys(edge.source_page_id for edge in reverse_edges))
         related_ids = list(dict.fromkeys(prerequisite_ids + dependent_ids))
         if related_ids:
             related_rows = list(
@@ -504,32 +499,21 @@ class ProgressService:
             labels.setdefault(related.id, related.title)
             page_courses.setdefault(related.id, related.course)
 
+        estimate_context = _EstimateContext(
+            session=session,
+            rows=all_rows,
+            labels=labels,
+            page_courses=page_courses,
+            attempt_counts=attempt_counts,
+            now=now,
+        )
+        estimate = await self._estimate_for_concept(concept_id, estimate_context)
         prerequisite_estimates = [
-            _estimate_dict(
-                await self._estimate_for_id(
-                    session,
-                    prerequisite_id,
-                    rows=all_rows,
-                    labels=labels,
-                    page_courses=page_courses,
-                    attempt_counts=attempt_counts,
-                    now=now,
-                )
-            )
+            _estimate_dict(await self._estimate_for_concept(prerequisite_id, estimate_context))
             for prerequisite_id in prerequisite_ids
         ]
         dependent_estimates = [
-            _estimate_dict(
-                await self._estimate_for_id(
-                    session,
-                    dependent_id,
-                    rows=all_rows,
-                    labels=labels,
-                    page_courses=page_courses,
-                    attempt_counts=attempt_counts,
-                    now=now,
-                )
-            )
+            _estimate_dict(await self._estimate_for_concept(dependent_id, estimate_context))
             for dependent_id in dependent_ids
         ]
 
@@ -638,37 +622,31 @@ class ProgressService:
             if concept_id in (attempt.concept_ids or [])
         ]
 
-    async def _estimate_for_id(
+    async def _estimate_for_concept(
         self,
-        session: AsyncSession,
         concept_id: str,
-        *,
-        rows: dict[str, ConceptMastery],
-        labels: dict[str, str],
-        page_courses: dict[str, str],
-        attempt_counts: dict[str, int],
-        now: datetime,
+        context: _EstimateContext,
     ) -> _Estimate:
-        row = rows.get(concept_id)
-        label = labels.get(concept_id)
-        course = page_courses.get(concept_id)
+        row = context.rows.get(concept_id)
+        label = context.labels.get(concept_id)
+        course = context.page_courses.get(concept_id)
         if row is not None:
             label = label or _humanize(concept_id)
             course = course or row.course
         elif label is None or course is None:
-            page = await session.get(WikiPage, concept_id)
+            page = await context.session.get(WikiPage, concept_id)
             if page is not None:
                 label = label or page.title
                 course = course or page.course
-        return _estimate(
+        return _build_estimate(
             concept_id=concept_id,
             label=label or _humanize(concept_id),
             course=course or _course_from_concept(concept_id),
             alpha=row.alpha if row is not None else MASTERY_PRIOR_ALPHA,
             beta=row.beta if row is not None else MASTERY_PRIOR_BETA,
             last_evidence_at=row.last_evidence_at if row is not None else None,
-            attempt_count=attempt_counts.get(concept_id, 0),
-            now=now,
+            attempt_count=context.attempt_counts.get(concept_id, 0),
+            now=context.now,
         )
 
     async def _edges_for(
@@ -682,7 +660,7 @@ class ProgressService:
         return list(
             await session.scalars(
                 select(ConceptEdge)
-                .where(ConceptEdge.concept_id.in_(concept_ids))
+                .where(ConceptEdge.source_page_id.in_(concept_ids))
                 .order_by(ConceptEdge.prerequisite_id)
             )
         )

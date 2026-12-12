@@ -1,4 +1,3 @@
-import type { TFunction } from "i18next";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
@@ -6,11 +5,11 @@ import { Link } from "react-router-dom";
 import {
   getProgress,
   type ConceptEstimateWithPrerequisites,
-  type MasteryBand,
   type ProgressOverview,
   type SourceCourse,
   type SuggestedConcept,
 } from "../api";
+import { MasteryBadge } from "../components/MasteryBadge";
 import { translateApiError } from "../errors";
 import {
   formatDate,
@@ -18,22 +17,10 @@ import {
   formatNumber,
   formatPercent,
 } from "../format";
-import {
-  MASTERY_BAND_CLASS,
-  masteryBandLabel,
-  suggestedReasonLabel,
-} from "../progress";
+import { masteryBandLabel, suggestedReasonLabel } from "../progress";
 import { COURSE_CODES, courseDescription } from "../sources";
 
 type Filter<T extends string> = T | "all";
-
-function bandBadge(t: TFunction, band: MasteryBand) {
-  return (
-    <span className={`badge ${MASTERY_BAND_CLASS[band]}`}>
-      {masteryBandLabel(t, band)}
-    </span>
-  );
-}
 
 function SuggestedPanel({ suggested }: { suggested: SuggestedConcept | null }) {
   const { t, i18n } = useTranslation();
@@ -68,7 +55,7 @@ function SuggestedPanel({ suggested }: { suggested: SuggestedConcept | null }) {
           </p>
         </div>
         <div className="progress-suggested-actions">
-          {bandBadge(t, suggested.band)}
+          <MasteryBadge band={suggested.band} t={t} />
           <strong>
             {formatPercent(suggested.mastery, i18n.language)}
           </strong>
@@ -258,7 +245,7 @@ export function ProgressPage() {
                         >
                           {concept.label}
                         </Link>
-                        {bandBadge(t, concept.band)}
+                        <MasteryBadge band={concept.band} t={t} />
                       </div>
                       <p className="muted progress-meta">
                         {courseDescription(t, concept.course)}
@@ -299,7 +286,9 @@ export function ProgressPage() {
                       >
                         {attempt.quiz_title || t("progress.recent.untitled")}
                       </Link>
-                      {attempt.band ? bandBadge(t, attempt.band) : null}
+                      {attempt.band ? (
+                        <MasteryBadge band={attempt.band} t={t} />
+                      ) : null}
                     </div>
                     <p className="muted progress-meta">
                       {courseDescription(t, attempt.course)}

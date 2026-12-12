@@ -738,6 +738,7 @@
   "progress.allCourses": "Tous les cours",
   "progress.loading": "Chargement de la progression…",
   "progress.loadFailed": "Le tableau de progression n'a pas pu être chargé.",
+  "progress.concept_not_found": "Ce concept est introuvable.",
   "progress.refresh": "Actualiser",
   "progress.mastery": "Maîtrise {{value}}",
   "progress.confidence": "Confiance {{value}}",

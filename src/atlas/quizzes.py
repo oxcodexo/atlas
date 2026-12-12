@@ -30,6 +30,7 @@ from atlas.drafting import LANGUAGE_NAMES, resolve_request_language
 from atlas.evidence import EvidenceRecord, EvidenceResolver, ResolvedEvidence
 from atlas.language import LanguageSource, UserLanguage
 from atlas.models import AuditLog, Quiz, QuizAttempt, QuizItem, WikiEvidence, WikiPage, utcnow
+from atlas.progress import GradedAnswer
 from atlas.progress import record_attempt as record_mastery_attempt
 from atlas.review import ReviewService
 from atlas.sensitivity import may_leave_machine
@@ -736,7 +737,14 @@ class QuizService:
             session,
             user_id=user_id,
             course=quiz.course,
-            answers=graded,
+            answers=[
+                GradedAnswer(
+                    score=float(answer["score"]),
+                    difficulty=answer.get("difficulty"),
+                    concept_ids=tuple(answer["concept_ids"]),
+                )
+                for answer in graded
+            ],
             submitted_at=now,
         )
         session.add(

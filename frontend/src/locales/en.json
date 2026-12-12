@@ -738,6 +738,7 @@
   "progress.allCourses": "All courses",
   "progress.loading": "Loading progress…",
   "progress.loadFailed": "The progress dashboard could not be loaded.",
+  "progress.concept_not_found": "This concept was not found.",
   "progress.refresh": "Refresh",
   "progress.mastery": "Mastery {{value}}",
   "progress.confidence": "Confidence {{value}}",

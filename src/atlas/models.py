@@ -587,18 +587,16 @@ class ConceptEdge(Base):
         UniqueConstraint(
             "source_page_id",
             "prerequisite_id",
-            "concept_id",
             name="uq_concept_edges_page_pair",
         ),
-        CheckConstraint("prerequisite_id <> concept_id", name="ck_concept_edges_distinct"),
-        Index("ix_concept_edges_concept_id", "concept_id"),
+        CheckConstraint("prerequisite_id <> source_page_id", name="ck_concept_edges_distinct"),
+        Index("ix_concept_edges_source_page_id", "source_page_id"),
         Index("ix_concept_edges_prerequisite_id", "prerequisite_id"),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     course: Mapped[str] = mapped_column(String(16))
     prerequisite_id: Mapped[str] = mapped_column(String(200))
-    concept_id: Mapped[str] = mapped_column(String(200))
     source_page_id: Mapped[str] = mapped_column(ForeignKey("wiki_pages.id", ondelete="CASCADE"))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, server_default=func.now()

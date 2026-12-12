@@ -7,6 +7,7 @@ from pathlib import Path
 import httpx
 import yaml
 
+from atlas.wiki import validate_frontmatter
 from tests.test_sources import authenticate
 
 
@@ -48,6 +49,34 @@ async def create_note(
         },
         headers=headers,
     )
+
+
+def test_prerequisites_are_limited_to_concept_pages_and_cannot_point_to_self() -> None:
+    base = {
+        "schema": "atlas/wiki/v1",
+        "id": "ada.concept.recursion",
+        "course": "ada",
+        "type": "concept",
+        "title": "Recursion",
+        "origin": "student",
+        "ai_generated": False,
+        "status": "draft",
+        "sources": [],
+        "concepts": [],
+        "tags": [],
+    }
+
+    errors = validate_frontmatter({**base, "prerequisites": ["ada.concept.recursion"]})
+    assert "prerequisites[0] cannot reference the page itself" in errors
+
+    note = {
+        **base,
+        "id": "ada.note.recursion",
+        "type": "note",
+        "prerequisites": ["ada.concept.functions"],
+    }
+    errors = validate_frontmatter(note)
+    assert "prerequisites are only allowed on concept pages" in errors
 
 
 async def test_creating_a_student_note_writes_frontmatter_indexes_and_a_git_commit(

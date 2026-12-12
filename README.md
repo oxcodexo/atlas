@@ -405,6 +405,9 @@ hybrid search filters and citation deep links, and logout.
 - `GET /api/quizzes` and `GET /api/quizzes/{id}` — list generated quizzes and read items, provenance, status, and resolved citations. Approved quiz detail hides answer keys and rationales until an attempt is graded; pending-review detail keeps them.
 - `POST /api/quizzes/{id}/attempts` — deterministically grade a multiple-choice or numeric attempt, with per-item feedback and stored item/concept evidence (CSRF required). Attempts on a quiz that is not approved return `409 quiz.not_ready`.
 - `GET /api/quizzes/{id}/attempts` — timestamped attempt history with answers, scores, durations, item IDs, and concept IDs.
+- `GET /api/progress` — mastery heatmap, weak concepts, recent attempts, and suggested next concept, filterable by `course`.
+- `GET /api/progress/concepts/{id}` — one concept's Beta estimate, confidence, band, prerequisites, dependants, and supporting attempts.
+- `GET /api/progress/attempts` — attempt summaries with per-concept mastery bands, filterable by `course` and `concept_id`.
 - `POST /mcp/{scope}` — Streamable HTTP MCP with a per-scope bearer token; exposes the read tools plus scoped draft, proposal, and review tools, and rejects `personal`/`restricted` content.
 
 Every state-changing request under `/api` requires a `X-CSRF-Token` header that
@@ -426,7 +429,6 @@ compose.yaml        loopback-only local stack
 
 ## Out of scope for this ticket
 
-Mastery, progress dashboards, backups, and Tailscale arrive in later tickets.
-The schema and service boundaries here are deliberately small so those features
-can land without reshaping auth, the worker, the source pipeline, the wiki write
-path, or the MCP read surface.
+Backups and Tailscale arrive in later tickets. The schema and service boundaries
+here are deliberately small so those features can land without reshaping auth,
+the worker, the source pipeline, the wiki write path, or the MCP read surface.

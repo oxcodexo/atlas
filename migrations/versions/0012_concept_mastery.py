@@ -56,7 +56,6 @@ def upgrade() -> None:
         sa.Column("id", sa.BigInteger(), autoincrement=True, nullable=False),
         sa.Column("course", sa.String(length=16), nullable=False),
         sa.Column("prerequisite_id", sa.String(length=200), nullable=False),
-        sa.Column("concept_id", sa.String(length=200), nullable=False),
         sa.Column("source_page_id", sa.String(length=200), nullable=False),
         sa.Column(
             "created_at",
@@ -65,7 +64,7 @@ def upgrade() -> None:
             nullable=False,
         ),
         sa.CheckConstraint(
-            "prerequisite_id <> concept_id",
+            "prerequisite_id <> source_page_id",
             name="ck_concept_edges_distinct",
         ),
         sa.ForeignKeyConstraint(
@@ -77,11 +76,10 @@ def upgrade() -> None:
         sa.UniqueConstraint(
             "source_page_id",
             "prerequisite_id",
-            "concept_id",
             name="uq_concept_edges_page_pair",
         ),
     )
-    op.create_index("ix_concept_edges_concept_id", "concept_edges", ["concept_id"])
+    op.create_index("ix_concept_edges_source_page_id", "concept_edges", ["source_page_id"])
     op.create_index(
         "ix_concept_edges_prerequisite_id",
         "concept_edges",
@@ -91,7 +89,7 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     op.drop_index("ix_concept_edges_prerequisite_id", table_name="concept_edges")
-    op.drop_index("ix_concept_edges_concept_id", table_name="concept_edges")
+    op.drop_index("ix_concept_edges_source_page_id", table_name="concept_edges")
     op.drop_table("concept_edges")
     op.drop_index("ix_concept_mastery_user_course", table_name="concept_mastery")
     op.drop_table("concept_mastery")

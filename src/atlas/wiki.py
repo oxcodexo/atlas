@@ -348,6 +348,8 @@ def validate_frontmatter(data: dict[str, Any]) -> list[str]:
     if prerequisites is not None:
         if not isinstance(prerequisites, list):
             errors.append("prerequisites must be a list of concept ids")
+        elif page_type != "concept":
+            errors.append("prerequisites are only allowed on concept pages")
         else:
             seen: set[str] = set()
             for index, prerequisite in enumerate(prerequisites):
@@ -356,8 +358,10 @@ def validate_frontmatter(data: dict[str, Any]) -> list[str]:
                 )
                 if match is None or match.group("type") != "concept":
                     errors.append(f"prerequisites[{index}] must be a <course>.concept.<slug> id")
-                elif page_type == "concept" and match.group("course") != course:
+                elif match.group("course") != course:
                     errors.append(f"prerequisites[{index}] must belong to the same course")
+                elif prerequisite == page_id:
+                    errors.append(f"prerequisites[{index}] cannot reference the page itself")
                 elif prerequisite in seen:
                     errors.append(f"prerequisites[{index}] is a duplicate")
                 else:
@@ -1202,7 +1206,6 @@ class WikiService:
                         ConceptEdge(
                             course=page.course,
                             prerequisite_id=prerequisite_id,
-                            concept_id=page.id,
                             source_page_id=page.id,
                         )
                     )

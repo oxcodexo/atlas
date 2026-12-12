@@ -8,12 +8,9 @@ import {
   type ConceptEstimate,
   type ConceptProgress,
 } from "../api";
+import { MasteryBadge } from "../components/MasteryBadge";
 import { translateApiError } from "../errors";
 import { formatDate, formatNumber, formatPercent } from "../format";
-import {
-  MASTERY_BAND_CLASS,
-  masteryBandLabel,
-} from "../progress";
 import { quizDifficultyLabel } from "../quizzes";
 import { courseDescription } from "../sources";
 
@@ -32,9 +29,7 @@ function EstimateLink({
         >
           {concept.label}
         </Link>
-        <span className={`badge ${MASTERY_BAND_CLASS[concept.band]}`}>
-          {masteryBandLabel(t, concept.band)}
-        </span>
+        <MasteryBadge band={concept.band} t={t} />
       </div>
       <p className="muted progress-meta">
         <code>{concept.concept_id}</code>
@@ -82,12 +77,11 @@ export function ProgressConceptPage() {
           </p>
         </div>
         {concept ? (
-          <span
-            className={`badge ${MASTERY_BAND_CLASS[concept.band]}`}
-            data-testid="progress-detail-band"
-          >
-            {masteryBandLabel(t, concept.band)}
-          </span>
+          <MasteryBadge
+            band={concept.band}
+            t={t}
+            testId="progress-detail-band"
+          />
         ) : null}
       </header>
 
