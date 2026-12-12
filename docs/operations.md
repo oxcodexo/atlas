@@ -420,9 +420,10 @@ ATLAS's delegation, language, synthesis, and evidence contract lives in
 `workspace-atlas/AGENTS.md`. Each tutor contract lives in
 `workspace-<course>/AGENTS.md`: evidence first, source title plus page plus
 `citation_url`, reply-language mirroring with `user_profile` for ambiguous
-messages, explicit evidence gaps, labelled external research, the four modes,
-and the personal/restricted boundary. Do not replace those instructions with a
-shorter prompt in a different layer.
+messages, explicit evidence gaps, the four modes, the external-source label
+(course sources only; web search and fetch are denied until a search provider is
+configured), and the personal/restricted boundary. Do not replace those
+instructions with a shorter prompt in a different layer.
 
 ### ATLAS delegation smoke tests and audits
 

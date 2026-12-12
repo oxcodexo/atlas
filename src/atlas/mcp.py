@@ -20,7 +20,7 @@ from mcp import types
 from mcp.server.context import ServerRequestContext
 from mcp.server.lowlevel import Server
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 from sqlalchemy import Text, and_, exists, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.datastructures import Headers
@@ -111,11 +111,20 @@ ReviewStatus = Literal["pending", "approved", "rejected", "changes_requested"]
 
 
 class _Input(BaseModel):
-    # Chat models sometimes attach an exploratory field such as ``reason`` to a
-    # tool call. The MCP boundary rejects unknown *effects* through the typed
-    # arguments and scope checks; ignoring an unused annotation keeps a live
-    # agent turn from failing on a harmless extra key.
-    model_config = ConfigDict(extra="ignore")
+    # Chat models sometimes attach an exploratory ``reason`` annotation to a
+    # tool call. Strip only that reserved annotation before strict validation;
+    # every other unknown field still fails the call instead of being silently
+    # ignored.
+    model_config = ConfigDict(extra="forbid")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _drop_model_annotations(cls, data: Any) -> Any:
+        # ``reason`` is a real argument on ``wiki_propose`` and ``review_submit``.
+        # Strip it only when the tool does not declare it.
+        if isinstance(data, dict) and "reason" in data and "reason" not in cls.model_fields:
+            return {key: value for key, value in data.items() if key != "reason"}
+        return data
 
 
 class _Output(BaseModel):

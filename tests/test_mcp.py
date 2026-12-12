@@ -630,14 +630,15 @@ async def test_user_profile_returns_only_the_account_language(app: Any, database
         assert listing.is_error is False
 
 
-async def test_mcp_inputs_ignore_unused_chat_model_annotations(
+async def test_mcp_inputs_strip_reason_annotation_but_reject_unknown_fields(
     app: Any, database: Database
 ) -> None:
-    """A model-added annotation such as ``reason`` must not break a tool call.
+    """Accept the model's ``reason`` annotation without weakening validation.
 
     OpenClaw agents occasionally attach an explanatory field that is not part
-    of the declared input schema. The MCP boundary strips that annotation
-    instead of failing the whole turn; scope and typed arguments still apply.
+    of the declared input schema. The MCP boundary strips that one reserved
+    annotation instead of failing the whole turn; any other unknown field still
+    fails, so a typo or an attempted effect is never silently ignored.
     """
 
     token = await issue_token(database, "atlas")
@@ -646,6 +647,10 @@ async def test_mcp_inputs_ignore_unused_chat_model_annotations(
         assert profile.is_error is False
         assert profile.structured_content is not None
         assert profile.structured_content["language"] in {"en", "fr"}
+
+        unknown = await session.call_tool("user_profile", {"bogus": "not an argument"})
+        payload = error_payload(unknown)
+        assert payload["code"] == "mcp.validation_error"
 
 
 async def test_mcp_tool_calls_are_audited_for_citation_activity(

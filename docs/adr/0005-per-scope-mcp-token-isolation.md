@@ -27,12 +27,15 @@ seven scopes: `atlas`, `ada`, `euler`, `turing`, `codd`, `shannon`, and `berners
 - Each agent is configured with only its own MCP server prefix. OpenClaw merges
   workspace bundles, so ADR-0012 adds a gateway hook that blocks a write through
   another agent's prefix. Agents have no `exec`, shell, browser-control, or
-  config tools. External research goes through a read-only search/fetch tool and
-  is marked `external`.
+  config tools. When a search provider is configured, external research goes
+  through a read-only search/fetch tool and is marked `external`; this deployment
+  leaves `web_search` and `web_fetch` denied because no provider is configured.
 - `personal` and `restricted` content never appears in MCP results. An explicit
   attempt to read it returns `mcp.sensitivity_blocked`.
-- MCP errors are structured: validation, forbidden scope, not found, conflict,
-  unsupported, sensitivity blocked, and internal error.
+- MCP errors are stable structured JSON in the text content: validation,
+  forbidden scope, not found, conflict, unsupported, sensitivity blocked, and
+  internal error. `structuredContent` is omitted because MCP clients validate it
+  against the tool's success output schema even when `isError` is true.
 
 The contract is specified in the product spec and covered by contract tests:
 tool listing, schemas, structured errors, and a token for one course that cannot

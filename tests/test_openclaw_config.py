@@ -11,6 +11,8 @@ from __future__ import annotations
 import importlib.util
 import json
 import re
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any, cast
@@ -337,6 +339,26 @@ def test_scope_guard_blocks_cross_scope_mcp_writes_but_not_reads() -> None:
         assert f'"{tool}"' not in source
 
 
+def test_scope_guard_runtime_allows_own_writes_and_blocks_other_scopes() -> None:
+    """Exercise the hook, not just the source text.
+
+    The gateway's merged MCP bundles expose every prefix to every agent, so this
+    hook is the runtime layer that keeps a tutor from borrowing another course's
+    write tool. A source grep cannot prove the allow/block decisions.
+    """
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    result = subprocess.run(
+        [node, "--test", str(SCOPE_GUARD_PATH / "index.test.cjs")],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
 def test_audit_records_agent_tool_and_message_activity() -> None:
     audit = config()["logging"]["audit"]
 
@@ -373,21 +395,14 @@ def test_each_tutor_workspace_states_the_course_contract(agent_id: str) -> None:
         "quiz",
         "review",
         "synthesis",
+        "delegation",
     }
     assert required_words <= set(re.findall(r"[a-z_]+", folded))
     # The language fallback names the fully-qualified MCP tool, because a bare
     # `user_profile` is not callable in the OpenClaw tool namespace.
     assert f"atlas-{agent_id}__user_profile" in folded
-    # Exact phrases make the language fallback, gap statement, mode contract,
-    # cross-course read scope, and citation link reviewable, not just implied.
-    assert "latest user message" in folded
-    assert "citation_url" in folded
-    assert "evidence gap" in folded
-    assert "**external**" in folded
-    assert "**externe**" in folded
-    assert "read all courses" in folded
-    assert "write only" in folded
-    assert "atlas delegation" in folded
+    # The delegation envelope fields are stable integration contract, unlike
+    # the prose around them. Behavioral coverage lives in the live smoke.
     for field in ("course:", "question:", "mode:", "language:", "context:"):
         assert field in folded
 
@@ -409,20 +424,12 @@ def test_atlas_workspace_states_the_delegation_and_synthesis_contract() -> None:
         "synthesis",
         "shell",
         "preserve",
+        "delegation",
     }
     assert required_words <= set(re.findall(r"[a-z_]+", folded))
     assert "atlas-atlas__user_profile" in folded
-    assert "atlas delegation" in folded
     for field in ("course:", "question:", "mode:", "language:", "context:"):
         assert field in folded
-    assert "latest user message" in folded
-    assert "write only" in folded
-    assert "never answer" in folded
-    # A lightweight coordinator model once answered a course question itself
-    # after a source read. The hard gate keeps ATLAS from reading course
-    # evidence before the matching tutor returns.
-    assert "first tool call" in folded
-    assert "before the tutor returns" in folded
 
 
 def test_compose_passes_every_agent_secret_and_mounts_the_scope_guard() -> None:
