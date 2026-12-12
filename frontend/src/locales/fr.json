@@ -692,5 +692,10 @@
   "quizzes.list.evidenceCount_one": "{{formatted}} preuve",
   "quizzes.list.evidenceCount_other": "{{formatted}} preuves",
   "quizzes.detail.pendingReviewNotice": "Ces questions attendent une revue humaine avant de pouvoir être utilisées.",
-  "quizzes.detail.openReview": "Ouvrir la file de revue"
+  "quizzes.detail.openReview": "Ouvrir la file de revue",
+  "quizzes.citationCount_one": "{{formatted}} citation",
+  "quizzes.citationCount_other": "{{formatted}} citations",
+  "quizzes.detail.answersHidden": "Les réponses et la justification restent masquées jusqu'à ce que vous fassiez le quiz.",
+  "quiz.validation.language_mismatch": "Les questions générées n'utilisent pas la langue demandée.",
+  "quiz.review_rejected": "Un relecteur a rejeté l'une de ces questions ; le quiz ne peut pas être utilisé."
 }

@@ -45,14 +45,119 @@ logger = logging.getLogger("atlas.quizzes")
 
 QUIZ_MODES = ("multiple_choice", "numeric")
 QUIZ_DIFFICULTIES = ("easy", "medium", "hard")
-QUIZ_STATUSES = ("generating", "approved", "pending_review", "failed")
-QUIZ_ITEM_STATUSES = ("approved", "pending_review", "rejected")
 QUIZ_MAX_ATTEMPTS = 3
 QUIZ_SCHEMA_NAME = "atlas_quiz_generation"
+QUIZ_ITEM_KEYS = {
+    "prompt",
+    "choices",
+    "answer",
+    "tolerance",
+    "rationale",
+    "difficulty",
+    "concept_ids",
+    "evidence_ids",
+}
+QUIZ_CHOICE_KEYS = {"id", "text"}
 QUIZ_TITLE_MAX = 300
 QUIZ_PROMPT_MAX = 2000
 QUIZ_MAX_CANDIDATE_PAGES = 50
 MAX_EVIDENCE_PER_WIKI_PAGE = 2
+
+# Language validation is deliberately conservative: generated items may keep
+# source-language technical terms and quoted names, so only a clear majority of
+# ordinary function words in the other language is treated as a mismatch.
+GENERATED_ENGLISH_WORDS = {
+    "a",
+    "an",
+    "and",
+    "answer",
+    "are",
+    "as",
+    "at",
+    "be",
+    "because",
+    "by",
+    "choose",
+    "did",
+    "do",
+    "does",
+    "following",
+    "for",
+    "from",
+    "give",
+    "has",
+    "have",
+    "how",
+    "in",
+    "is",
+    "it",
+    "of",
+    "on",
+    "or",
+    "select",
+    "statement",
+    "that",
+    "the",
+    "these",
+    "this",
+    "those",
+    "to",
+    "was",
+    "were",
+    "what",
+    "when",
+    "where",
+    "which",
+    "why",
+    "with",
+    "would",
+}
+GENERATED_FRENCH_WORDS = {
+    "au",
+    "aux",
+    "avec",
+    "ce",
+    "ces",
+    "cette",
+    "choix",
+    "comment",
+    "dans",
+    "de",
+    "des",
+    "donne",
+    "donnez",
+    "du",
+    "elle",
+    "en",
+    "est",
+    "et",
+    "explique",
+    "expliquer",
+    "fonction",
+    "la",
+    "le",
+    "les",
+    "par",
+    "pas",
+    "plus",
+    "pour",
+    "pourquoi",
+    "que",
+    "quel",
+    "quelle",
+    "quelles",
+    "quels",
+    "qui",
+    "réponse",
+    "selon",
+    "sont",
+    "suivant",
+    "suivante",
+    "sur",
+    "un",
+    "une",
+    "valeur",
+}
 
 QUIZ_SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -162,6 +267,7 @@ class ValidatedItem:
     rationale: str
     difficulty: str
     concept_ids: list[str]
+    evidence_ids: list[str]
     citations: list[dict[str, Any]]
 
 
@@ -198,13 +304,31 @@ def _normalize_stem(value: str) -> str:
     return re.sub(r"[\W_]+", " ", value.casefold()).strip()
 
 
+def _language_mismatch(text: str, expected: UserLanguage) -> UserLanguage | None:
+    words = re.findall(r"[a-zà-ÿ]+", text.casefold())
+    french = sum(1 for word in words if word in GENERATED_FRENCH_WORDS)
+    english = sum(1 for word in words if word in GENERATED_ENGLISH_WORDS)
+    if expected == "fr" and english >= 2 and english >= french + 2:
+        return "en"
+    if expected == "en" and french >= 2 and french >= english + 2:
+        return "fr"
+    return None
+
+
 def _origin(evidence: list[QuizEvidence]) -> str:
-    origins = {
-        "external"
-        if item.resolved.source is not None and item.resolved.source.kind == "external"
-        else "official"
-        for item in evidence
-    }
+    origins: set[str] = set()
+    for item in evidence:
+        source = item.resolved.source
+        if source is None:
+            continue
+        if source.kind == "external":
+            origins.add("external")
+        elif source.kind == "notes":
+            origins.add("student")
+        elif source.kind in OFFICIAL_SOURCE_KINDS:
+            origins.add("official")
+        else:
+            origins.add("mixed")
     if len(origins) > 1:
         return "mixed"
     return next(iter(origins), "ai")
@@ -254,8 +378,16 @@ class QuizService:
             )
 
         concepts = self._normalize_concepts(course, concept_ids)
+        # Concept ids are identifiers, not prose. Detecting from them would make
+        # a French-UI request for "ada.concept.recursion" look like an English
+        # request. Only bare labels such as "Récursion" carry a language hint.
+        language_hint = " ".join(
+            value
+            for value in concept_ids
+            if PAGE_ID_RE.fullmatch(" ".join(value.split()).strip().lower()) is None
+        )
         language, language_source = resolve_request_language(
-            " ".join(concept_ids),
+            language_hint,
             requested_language,
             ui_language,
         )
@@ -368,6 +500,7 @@ class QuizService:
                     concepts=concepts,
                     mode=mode,
                     count=count,
+                    language=language,
                 )
             except _QuizValidation as exc:
                 validation_issues = exc.issues
@@ -475,13 +608,7 @@ class QuizService:
         language_source: LanguageSource,
     ) -> GeneratedQuiz:
         used_ids = list(
-            dict.fromkeys(
-                evidence_id
-                for item in items
-                for citation in item.citations
-                for evidence_id, evidence in evidence_by_id.items()
-                if evidence.as_citation() == citation
-            )
+            dict.fromkeys(evidence_id for item in items for evidence_id in item.evidence_ids)
         )
         used = [evidence_by_id[evidence_id] for evidence_id in used_ids]
         status = "pending_review" if exam_critical else "approved"
@@ -498,6 +625,7 @@ class QuizService:
                 "generated_at": isoformat(now),
                 "attempts": attempts,
                 "evidence_count": len(used),
+                "citation_count": sum(len(item.citations) for item in items),
                 "used_evidence_ids": used_ids,
                 "wiki_page_ids": list(dict.fromkeys(item.wiki_page_id for item in used)),
                 "model": self.settings.chat_model,
@@ -528,13 +656,11 @@ class QuizService:
 
         review_items: list[dict[str, Any]] = []
         if exam_critical:
-            for row in rows:
-                resolved_citations: list[dict[str, Any]] = []
-                for citation in row.citations or []:
-                    for evidence in evidence_by_id.values():
-                        if evidence.as_citation() == citation:
-                            resolved_citations.append(evidence.resolved.as_dict())
-                            break
+            for row, item in zip(rows, items, strict=True):
+                resolved_citations = [
+                    evidence_by_id[evidence_id].resolved.as_dict()
+                    for evidence_id in item.evidence_ids
+                ]
                 review_items.append(
                     await self.review.submit(
                         session,
@@ -897,6 +1023,7 @@ class QuizService:
         concepts: list[str],
         mode: str,
         count: int,
+        language: UserLanguage,
     ) -> tuple[str, list[ValidatedItem]]:
         try:
             parsed = json.loads(content)
@@ -921,6 +1048,15 @@ class QuizService:
             )
 
         issues: list[dict[str, Any]] = []
+        unknown_top = sorted(set(parsed) - {"title", "items"})
+        if unknown_top:
+            issues.append(
+                _issue(
+                    "quiz.validation.invalid_schema",
+                    "The quiz response contains unsupported fields.",
+                    fields=unknown_top,
+                )
+            )
         title = _clean_text(parsed.get("title"), QUIZ_TITLE_MAX)
         if title is None:
             issues.append(
@@ -966,6 +1102,19 @@ class QuizService:
                     )
                 )
                 continue
+
+            missing_keys = sorted(QUIZ_ITEM_KEYS - set(raw))
+            extra_keys = sorted(set(raw) - QUIZ_ITEM_KEYS)
+            if missing_keys or extra_keys:
+                issues.append(
+                    _issue(
+                        "quiz.validation.invalid_schema",
+                        "A quiz item does not match the required schema.",
+                        item=index,
+                        missing=missing_keys,
+                        extra=extra_keys,
+                    )
+                )
 
             prompt = _clean_text(raw.get("prompt"), QUIZ_PROMPT_MAX)
             if prompt is None:
@@ -1019,7 +1168,7 @@ class QuizService:
                 item=index,
                 issues=issues,
             )
-            citations = self._validate_citations(
+            evidence_ids, citations = self._validate_citations(
                 raw.get("evidence_ids"),
                 evidence_by_id=evidence_by_id,
                 item=index,
@@ -1038,6 +1187,7 @@ class QuizService:
                     rationale=rationale,
                     difficulty=str(difficulty),
                     concept_ids=item_concepts,
+                    evidence_ids=evidence_ids,
                     citations=citations,
                 )
             )
@@ -1065,6 +1215,31 @@ class QuizService:
                     "quiz.validation.uncovered_concept",
                     "The generated items do not cover every requested concept.",
                     concept_ids=missing,
+                )
+            )
+
+        generated_text = " ".join(
+            [
+                title,
+                *(
+                    part
+                    for item in validated
+                    for part in [
+                        item.prompt,
+                        *(choice["text"] for choice in item.choices),
+                        item.rationale,
+                    ]
+                ),
+            ]
+        )
+        detected = _language_mismatch(generated_text, language)
+        if detected is not None:
+            issues.append(
+                _issue(
+                    "quiz.validation.language_mismatch",
+                    "The generated quiz does not use the requested language.",
+                    expected=language,
+                    detected=detected,
                 )
             )
 
@@ -1117,6 +1292,15 @@ class QuizService:
                     )
                 )
                 continue
+            if set(choice) != QUIZ_CHOICE_KEYS:
+                issues.append(
+                    _issue(
+                        "quiz.validation.invalid_schema",
+                        "A quiz choice must contain only an id and text.",
+                        item=item,
+                    )
+                )
+                continue
             choice_id = _clean_text(choice.get("id"), 16)
             text = _clean_text(choice.get("text"), 500)
             if choice_id is None or text is None:
@@ -1158,6 +1342,22 @@ class QuizService:
         issues: list[dict[str, Any]],
     ) -> dict[str, Any] | None:
         answer = raw.get("answer")
+        tolerance = raw.get("tolerance")
+        if (
+            not isinstance(tolerance, int | float)
+            or isinstance(tolerance, bool)
+            or not math.isfinite(float(tolerance))
+            or float(tolerance) < 0
+        ):
+            issues.append(
+                _issue(
+                    "quiz.validation.invalid_schema",
+                    "A quiz item needs a finite tolerance of zero or greater.",
+                    item=item,
+                    field="tolerance",
+                )
+            )
+            return None
         if mode == "multiple_choice":
             if not isinstance(answer, str) or answer not in choice_ids:
                 issues.append(
@@ -1172,18 +1372,18 @@ class QuizService:
 
         if choice_ids:
             return None
-        if isinstance(answer, bool) or not isinstance(answer, str | int | float):
+        if not isinstance(answer, str):
             issues.append(
                 _issue(
                     "quiz.validation.inconsistent_answer_key",
-                    "The numeric answer is not a finite number.",
+                    "The numeric answer must be a decimal string.",
                     item=item,
                 )
             )
             return None
         try:
             value = float(answer)
-        except (TypeError, ValueError):
+        except ValueError:
             issues.append(
                 _issue(
                     "quiz.validation.inconsistent_answer_key",
@@ -1197,21 +1397,6 @@ class QuizService:
                 _issue(
                     "quiz.validation.inconsistent_answer_key",
                     "The numeric answer is not a finite number.",
-                    item=item,
-                )
-            )
-            return None
-        tolerance = raw.get("tolerance")
-        if (
-            not isinstance(tolerance, int | float)
-            or isinstance(tolerance, bool)
-            or not math.isfinite(float(tolerance))
-            or float(tolerance) < 0
-        ):
-            issues.append(
-                _issue(
-                    "quiz.validation.inconsistent_answer_key",
-                    "The numeric tolerance must be zero or greater.",
                     item=item,
                 )
             )
@@ -1276,7 +1461,7 @@ class QuizService:
         evidence_by_id: dict[str, QuizEvidence],
         item: int,
         issues: list[dict[str, Any]],
-    ) -> list[dict[str, Any]]:
+    ) -> tuple[list[str], list[dict[str, Any]]]:
         if not isinstance(raw, list) or not raw or not all(isinstance(value, str) for value in raw):
             issues.append(
                 _issue(
@@ -1285,8 +1470,9 @@ class QuizService:
                     item=item,
                 )
             )
-            return []
+            return [], []
         ids = list(dict.fromkeys(value.strip() for value in raw if value.strip()))
+        known = [value for value in ids if value in evidence_by_id]
         unknown = [value for value in ids if value not in evidence_by_id]
         if unknown:
             issues.append(
@@ -1297,9 +1483,7 @@ class QuizService:
                     evidence_ids=unknown,
                 )
             )
-        citations = [
-            evidence_by_id[value].as_citation() for value in ids if value in evidence_by_id
-        ]
+        citations = [evidence_by_id[value].as_citation() for value in known]
         if not citations:
             issues.append(
                 _issue(
@@ -1308,7 +1492,7 @@ class QuizService:
                     item=item,
                 )
             )
-        return citations
+        return known, citations
 
     def _summary(self, quiz: Quiz, item_count: int) -> dict[str, Any]:
         return {
@@ -1325,6 +1509,7 @@ class QuizService:
             "origin": quiz.origin,
             "concept_ids": list(quiz.concept_ids or []),
             "item_count": item_count,
+            "citation_count": int((quiz.provenance or {}).get("citation_count") or 0),
             "provenance": json_safe(quiz.provenance or {}),
             "error": self._error_summary(quiz.error),
             "created_by": quiz.created_by,
@@ -1411,12 +1596,10 @@ class QuizService:
 
 __all__ = [
     "QUIZ_DIFFICULTIES",
-    "QUIZ_ITEM_STATUSES",
     "QUIZ_MAX_ATTEMPTS",
     "QUIZ_MODES",
     "QUIZ_SCHEMA",
     "QUIZ_SCHEMA_NAME",
-    "QUIZ_STATUSES",
     "GeneratedQuiz",
     "QuizError",
     "QuizService",

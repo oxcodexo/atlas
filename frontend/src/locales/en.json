@@ -692,5 +692,10 @@
   "quizzes.list.evidenceCount_one": "{{formatted}} evidence record",
   "quizzes.list.evidenceCount_other": "{{formatted}} evidence records",
   "quizzes.detail.pendingReviewNotice": "These items are waiting for human review before they can be used.",
-  "quizzes.detail.openReview": "Open the review queue"
+  "quizzes.detail.openReview": "Open the review queue",
+  "quizzes.citationCount_one": "{{formatted}} citation",
+  "quizzes.citationCount_other": "{{formatted}} citations",
+  "quizzes.detail.answersHidden": "Answers and rationale are hidden until you take the quiz.",
+  "quiz.validation.language_mismatch": "The generated items did not use the requested language.",
+  "quiz.review_rejected": "A reviewer rejected one of these items, so the quiz cannot be used."
 }

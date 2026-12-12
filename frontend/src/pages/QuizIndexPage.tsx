@@ -12,15 +12,14 @@ import {
   type QuizSummary,
   type SourceCourse,
 } from "../api";
+import { QuizBadges } from "../components/QuizBadges";
 import { translateApiError, translateCode } from "../errors";
 import { formatDate, formatNumber } from "../format";
 import { COURSE_CODES, courseDescription } from "../sources";
 import {
   QUIZ_DIFFICULTIES,
-  QUIZ_DIFFICULTY_CLASS,
   QUIZ_MODES,
   QUIZ_STATUSES,
-  QUIZ_STATUS_CLASS,
   quizDifficultyLabel,
   quizModeLabel,
   quizStatusLabel,
@@ -308,39 +307,21 @@ export function QuizIndexPage() {
                   <Link to={`/quizzes/${encodeURIComponent(quiz.id)}`}>
                     <strong>{quiz.title || t("quizzes.detail.untitled")}</strong>
                   </Link>
-                  <div className="badges">
-                    <span
-                      className={`badge ${QUIZ_STATUS_CLASS[quiz.status]}`}
-                    >
-                      {quizStatusLabel(t, quiz.status)}
-                    </span>
-                    {quiz.tier === "exam-critical" ? (
-                      <span className="badge pending">
-                        {t("quizzes.badge.examCritical")}
-                      </span>
-                    ) : null}
-                    <span
-                      className={`badge ${
-                        QUIZ_DIFFICULTY_CLASS[quiz.difficulty]
-                      }`}
-                    >
-                      {quizDifficultyLabel(t, quiz.difficulty)}
-                    </span>
-                    <span className="badge neutral">
-                      {quizModeLabel(t, quiz.mode)}
-                    </span>
-                    {quiz.ai_generated ? (
-                      <span className="badge pending">
-                        {t("quizzes.badge.ai")}
-                      </span>
-                    ) : null}
-                  </div>
+                  <QuizBadges quiz={quiz} />
                 </div>
                 <p className="muted wiki-result-meta">
                   {quiz.course.toUpperCase()} ·{" "}
                   {t("quizzes.itemCount", {
                     count: quiz.item_count,
                     formatted: formatNumber(quiz.item_count, i18n.language),
+                  })}
+                  {" · "}
+                  {t("quizzes.citationCount", {
+                    count: quiz.citation_count,
+                    formatted: formatNumber(
+                      quiz.citation_count,
+                      i18n.language,
+                    ),
                   })}
                   {quiz.created_at
                     ? ` · ${formatDate(quiz.created_at, i18n.language)}`

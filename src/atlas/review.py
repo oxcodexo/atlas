@@ -23,7 +23,7 @@ from atlas.evidence import (
     EvidenceResolver,
     has_valid_bbox,
 )
-from atlas.models import AuditLog, ReviewItem, utcnow
+from atlas.models import AuditLog, Quiz, QuizItem, ReviewItem, utcnow
 from atlas.sensitivity import may_leave_machine
 from atlas.wiki import (
     EVIDENCE_TYPES,
@@ -393,6 +393,8 @@ class ReviewService:
 
         commit: str | None = None
         page: WikiPageRecord | None = None
+        quiz: Quiz | None = None
+        now = utcnow()
         if decision == "approved" and row.kind == "wiki_page":
             page = await self._find_page(row.target_id)
             page, _lint, commit = await self.wiki.approve_from_review(
@@ -402,8 +404,48 @@ class ReviewService:
                 proposal=dict(row.proposed_content or {}),
                 base_content_hash=row.base_content_hash,
             )
+        elif row.kind == "quiz_item" and decision in ("approved", "rejected"):
+            quiz_item = await self._find_quiz_item(session, row.target_id)
+            if quiz_item is not None:
+                quiz = await session.get(Quiz, quiz_item.quiz_id)
+                if quiz is None:
+                    raise ReviewError(
+                        "review.target_not_found",
+                        "The quiz for this review item was not found.",
+                        status_code=404,
+                        details={"target_id": row.target_id},
+                    )
+                quiz_item.status = "approved" if decision == "approved" else "rejected"
+                await session.flush()
+                statuses = list(
+                    await session.scalars(
+                        select(QuizItem.status).where(QuizItem.quiz_id == quiz.id)
+                    )
+                )
+                if decision == "rejected":
+                    quiz.status = "failed"
+                    quiz.error = {
+                        "code": "quiz.review_rejected",
+                        "message": "A reviewer rejected an item, so this quiz cannot be used.",
+                        "attempts": int((quiz.provenance or {}).get("attempts") or 0),
+                        "validation_errors": [],
+                        "raw_attempts": [],
+                        "failed_at": isoformat(now),
+                    }
+                elif statuses and all(status == "approved" for status in statuses):
+                    quiz.status = "approved"
+                    quiz.error = None
+                else:
+                    quiz.status = "pending_review"
+                quiz.provenance = json_safe(
+                    {
+                        **dict(quiz.provenance or {}),
+                        "status": quiz.status,
+                        "reviewed_at": isoformat(now),
+                    }
+                )
+                quiz.updated_at = now
 
-        now = utcnow()
         row.status = decision
         row.decision = decision
         row.decided_by = actor
@@ -425,6 +467,8 @@ class ReviewService:
                 "decided_at": _iso(now),
                 "commit": commit,
                 "page_id": page.id if page is not None else None,
+                "quiz_id": str(quiz.id) if quiz is not None else None,
+                "quiz_status": quiz.status if quiz is not None else None,
             },
         )
         await session.commit()
@@ -575,6 +619,13 @@ class ReviewService:
                 status_code=404,
                 details={"target_id": page_id},
             ) from exc
+
+    async def _find_quiz_item(self, session: AsyncSession, target_id: str) -> QuizItem | None:
+        try:
+            item_id = uuid.UUID(target_id)
+        except ValueError:
+            return None
+        return await session.get(QuizItem, item_id)
 
     def _validate_wiki_proposal(
         self,

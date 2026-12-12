@@ -3,17 +3,15 @@ import { useTranslation } from "react-i18next";
 import { Link, useParams } from "react-router-dom";
 
 import { ApiError, getQuiz, type Quiz } from "../api";
+import { QuizBadges } from "../components/QuizBadges";
 import { translateApiError, translateCode } from "../errors";
 import { formatDate, formatNumber } from "../format";
 import {
   QUIZ_DIFFICULTY_CLASS,
   QUIZ_ITEM_STATUS_CLASS,
-  QUIZ_STATUS_CLASS,
   quizDifficultyLabel,
   quizItemStatusLabel,
   quizLanguageLabel,
-  quizModeLabel,
-  quizStatusLabel,
 } from "../quizzes";
 import { originLabel } from "../wiki";
 
@@ -65,6 +63,7 @@ export function QuizDetailPage() {
 
   const provenance = quiz.provenance;
   const failed = quiz.status === "failed" && quiz.error_detail;
+  const revealAnswers = quiz.status === "pending_review";
   const wikiPageIds = Array.isArray(provenance.wiki_page_ids)
     ? provenance.wiki_page_ids
     : [];
@@ -87,31 +86,19 @@ export function QuizDetailPage() {
             })}
           </p>
         </div>
-        <div className="badges">
-          <span className={`badge ${QUIZ_STATUS_CLASS[quiz.status]}`}>
-            {quizStatusLabel(t, quiz.status)}
-          </span>
-          {quiz.tier === "exam-critical" ? (
-            <span className="badge pending">
-              {t("quizzes.badge.examCritical")}
-            </span>
-          ) : null}
-          <span
-            className={`badge ${QUIZ_DIFFICULTY_CLASS[quiz.difficulty]}`}
-          >
-            {quizDifficultyLabel(t, quiz.difficulty)}
-          </span>
-          <span className="badge neutral">{quizModeLabel(t, quiz.mode)}</span>
-          {quiz.ai_generated ? (
-            <span className="badge pending">{t("quizzes.badge.ai")}</span>
-          ) : null}
-        </div>
+        <QuizBadges quiz={quiz} />
       </header>
 
       {quiz.status === "pending_review" ? (
         <p className="notice" data-testid="quiz-pending-review">
           {t("quizzes.detail.pendingReviewNotice")}{" "}
           <Link to="/review">{t("quizzes.detail.openReview")}</Link>
+        </p>
+      ) : null}
+
+      {quiz.items.length > 0 && !revealAnswers ? (
+        <p className="muted" data-testid="quiz-answers-hidden">
+          {t("quizzes.detail.answersHidden")}
         </p>
       ) : null}
 
@@ -250,7 +237,7 @@ export function QuizDetailPage() {
                 {item.choices.length > 0 ? (
                   <ul className="quiz-choices">
                     {item.choices.map((choice) => {
-                      const correct = choice.id === correctChoice;
+                      const correct = revealAnswers && choice.id === correctChoice;
                       return (
                         <li
                           key={choice.id}
@@ -269,7 +256,7 @@ export function QuizDetailPage() {
                   </ul>
                 ) : null}
 
-                {typeof item.answer_key.value === "number" ? (
+                {revealAnswers && typeof item.answer_key.value === "number" ? (
                   <p className="quiz-numeric-answer">
                     <strong>{t("quizzes.detail.numericAnswer")}</strong>{" "}
                     {formatNumber(item.answer_key.value, i18n.language)}
@@ -282,10 +269,12 @@ export function QuizDetailPage() {
                   </p>
                 ) : null}
 
-                <div className="quiz-rationale">
-                  <h3>{t("quizzes.detail.rationale")}</h3>
-                  <p>{item.rationale}</p>
-                </div>
+                {revealAnswers ? (
+                  <div className="quiz-rationale">
+                    <h3>{t("quizzes.detail.rationale")}</h3>
+                    <p>{item.rationale}</p>
+                  </div>
+                ) : null}
 
                 <p className="muted quiz-concept-meta">
                   {t("quizzes.detail.concepts")}: {item.concept_ids.join(", ")}

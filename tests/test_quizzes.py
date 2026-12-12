@@ -12,24 +12,40 @@ from tests.test_sources import authenticate
 
 def quiz_body(
     *,
-    title: str = "Récursion practice",
+    title: str | None = None,
     concepts: list[str] | None = None,
     evidence_ids: list[str] | None = None,
     mode: str = "multiple_choice",
     difficulty: str = "medium",
+    language: str = "en",
 ) -> str:
     concept_ids = concepts or ["ada.concept.recursion"]
     cited = ["E1"] if evidence_ids is None else evidence_ids
+    if language == "fr":
+        title = title or "Récursion practice"
+        prompts = (
+            f"Donne la valeur numérique {index}." for index in range(1, len(concept_ids) + 1)
+        )
+        rationale = "La source citée donne cette valeur."
+        choice_texts = ("Un appel récursif", "Un cas de base")
+        rationale_choice = "La source citée décrit le concept."
+    else:
+        title = title or "Recursion practice"
+        prompts = (f"Give numeric value {index}." for index in range(1, len(concept_ids) + 1))
+        rationale = "The cited source gives this value."
+        choice_texts = ("A recursive call", "A base case")
+        rationale_choice = "The cited source describes the concept."
     items = []
-    for index, concept_id in enumerate(concept_ids, start=1):
+    for concept_id in concept_ids:
+        prompt = next(prompts)
         if mode == "numeric":
             items.append(
                 {
-                    "prompt": f"Donne la valeur numérique {index}.",
+                    "prompt": prompt,
                     "choices": [],
                     "answer": "3.14",
                     "tolerance": 0.01,
-                    "rationale": "La source citée donne cette valeur.",
+                    "rationale": rationale,
                     "difficulty": difficulty,
                     "concept_ids": [concept_id],
                     "evidence_ids": cited,
@@ -38,14 +54,14 @@ def quiz_body(
             continue
         items.append(
             {
-                "prompt": f"Quel énoncé décrit le concept {index} ?",
+                "prompt": prompt,
                 "choices": [
-                    {"id": "A", "text": "Un appel récursif"},
-                    {"id": "B", "text": "Un cas de base"},
+                    {"id": "A", "text": choice_texts[0]},
+                    {"id": "B", "text": choice_texts[1]},
                 ],
                 "answer": "A",
                 "tolerance": 0,
-                "rationale": "La source citée décrit le concept.",
+                "rationale": rationale_choice,
                 "difficulty": difficulty,
                 "concept_ids": [concept_id],
                 "evidence_ids": cited,
@@ -90,6 +106,7 @@ async def test_generates_a_cited_multiple_choice_quiz_and_auto_approves(
     assert quiz["difficulty"] == "medium"
     assert quiz["concept_ids"] == concept_ids
     assert quiz["item_count"] == 2
+    assert quiz["citation_count"] == 2
     assert quiz["provenance"]["model"] == "openai/gpt-4o-mini"
     assert quiz["provenance"]["attempts"] == 1
     assert quiz["provenance"]["evidence_count"] >= 1
@@ -98,8 +115,8 @@ async def test_generates_a_cited_multiple_choice_quiz_and_auto_approves(
     item = quiz["items"][0]
     assert item["prompt"]
     assert item["choices"] == [
-        {"id": "A", "text": "Un appel récursif"},
-        {"id": "B", "text": "Un cas de base"},
+        {"id": "A", "text": "A recursive call"},
+        {"id": "B", "text": "A base case"},
     ]
     assert item["answer_key"] == {"choice_id": "A"}
     assert item["rationale"]
@@ -164,7 +181,11 @@ async def test_generated_items_follow_the_request_language(
 ) -> None:
     headers = await authenticate(client, login)
     await publish_source(app, database)
-    fake_upstream.quiz_content = quiz_body(title="Récursion", concepts=["ada.concept.recursion"])
+    fake_upstream.quiz_content = quiz_body(
+        title="Récursion",
+        concepts=["ada.concept.recursion"],
+        language="fr",
+    )
 
     response = await client.post(
         "/api/quizzes/generate",
@@ -200,13 +221,16 @@ async def test_generated_items_fall_back_to_the_account_language(
     await publish_source(app, database)
     changed = await client.patch("/api/auth/me", json={"language": "fr"}, headers=headers)
     assert changed.status_code == 200, changed.text
-    fake_upstream.quiz_content = quiz_body(concepts=["ada.concept.ada"])
+    fake_upstream.quiz_content = quiz_body(
+        concepts=["ada.concept.recursion"],
+        language="fr",
+    )
 
     response = await client.post(
         "/api/quizzes/generate",
         json={
             "course": "ada",
-            "concept_ids": ["Ada"],
+            "concept_ids": ["ada.concept.recursion"],
             "mode": "multiple_choice",
             "count": 1,
         },
@@ -253,9 +277,47 @@ async def test_explicit_request_language_overrides_detection(
     )
 
 
+async def test_language_mismatch_is_rejected_then_retried_successfully(
+    client: httpx.AsyncClient,
+    login,
+    app,
+    database: Database,
+    fake_upstream,
+) -> None:
+    headers = await authenticate(client, login)
+    await publish_source(app, database)
+    fake_upstream.quiz_contents = [
+        quiz_body(concepts=["ada.concept.recursion"], language="en"),
+        quiz_body(concepts=["ada.concept.recursion"], language="fr"),
+    ]
+
+    response = await client.post(
+        "/api/quizzes/generate",
+        json={
+            "course": "ada",
+            "concept_ids": ["ada.concept.recursion"],
+            "mode": "multiple_choice",
+            "count": 1,
+            "language": "fr",
+        },
+        headers=headers,
+    )
+    assert response.status_code == 201, response.text
+    quiz = response.json()["quiz"]
+    assert quiz["language"] == "fr"
+    assert quiz["provenance"]["attempts"] == 2
+    assert len(fake_upstream.quiz_requests) == 2
+
+
 def duplicate_quiz_body() -> str:
     payload = json.loads(quiz_body())
     payload["items"].append(dict(payload["items"][0]))
+    return json.dumps(payload, ensure_ascii=False)
+
+
+def without_tolerance_body() -> str:
+    payload = json.loads(quiz_body())
+    payload["items"][0].pop("tolerance")
     return json.dumps(payload, ensure_ascii=False)
 
 
@@ -346,6 +408,65 @@ async def test_duplicate_stems_are_rejected_then_retried_successfully(
     assert len(fake_upstream.quiz_requests) == 2
 
 
+async def test_duplicate_stems_exhaust_the_retry_budget(
+    client: httpx.AsyncClient,
+    login,
+    app,
+    database: Database,
+    fake_upstream,
+) -> None:
+    headers = await authenticate(client, login)
+    await publish_source(app, database)
+    duplicate = duplicate_quiz_body()
+    fake_upstream.quiz_contents = [duplicate, duplicate, duplicate]
+
+    response = await client.post(
+        "/api/quizzes/generate",
+        json={
+            "course": "ada",
+            "concept_ids": ["ada.concept.recursion"],
+            "mode": "multiple_choice",
+            "count": 2,
+        },
+        headers=headers,
+    )
+    assert response.status_code == 422, response.text
+    error = response.json()["error"]
+    assert error["code"] == "quiz.validation_failed"
+    assert any(
+        issue["code"] == "quiz.validation.duplicate_stem"
+        for issue in error["details"]["validation_errors"]
+    )
+    assert len(fake_upstream.quiz_requests) == 3
+
+
+async def test_missing_tolerance_is_rejected_then_retried_successfully(
+    client: httpx.AsyncClient,
+    login,
+    app,
+    database: Database,
+    fake_upstream,
+) -> None:
+    headers = await authenticate(client, login)
+    await publish_source(app, database)
+    fake_upstream.quiz_contents = [without_tolerance_body(), quiz_body()]
+
+    response = await client.post(
+        "/api/quizzes/generate",
+        json={
+            "course": "ada",
+            "concept_ids": ["ada.concept.recursion"],
+            "mode": "multiple_choice",
+            "count": 1,
+        },
+        headers=headers,
+    )
+    assert response.status_code == 201, response.text
+    quiz = response.json()["quiz"]
+    assert quiz["provenance"]["attempts"] == 2
+    assert len(fake_upstream.quiz_requests) == 2
+
+
 async def test_uncited_items_are_rejected_then_retried_successfully(
     client: httpx.AsyncClient,
     login,
@@ -405,6 +526,33 @@ async def test_uncovered_concepts_are_rejected_and_exhaust_the_retry_budget(
     assert len(fake_upstream.quiz_requests) == 3
 
 
+async def test_quiz_origin_reflects_student_notes(
+    client: httpx.AsyncClient,
+    login,
+    app,
+    database: Database,
+    fake_upstream,
+) -> None:
+    headers = await authenticate(client, login)
+    await publish_source(app, database, kind="notes", title="Student notes")
+    fake_upstream.quiz_content = quiz_body()
+
+    response = await client.post(
+        "/api/quizzes/generate",
+        json={
+            "course": "ada",
+            "concept_ids": ["ada.concept.recursion"],
+            "mode": "multiple_choice",
+            "count": 1,
+        },
+        headers=headers,
+    )
+    assert response.status_code == 201, response.text
+    quiz = response.json()["quiz"]
+    assert quiz["origin"] == "student"
+    assert quiz["status"] == "approved"
+
+
 async def test_exam_critical_items_go_to_human_review(
     client: httpx.AsyncClient,
     login,
@@ -453,6 +601,87 @@ async def test_exam_critical_items_go_to_human_review(
         )
     ).json()["items"]
     assert [item["id"] for item in queue] == [review_item["id"]]
+
+
+async def test_approving_an_exam_critical_item_unlocks_the_quiz(
+    client: httpx.AsyncClient,
+    login,
+    app,
+    database: Database,
+    fake_upstream,
+) -> None:
+    headers = await authenticate(client, login)
+    await publish_source(app, database, kind="exam", title="ADA exam")
+    fake_upstream.quiz_content = quiz_body()
+
+    created = await client.post(
+        "/api/quizzes/generate",
+        json={
+            "course": "ada",
+            "concept_ids": ["ada.concept.recursion"],
+            "mode": "multiple_choice",
+            "count": 1,
+            "exam_critical": True,
+        },
+        headers=headers,
+    )
+    assert created.status_code == 201, created.text
+    body = created.json()
+    quiz_id = body["quiz"]["id"]
+    review_item = body["review_items"][0]
+
+    decided = await client.post(
+        f"/api/review/items/{review_item['id']}/decide",
+        json={"decision": "approved"},
+        headers=headers,
+    )
+    assert decided.status_code == 200, decided.text
+    assert decided.json()["item"]["status"] == "approved"
+
+    detail = (await client.get(f"/api/quizzes/{quiz_id}")).json()["quiz"]
+    assert detail["status"] == "approved"
+    assert detail["items"][0]["status"] == "approved"
+    assert detail["provenance"]["reviewed_at"]
+
+
+async def test_rejecting_an_exam_critical_item_fails_the_quiz(
+    client: httpx.AsyncClient,
+    login,
+    app,
+    database: Database,
+    fake_upstream,
+) -> None:
+    headers = await authenticate(client, login)
+    await publish_source(app, database, kind="exam", title="ADA exam")
+    fake_upstream.quiz_content = quiz_body()
+
+    created = await client.post(
+        "/api/quizzes/generate",
+        json={
+            "course": "ada",
+            "concept_ids": ["ada.concept.recursion"],
+            "mode": "multiple_choice",
+            "count": 1,
+            "exam_critical": True,
+        },
+        headers=headers,
+    )
+    assert created.status_code == 201, created.text
+    body = created.json()
+    quiz_id = body["quiz"]["id"]
+    review_item = body["review_items"][0]
+
+    decided = await client.post(
+        f"/api/review/items/{review_item['id']}/decide",
+        json={"decision": "rejected", "reason": "The item is ambiguous."},
+        headers=headers,
+    )
+    assert decided.status_code == 200, decided.text
+
+    detail = (await client.get(f"/api/quizzes/{quiz_id}")).json()["quiz"]
+    assert detail["status"] == "failed"
+    assert detail["items"][0]["status"] == "rejected"
+    assert detail["error_detail"]["code"] == "quiz.review_rejected"
 
 
 async def test_exam_critical_generation_requires_official_evidence(
@@ -613,13 +842,14 @@ async def test_quiz_list_and_detail_show_provenance_citations_and_statuses(
     assert summary["ai_generated"] is True
     assert summary["origin"] == "official"
     assert summary["item_count"] == 1
+    assert summary["citation_count"] == 1
     assert summary["provenance"]["model"] == "openai/gpt-4o-mini"
     assert summary["provenance"]["evidence_count"] >= 1
 
     detail = await client.get(f"/api/quizzes/{quiz_id}")
     assert detail.status_code == 200, detail.text
     quiz = detail.json()["quiz"]
-    assert quiz["title"] == "Récursion practice"
+    assert quiz["title"] == "Recursion practice"
     assert quiz["status"] == "approved"
     assert quiz["items"][0]["citations"][0]["citation_anchor"].startswith("/sources/")
 

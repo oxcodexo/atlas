@@ -1029,6 +1029,7 @@ export interface QuizSummary {
   origin: WikiOrigin;
   concept_ids: string[];
   item_count: number;
+  citation_count: number;
   provenance: QuizProvenance;
   error: QuizErrorSummary | null;
   created_by: string;
