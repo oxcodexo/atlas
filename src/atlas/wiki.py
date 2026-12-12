@@ -35,7 +35,7 @@ from atlas.evidence import (
     normalize_text,
 )
 from atlas.formats import format_for_media_type
-from atlas.models import Source, SourcePage, WikiEvidence, WikiLink, utcnow
+from atlas.models import ConceptEdge, Source, SourcePage, WikiEvidence, WikiLink, utcnow
 from atlas.models import WikiPage as WikiPageRow
 from atlas.scopes import COURSE_CODES
 from atlas.sensitivity import COURSE_SENSITIVITY, may_leave_machine
@@ -224,6 +224,11 @@ class WikiPageRecord:
         return [str(item) for item in value] if isinstance(value, list) else []
 
     @property
+    def prerequisites(self) -> list[str]:
+        value = self.frontmatter.get("prerequisites")
+        return [str(item) for item in value] if isinstance(value, list) else []
+
+    @property
     def tags(self) -> list[str]:
         value = self.frontmatter.get("tags")
         return [str(item) for item in value] if isinstance(value, list) else []
@@ -338,6 +343,25 @@ def validate_frontmatter(data: dict[str, Any]) -> list[str]:
         value = data.get(key)
         if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
             errors.append(f"{key} must be a list of strings")
+
+    prerequisites = data.get("prerequisites")
+    if prerequisites is not None:
+        if not isinstance(prerequisites, list):
+            errors.append("prerequisites must be a list of concept ids")
+        else:
+            seen: set[str] = set()
+            for index, prerequisite in enumerate(prerequisites):
+                match = (
+                    PAGE_ID_RE.fullmatch(prerequisite) if isinstance(prerequisite, str) else None
+                )
+                if match is None or match.group("type") != "concept":
+                    errors.append(f"prerequisites[{index}] must be a <course>.concept.<slug> id")
+                elif page_type == "concept" and match.group("course") != course:
+                    errors.append(f"prerequisites[{index}] must belong to the same course")
+                elif prerequisite in seen:
+                    errors.append(f"prerequisites[{index}] is a duplicate")
+                else:
+                    seen.add(prerequisite)
 
     return errors
 
@@ -903,6 +927,7 @@ sources:
     quote: "Une fonction récursive s'appelle elle-même..."
     bbox: [0.12, 0.34, 0.88, 0.56]
 concepts: [ada.concept.functions]
+prerequisites: [ada.concept.functions]
 tags: [python, recursion]
 created_at: 2026-12-07T10:00:00Z
 updated_at: 2026-12-07T10:00:00Z
@@ -918,6 +943,8 @@ updated_at: 2026-12-07T10:00:00Z
 - `ai_generated` records who wrote the text and is independent of `origin`.
 - `status` is `draft`, `approved`, or `deprecated`.
 - `sources` carries evidence: source, page, quote, and normalised bounding box.
+- `prerequisites` is an optional list of concept ids shown on the progress
+  views. Mastery is not propagated along these edges.
 - `created_at` and `updated_at` are optional Atlas extensions used by stale-draft
   lint; unknown keys are preserved.
 - Internal links use `[[page-id]]`. Relative Markdown links to `.md` files also
@@ -1165,6 +1192,20 @@ class WikiService:
                         bbox=[float(value) for value in evidence["bbox"]],
                     )
                 )
+
+            await session.execute(delete(ConceptEdge).where(ConceptEdge.source_page_id == page.id))
+            if page.type == "concept":
+                for prerequisite_id in dict.fromkeys(page.prerequisites):
+                    if prerequisite_id == page.id:
+                        continue
+                    session.add(
+                        ConceptEdge(
+                            course=page.course,
+                            prerequisite_id=prerequisite_id,
+                            concept_id=page.id,
+                            source_page_id=page.id,
+                        )
+                    )
 
         for stale_id in existing:
             await session.execute(delete(WikiPageRow).where(WikiPageRow.id == stale_id))
@@ -1943,6 +1984,7 @@ def page_dict(
         "reviewed_at": isoformat(page.reviewed_at),
         "sources": page.sources,
         "concepts": page.concepts,
+        "prerequisites": page.prerequisites,
         "tags": page.tags,
         "created_at": isoformat(page.created_at),
         "updated_at": isoformat(page.updated_at),

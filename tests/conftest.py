@@ -456,9 +456,10 @@ async def clean_database(postgres_url: str, settings: Settings) -> AsyncIterator
             text(
                 "TRUNCATE TABLE users, auth_sessions, login_attempts, jobs, "
                 "worker_heartbeats, doctor_runs, system_config, chunks, source_pages, "
-                "sources, wiki_links, wiki_evidence, wiki_pages, embedding_cache, "
-                "chunk_embeddings, wiki_page_embeddings, review_items, quiz_attempts, "
-                "quiz_items, quizzes, audit_log, mcp_tokens RESTART IDENTITY CASCADE"
+                "sources, concept_edges, concept_mastery, wiki_links, wiki_evidence, "
+                "wiki_pages, embedding_cache, chunk_embeddings, wiki_page_embeddings, "
+                "review_items, quiz_attempts, quiz_items, quizzes, audit_log, mcp_tokens "
+                "RESTART IDENTITY CASCADE"
             )
         )
     await engine.dispose()

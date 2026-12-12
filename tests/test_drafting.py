@@ -17,11 +17,12 @@ async def publish_source(
     text: str = "Une fonction récursive s'appelle elle-même.",
     title: str = "ADA slides",
     kind: str = "slides",
+    course: str = "ada",
 ) -> tuple[Source, str]:
     source = Source(
         id=uuid.uuid4(),
         document_id=uuid.uuid4(),
-        course="ada",
+        course=course,
         kind=kind,
         sensitivity="course",
         title=title,

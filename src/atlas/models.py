@@ -548,6 +548,63 @@ class QuizAttempt(Base):
     )
 
 
+class ConceptMastery(Base):
+    """Beta posterior over one concept for one user."""
+
+    __tablename__ = "concept_mastery"
+    __table_args__ = (
+        UniqueConstraint("user_id", "concept_id", name="uq_concept_mastery_user_concept"),
+        CheckConstraint("alpha > 0 AND beta > 0", name="ck_concept_mastery_positive"),
+        Index("ix_concept_mastery_user_course", "user_id", "course"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    concept_id: Mapped[str] = mapped_column(String(200))
+    course: Mapped[str] = mapped_column(String(16))
+    alpha: Mapped[float] = mapped_column(Float, default=2.0, server_default="2.0")
+    beta: Mapped[float] = mapped_column(Float, default=2.0, server_default="2.0")
+    last_evidence_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow, server_default=func.now()
+    )
+
+
+class ConceptEdge(Base):
+    """A prerequisite edge declared by a wiki concept page.
+
+    Mastery is deliberately not propagated along these edges; they only drive
+    the prerequisite display on the progress views.
+    """
+
+    __tablename__ = "concept_edges"
+    __table_args__ = (
+        UniqueConstraint(
+            "source_page_id",
+            "prerequisite_id",
+            "concept_id",
+            name="uq_concept_edges_page_pair",
+        ),
+        CheckConstraint("prerequisite_id <> concept_id", name="ck_concept_edges_distinct"),
+        Index("ix_concept_edges_concept_id", "concept_id"),
+        Index("ix_concept_edges_prerequisite_id", "prerequisite_id"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    course: Mapped[str] = mapped_column(String(16))
+    prerequisite_id: Mapped[str] = mapped_column(String(200))
+    concept_id: Mapped[str] = mapped_column(String(200))
+    source_page_id: Mapped[str] = mapped_column(ForeignKey("wiki_pages.id", ondelete="CASCADE"))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, server_default=func.now()
+    )
+
+
 class AuditLog(Base):
     """Local audit trail for reviews, agent writes, and model calls."""
 

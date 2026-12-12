@@ -1211,3 +1211,96 @@ export async function listQuizAttempts(
     `/api/quizzes/${encodeURIComponent(quizId)}/attempts`,
   );
 }
+
+export type MasteryBand = "weak" | "developing" | "strong";
+export type SuggestedReason =
+  | "weak"
+  | "unpracticed"
+  | "developing"
+  | "refresh";
+
+export interface ConceptEstimate {
+  concept_id: string;
+  label: string;
+  course: SourceCourse;
+  alpha: number;
+  beta: number;
+  mastery: number;
+  confidence: number;
+  band: MasteryBand;
+  last_evidence_at: string | null;
+  attempt_count: number;
+}
+
+export interface ConceptEstimateWithPrerequisites extends ConceptEstimate {
+  prerequisites: ConceptEstimate[];
+}
+
+export interface SuggestedConcept extends ConceptEstimateWithPrerequisites {
+  reason: SuggestedReason;
+}
+
+export interface ProgressAttemptSummary {
+  id: string;
+  quiz_id: string;
+  quiz_title: string;
+  course: SourceCourse;
+  score: number;
+  correct_count: number;
+  item_count: number;
+  duration_seconds: number;
+  concept_ids: string[];
+  band: MasteryBand | null;
+  submitted_at: string;
+}
+
+export interface ProgressOverview {
+  course: SourceCourse | null;
+  bands: { weak: number; strong: number };
+  concepts: ConceptEstimateWithPrerequisites[];
+  weak_concepts: ConceptEstimateWithPrerequisites[];
+  recent_attempts: ProgressAttemptSummary[];
+  suggested_next: SuggestedConcept | null;
+}
+
+export interface ProgressSupportingItem {
+  item_id: string;
+  prompt: string;
+  difficulty: QuizDifficulty;
+  is_correct: boolean;
+  score: number;
+  concept_ids: string[];
+}
+
+export interface ProgressSupportingAttempt extends ProgressAttemptSummary {
+  items: ProgressSupportingItem[];
+}
+
+export interface ConceptProgress extends ConceptEstimate {
+  prerequisites: ConceptEstimate[];
+  prerequisite_of: ConceptEstimate[];
+  supporting_attempts: ProgressSupportingAttempt[];
+}
+
+export interface ConceptProgressResponse {
+  concept: ConceptProgress;
+}
+
+export async function getProgress(
+  course?: SourceCourse | "all",
+): Promise<ProgressOverview> {
+  const params = new URLSearchParams();
+  if (course && course !== "all") {
+    params.set("course", course);
+  }
+  const query = params.toString();
+  return request<ProgressOverview>(`/api/progress${query ? `?${query}` : ""}`);
+}
+
+export async function getConceptProgress(
+  conceptId: string,
+): Promise<ConceptProgressResponse> {
+  return request<ConceptProgressResponse>(
+    `/api/progress/concepts/${encodeURIComponent(conceptId)}`,
+  );
+}

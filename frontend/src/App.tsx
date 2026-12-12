@@ -6,6 +6,8 @@ import { LoadingScreen } from "./components/LoadingScreen";
 import { AppLayout } from "./pages/AppLayout";
 import { DashboardPage } from "./pages/DashboardPage";
 import { LoginPage } from "./pages/LoginPage";
+import { ProgressConceptPage } from "./pages/ProgressConceptPage";
+import { ProgressPage } from "./pages/ProgressPage";
 import { QuizDetailPage } from "./pages/QuizDetailPage";
 import { QuizIndexPage } from "./pages/QuizIndexPage";
 import { ReviewPage } from "./pages/ReviewPage";
@@ -52,6 +54,11 @@ export function App() {
         <Route path="/wiki/:pageId" element={<WikiPageView />} />
         <Route path="/quizzes" element={<QuizIndexPage />} />
         <Route path="/quizzes/:quizId" element={<QuizDetailPage />} />
+        <Route path="/progress" element={<ProgressPage />} />
+        <Route
+          path="/progress/concepts/:conceptId"
+          element={<ProgressConceptPage />}
+        />
         <Route path="/review" element={<ReviewPage />} />
         <Route path="/system" element={<SystemPage />} />
         <Route path="/settings" element={<SettingsPage />} />

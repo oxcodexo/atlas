@@ -15,6 +15,13 @@ export function formatNumber(value: number, language: string): string {
   return new Intl.NumberFormat(intlLocale(language)).format(value);
 }
 
+export function formatPercent(value: number, language: string): string {
+  return new Intl.NumberFormat(intlLocale(language), {
+    style: "percent",
+    maximumFractionDigits: 0,
+  }).format(value);
+}
+
 export function formatDuration(totalSeconds: number): string {
   const seconds = Math.max(0, Math.round(totalSeconds));
   const hours = Math.floor(seconds / 3600);

@@ -226,6 +226,7 @@ class WikiGetOutput(_Output):
     reviewed_at: str | None = None
     sources: list[dict[str, Any]]
     concepts: list[str]
+    prerequisites: list[str]
     tags: list[str]
     created_at: str | None = None
     updated_at: str | None = None

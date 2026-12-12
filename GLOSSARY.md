@@ -178,6 +178,20 @@ answers, scores, feedback, citations, duration, and item/concept IDs.
 confidence and a `weak` (< 0.4), `developing` (0.4–0.7), or `strong` (> 0.7)
 band. Decays toward the prior with a 30-day half-life.
 
+**Mastery band** — The display bucket derived from the posterior mean: `weak`
+below 0.4, `developing` from 0.4 through 0.7, and `strong` above 0.7.
+
+**Confidence** — The complement of posterior variance relative to the `Beta(2, 2)`
+prior variance. It is zero at the prior and approaches one as evidence
+accumulates; it never overrides the mastery band.
+
+**Prerequisite edge** — A directed link declared by a concept page's
+`prerequisites` frontmatter. Progress views display the edge and the
+prerequisite's own estimate, but mastery is never propagated along it.
+
+**Progress dashboard** — The `/progress` view of the concept heatmap, weak
+concepts, recent attempts, and suggested next concept, filterable by course.
+
 **Feature flag** — A code-level configuration switch for an unfinished
 capability. FSRS scheduling is prepared behind a flag but has no v1 UI. It is not
 a user-editable runtime setting.

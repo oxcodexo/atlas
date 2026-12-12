@@ -30,6 +30,7 @@ from atlas.drafting import LANGUAGE_NAMES, resolve_request_language
 from atlas.evidence import EvidenceRecord, EvidenceResolver, ResolvedEvidence
 from atlas.language import LanguageSource, UserLanguage
 from atlas.models import AuditLog, Quiz, QuizAttempt, QuizItem, WikiEvidence, WikiPage, utcnow
+from atlas.progress import record_attempt as record_mastery_attempt
 from atlas.review import ReviewService
 from atlas.sensitivity import may_leave_machine
 from atlas.wiki import (
@@ -731,6 +732,13 @@ class QuizService:
             submitted_at=now,
         )
         session.add(attempt)
+        await record_mastery_attempt(
+            session,
+            user_id=user_id,
+            course=quiz.course,
+            answers=graded,
+            submitted_at=now,
+        )
         session.add(
             AuditLog(
                 actor=actor,

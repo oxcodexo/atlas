@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 
 import {
   ApiError,
@@ -31,9 +31,17 @@ type Filter<T extends string> = T | "all";
 export function QuizIndexPage() {
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const requestedCourse = searchParams.get("course");
 
-  const [course, setCourse] = useState<SourceCourse>("ada");
-  const [concepts, setConcepts] = useState("");
+  const [course, setCourse] = useState<SourceCourse>(
+    COURSE_CODES.includes(requestedCourse as SourceCourse)
+      ? (requestedCourse as SourceCourse)
+      : "ada",
+  );
+  const [concepts, setConcepts] = useState(
+    searchParams.get("concepts") ?? "",
+  );
   const [mode, setMode] = useState<QuizMode>("multiple_choice");
   const [count, setCount] = useState(5);
   const [difficulty, setDifficulty] = useState<QuizDifficulty | "mixed">(
