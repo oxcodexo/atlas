@@ -161,6 +161,11 @@ stable boundary between OpenClaw agents and the study service.
 **MCP token** — A per-scope bearer token, stored hashed at rest. The server
 derives the allowed course from the token and enforces it on every write.
 
+**Scope guard** — The gateway `before_tool_call` hook that allows cross-course
+reads but blocks `wiki_apply`, `wiki_propose`, and `review_submit` when the MCP
+prefix does not match the calling agent. The MCP token remains the second write
+boundary.
+
 **Golden set** — Twenty ADA questions with reference answers and citations. A
 manual evaluation harness for model or prompt changes, not a pass/fail CI test.
 

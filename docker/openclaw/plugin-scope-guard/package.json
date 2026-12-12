@@ -1,0 +1,11 @@
+{
+  "name": "atlas-scope-guard",
+  "version": "1.0.0",
+  "private": true,
+  "type": "commonjs",
+  "openclaw": {
+    "extensions": [
+      "./index.cjs"
+    ]
+  }
+}

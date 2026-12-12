@@ -112,42 +112,53 @@ and writes a `sensitivity.blocked` audit row.
 - The health page only proves that both services are reachable. The model doctor
   proves chat, tool calling, JSON, and embeddings once providers are configured.
 
-### ADA tutor
+### ATLAS coordinator and course tutors
 
-`docker/openclaw.json` defines ADA as a dedicated OpenClaw agent on the
-`ninerouter` provider (`http://router:20128/v1`, OpenAI-compatible API). ADA has
-its own workspace (`docker/openclaw/workspace-ada`), session store, model
-assignment, and the read/write `atlas-ada` MCP server. OpenClaw runs it with a
-minimal tool profile plus MCP, web search, and web fetch; shell, filesystem,
-browser, session, and host tools are denied.
+`docker/openclaw.json` defines ATLAS and the six confirmed course tutors as
+separate OpenClaw agents on the `ninerouter` provider
+(`http://router:20128/v1`, OpenAI-compatible API). Each agent has its own
+workspace under `docker/openclaw/workspace-<id>`, session store, model
+assignment, and scoped study MCP token. ATLAS resolves the course and delegates
+through `sessions_spawn`; it never answers a course question from its own
+knowledge. The course map is recorded in
+[ADR-0009](docs/adr/0009-confirmed-course-tutor-mapping.md).
 
-1. Configure a tool-capable model in 9Router and set `OPENCLAW_ADA_MODEL` in
-   `.env` to its exact ID. The default is `atlas-reasoning`; if that route is
-   unavailable, use another model from the 9Router catalog. The versioned model
-   entry uses a conservative 32k context window and 4k output budget so a
-   smaller model is not over-budgeted; raise those values in
-   `docker/openclaw.json` when the selected model supports more.
-2. Issue the scoped MCP token and paste the printed value into `.env`:
+Agents may read every course, but they write only their own scope: ATLAS writes
+synthesis pages (never tutor pages), and each tutor writes its course. The study
+MCP token is write-scoped, and the `atlas-scope-guard` gateway plugin blocks a
+call that borrows another agent's write prefix. Shell, filesystem, browser,
+gateway/config, web, session, and other host tools are denied for every agent.
+
+1. Configure tool-capable models in 9Router. Each agent reads
+   `OPENCLAW_<ID>_MODEL` (default `atlas-reasoning`); every selected model must
+   support tool calling. Keep ATLAS on a stronger model: a lightweight model can
+   skip the mandatory `sessions_spawn` and answer a course question itself. The
+   versioned entries use a conservative 32k context window and 4k output budget;
+   raise those values in `docker/openclaw.json` when the selected models support
+   more.
+2. Issue one scoped MCP token per agent and paste each value into the matching
+   `ATLAS_<ID>_MCP_TOKEN` entry in `.env`:
 
    ```bash
-   docker compose run --rm study atlas mcp-token-rotate --scope ada
+   for scope in atlas ada euler turing codd shannon berners; do
+     docker compose run --rm study atlas mcp-token-rotate --scope "$scope"
+   done
    ```
 
-3. Recreate the gateway so it reads the model and token:
+3. Recreate the gateway. The entrypoint copies the versioned prompts into the
+   state volume and regenerates each scoped MCP bundle:
 
    ```bash
    docker compose up -d --force-recreate gateway
+   docker compose exec -T gateway node dist/index.js agents list
    ```
 
-The Control UI is the manual path; `make smoke-ada` exercises the same agent
-path from the API and from a real Chromium session. It uploads or reuses the ADA
-fixtures, checks French and English answers with working citation links and a
-preserved French source quote, the `user_profile` language fallback, an explicit
-evidence gap, the restricted-source boundary through both the MCP token and the
-agent, a visible provider failure with a successful retry, and the audit rows.
-The browser step follows the citation into the authenticated viewer. See
-the [operations guide](docs/operations.md#ada-smoke-tests-and-audits) for the
-audit commands and failure troubleshooting.
+The Control UI is the manual path. `make smoke-atlas` runs one question per
+course through ATLAS, checks the delegation envelope, reply language, and cited
+answer, then verifies the gateway delegation audit and the per-scope study audit.
+`make smoke-ada` remains the deeper single-tutor API and browser suite. See the
+[operations guide](docs/operations.md#atlas-delegation-smoke-tests-and-audits)
+for audit commands and failure troubleshooting.
 
 ### Model doctor
 

@@ -1,6 +1,6 @@
 # ADR-0005: Per-scope MCP token isolation
 
-- Status: Accepted
+- Status: Accepted; amended 2026-12-11 by ADR-0012 (gateway bundle merge and write guard)
 - Date: 2026-12-05
 
 ## Context
@@ -24,9 +24,11 @@ seven scopes: `atlas`, `ada`, `euler`, `turing`, `codd`, `shannon`, and `berners
   write only its own course.
 - Every tool has an explicit read/write scope in the MCP contract. Forbidden
   writes return a stable structured error.
-- Agents receive only their own MCP server prefix. They have no `exec`, shell,
-  browser-control, or config tools. External research goes through a read-only
-  search/fetch tool and is marked `external`.
+- Each agent is configured with only its own MCP server prefix. OpenClaw merges
+  workspace bundles, so ADR-0012 adds a gateway hook that blocks a write through
+  another agent's prefix. Agents have no `exec`, shell, browser-control, or
+  config tools. External research goes through a read-only search/fetch tool and
+  is marked `external`.
 - `personal` and `restricted` content never appears in MCP results. An explicit
   attempt to read it returns `mcp.sensitivity_blocked`.
 - MCP errors are structured: validation, forbidden scope, not found, conflict,

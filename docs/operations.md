@@ -366,69 +366,89 @@ the study image so the entrypoint is present, and confirm the service uses
 The `/system` health page checks gateway reachability and the 9Router
 `/api/health` endpoint. It does not prove that a model works.
 
-### ADA tutor
+### ATLAS coordinator and course tutors
 
 `docker/openclaw.json` is versioned and mounted read-only into the gateway. It
-defines the `ninerouter` provider, the ADA agent, and the `atlas-ada` MCP server.
-OpenClaw state, including ADA's session database, lives in the
-`openclaw-state` volume. The workspace files are versioned in
-`docker/openclaw/workspace-ada`.
+defines the `ninerouter` provider and seven isolated agents: ATLAS plus ADA,
+EULER, TURING, CODD, SHANNON, and BERNERS. OpenClaw state, including each
+agent's session database, lives in the `openclaw-state` volume. The prompt
+sources are versioned under `docker/openclaw/workspace-<id>`.
 
-1. Configure a provider and a tool-capable model in 9Router, then create an API
+The gateway entrypoint (`docker/openclaw/gateway-entrypoint.sh`) copies those
+prompts into the state volume and, for each agent, writes a workspace-scoped
+`.mcp.json` containing only that agent's token. OpenClaw merges every enabled
+workspace bundle, so every agent can read every course prefix. Two layers keep
+writes scoped:
+
+- the study service enforces the token's write scope at the MCP boundary;
+- the `atlas-scope-guard` gateway plugin's `before_tool_call` hook blocks
+  `wiki_apply`, `wiki_propose`, and `review_submit` when the prefix does not
+  match the calling agent. ATLAS writes only `atlas-atlas__*` (synthesis);
+  each tutor writes only its own course.
+
+1. Configure a provider and tool-capable models in 9Router, then create an API
    key and set `ATLAS_ROUTER_API_KEY` in `.env`.
-2. Set `OPENCLAW_ADA_MODEL` in `.env` to the exact 9Router model ID. The default
-   is `atlas-reasoning`. If that route is unavailable, choose another model from
-   the 9Router catalog; the model must support tool calling. The model entry in
-   `docker/openclaw.json` defaults to a conservative 32k context window and 4k
-   output budget; raise those values when the selected model supports more.
-3. Issue the scoped MCP token and paste the printed value into
-   `ATLAS_ADA_MCP_TOKEN` in `.env`:
+2. Set each `OPENCLAW_<ID>_MODEL` in `.env` to the exact 9Router model ID. The
+   default is `atlas-reasoning`. If that route is unavailable, choose another
+   model from the 9Router catalog; every model must support tool calling. The
+   model entries in `docker/openclaw.json` default to a conservative 32k context
+   window and 4k output budget; raise those values when the selected models
+   support more.
+3. Issue one scoped MCP token per agent and paste each printed value into the
+   matching `ATLAS_<ID>_MCP_TOKEN` in `.env`:
 
    ```bash
-   docker compose run --rm study atlas mcp-token-rotate --scope ada
+   for scope in atlas ada euler turing codd shannon berners; do
+     docker compose run --rm study atlas mcp-token-rotate --scope "$scope"
+   done
    ```
 
-4. Recreate the gateway and confirm the resolved model:
+4. Recreate the gateway and confirm the seven agents:
 
    ```bash
    docker compose up -d --force-recreate gateway
    docker compose exec -T gateway node dist/index.js agents list
    ```
 
-Rotating the ADA token invalidates the old value immediately. Update `.env` and
+Rotating a token invalidates the old value immediately. Update `.env` and
 recreate the gateway after every rotation. The gateway's OpenAI-compatible
-endpoint `/v1/chat/completions` accepts `model: "openclaw/ada"` and runs the same
-agent path as the Control UI; it is authenticated with
-`OPENCLAW_GATEWAY_TOKEN`.
+endpoint `/v1/chat/completions` runs the same agent path as the Control UI; use
+`model: "openclaw/atlas"` for the coordinator or `openclaw/<course>` for a
+tutor, authenticated with `OPENCLAW_GATEWAY_TOKEN`.
 
-The tutor contract lives in `workspace-ada/AGENTS.md`: evidence first, source
-title plus page plus `citation_url`, reply-language mirroring with `user_profile`
-for ambiguous messages, explicit evidence gaps, labelled external research, and
-the personal/restricted boundary. Do not replace those instructions with a
+ATLAS's delegation, language, synthesis, and evidence contract lives in
+`workspace-atlas/AGENTS.md`. Each tutor contract lives in
+`workspace-<course>/AGENTS.md`: evidence first, source title plus page plus
+`citation_url`, reply-language mirroring with `user_profile` for ambiguous
+messages, explicit evidence gaps, labelled external research, the four modes,
+and the personal/restricted boundary. Do not replace those instructions with a
 shorter prompt in a different layer.
 
-### ADA smoke tests and audits
+### ATLAS delegation smoke tests and audits
 
-Run the API-level and Control UI smoke tests together:
+Run the six-course delegation smoke after the gateway and study fixtures are
+ready:
 
 ```bash
-make smoke-ada
+make smoke-atlas
 ```
 
-The API test uploads or reuses the course and restricted fixtures, then checks
-French and English cited answers with a preserved source-language quote,
-account-language fallback, an explicit gap, the restricted boundary through both
-the MCP token and the agent, a visible provider failure with a retry, and the
-audit rows. The browser test connects to the Control UI, starts a new ADA
-session, asks about the course fixture, follows the citation into the
-authenticated viewer, and asserts the cited page text.
+It uploads or reuses one course fixture per tutor, asks one question per course
+through ATLAS, and checks the cited answer and reply language. It then verifies
+the ATLAS delegation envelope in each child session (falling back to ATLAS's own
+`sessions_spawn` call when a gateway transcript-writer race drops the child
+session), the `sessions_spawn` and per-tutor runs in the gateway audit, and the
+per-scope MCP calls in the study audit. `make smoke-ada` remains the deeper
+single-tutor API and browser suite.
 
 Audit commands:
 
 ```bash
-docker compose exec -T gateway node dist/index.js audit --agent ada \
+docker compose exec -T gateway node dist/index.js audit --agent atlas \
   --kind agent_run --json --limit 20
-docker compose exec -T gateway node dist/index.js sessions --agent ada --json
+docker compose exec -T gateway node dist/index.js audit --agent ada \
+  --kind tool_action --json --limit 20
+docker compose exec -T gateway node dist/index.js sessions --agent atlas --json
 docker compose exec -T db psql -U atlas -d atlas -c \
   "select created_at, target_id, details from audit_log
    where action = 'mcp.tool_call' order by id desc limit 20"
@@ -444,10 +464,13 @@ Common tutor failures:
 
 | Symptom | Check |
 |---|---|
-| `model_not_found` / HTTP 404 | `OPENCLAW_ADA_MODEL` must match an enabled 9Router model ID exactly. Recreate the gateway after changing it. |
+| `model_not_found` / HTTP 404 | The matching `OPENCLAW_<ID>_MODEL` must match an enabled 9Router model ID exactly. Recreate the gateway after changing it. |
 | HTTP 429 or 503 | The upstream provider is rate-limited or unavailable. The reply fails visibly; retry the same request after the router recovers. Do not substitute a guessed answer. |
 | Answer has no citation | Check the `mcp.tool_call` rows for the search/page reads, and confirm the fixture is `course` sensitivity and ready. |
-| Wrong reply language | A clear latest message always wins. For a formula or other language-neutral message, check the account language in study settings and confirm `user_profile` was called. |
+| Wrong tutor answered | Check `agents list`, the ATLAS `subagents.allowAgents` roster, and the `[ATLAS DELEGATION v1]` envelope in the child prompt. |
+| ATLAS answers a course question itself | The first tool call must be `sessions_spawn`; use a stronger `OPENCLAW_ATLAS_MODEL` (the default `atlas-reasoning` is recommended), then recreate the gateway. |
+| `Cross-scope write blocked` | The agent tried to write through another scope's prefix. ATLAS writes only `atlas-atlas__*`; each tutor writes only its own course. |
+| Wrong reply language | A clear latest message always wins. For a formula or other language-neutral message, check the account language in study settings and confirm the agent called its own `user_profile`. |
 | Control UI cannot connect | Paste `OPENCLAW_GATEWAY_TOKEN`; the allowed origins are `http://127.0.0.1:18789` and `http://localhost:18789`. |
 
 ## Model doctor

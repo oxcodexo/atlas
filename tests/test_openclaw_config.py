@@ -1,24 +1,73 @@
-"""Contract tests for the versioned OpenClaw gateway and ADA tutor setup.
+"""Contract tests for the versioned OpenClaw multi-agent fleet.
 
-The gateway config is an integration boundary: a typo in the provider URL, MCP
-URL, token reference, or tool allowlist is only discovered when a live tutor run
-fails. These tests pin the operator-facing contract without starting the stack.
+The gateway config is an integration boundary: a typo in a provider URL, MCP
+URL, token reference, agent id, or tool allowlist is only discovered when a live
+tutor run fails. These tests pin the operator-facing contract without starting
+the stack.
 """
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import re
+import sys
 from pathlib import Path
 from typing import Any, cast
 
+import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG_PATH = ROOT / "docker" / "openclaw.json"
-WORKSPACE_DIR = ROOT / "docker" / "openclaw" / "workspace-ada"
+WORKSPACE_ROOT = ROOT / "docker" / "openclaw"
 COMPOSE_PATH = ROOT / "compose.yaml"
 ENV_EXAMPLE_PATH = ROOT / ".env.example"
+SMOKE_PATH = ROOT / "scripts" / "smoke_atlas_delegation.py"
+MAKEFILE_PATH = ROOT / "Makefile"
+ENTRYPOINT_PATH = ROOT / "docker" / "openclaw" / "gateway-entrypoint.sh"
+SCOPE_GUARD_PATH = ROOT / "docker" / "openclaw" / "plugin-scope-guard"
+
+COURSES = {
+    "ada": {
+        "tutor": "ADA",
+        "fr": "Programmation Python & Structures de Données",
+        "en": "Python Programming & Data Structures",
+        "emoji": "🐍",
+    },
+    "euler": {
+        "tutor": "EULER",
+        "fr": "Mathématiques Appliquées à l'IA",
+        "en": "Applied Mathematics for AI",
+        "emoji": "📐",
+    },
+    "turing": {
+        "tutor": "TURING",
+        "fr": "Fondements de l'IA et du Machine Learning",
+        "en": "Foundations of AI and Machine Learning",
+        "emoji": "🤖",
+    },
+    "codd": {
+        "tutor": "CODD",
+        "fr": "Bases de Données SQL & NoSQL",
+        "en": "SQL & NoSQL Databases",
+        "emoji": "🗄️",
+    },
+    "shannon": {
+        "tutor": "SHANNON",
+        "fr": "Compétence Numérique & Culture IA",
+        "en": "Digital Literacy & AI Culture",
+        "emoji": "📡",
+    },
+    "berners": {
+        "tutor": "BERNERS",
+        "fr": "Développement Web & API REST Hybride",
+        "en": "Web Development & Hybrid REST APIs",
+        "emoji": "🌐",
+    },
+}
+AGENT_IDS = ("atlas", *COURSES)
+TUTOR_IDS = tuple(COURSES)
 
 READ_TOOLS = {
     "wiki_index",
@@ -29,28 +78,55 @@ READ_TOOLS = {
     "wiki_lint",
     "user_profile",
 }
-WRITE_TOOLS = {
+TUTOR_WRITE_TOOLS = {
     "wiki_apply",
     "wiki_propose",
     "review_submit",
     "review_status",
 }
-EXPECTED_ENV = {
-    "ATLAS_ROUTER_API_KEY": "router-key",
-    "ATLAS_ADA_MCP_TOKEN": "ada-mcp-token",
-    "OPENCLAW_ADA_MODEL": "atlas-reasoning",
+ATLAS_WRITE_TOOLS = {
+    "wiki_apply",
+    "review_submit",
+    "review_status",
 }
+MCP_WRITE_TOOLS = {"wiki_apply", "wiki_propose", "review_submit"}
 FORBIDDEN_TOOL_GROUPS = {
     "group:runtime",
     "group:fs",
     "group:ui",
-    "group:sessions",
     "group:nodes",
     "group:automation",
     "group:messaging",
     "group:media",
-    "group:agents",
     "group:memory",
+}
+# The group denies cover shell, filesystem, browser, node, messaging, media,
+# and memory tools. These names are denied explicitly because they are either
+# outside those groups (web, gateway config) or finer-grained host surfaces.
+# `openclaw` is the gateway/config tool itself: it must never be callable by an
+# agent, even when the runtime group is denied.
+FORBIDDEN_TOOL_NAMES = {
+    "openclaw",
+    "web_search",
+    "web_fetch",
+    "dir_fetch",
+    "dir_list",
+    "file_fetch",
+    "file_write",
+    "file_delete",
+    "file_move",
+    "node_inference",
+    "nodes",
+    "x_search",
+    "skill_workshop",
+}
+EXPECTED_ENV = {
+    "ATLAS_ROUTER_API_KEY": "router-key",
+    **{f"ATLAS_{scope.upper()}_MCP_TOKEN": f"{scope}-mcp-token" for scope in AGENT_IDS},
+    **{f"OPENCLAW_{agent_id.upper()}_MODEL": f"{agent_id}-model" for agent_id in AGENT_IDS},
+}
+DEFAULT_MODEL_ENV = {
+    f"OPENCLAW_{agent_id.upper()}_MODEL": "atlas-reasoning" for agent_id in AGENT_IDS
 }
 
 
@@ -65,6 +141,16 @@ def config() -> dict[str, Any]:
     return cast(dict[str, Any], json.loads(raw))
 
 
+def workspace(agent_id: str) -> Path:
+    return WORKSPACE_ROOT / f"workspace-{agent_id}"
+
+
+def prompt_text(agent_id: str) -> str:
+    directory = workspace(agent_id)
+    files = ("AGENTS.md", "SOUL.md", "IDENTITY.md")
+    return "\n".join((directory / name).read_text(encoding="utf-8") for name in files)
+
+
 def test_openclaw_config_is_json_and_only_references_known_env() -> None:
     raw = config_text()
     assert json.loads(raw)
@@ -74,48 +160,181 @@ def test_openclaw_config_is_json_and_only_references_known_env() -> None:
     assert references <= set(EXPECTED_ENV)
 
 
-def test_provider_points_at_ninerouter_with_an_openai_compatible_api() -> None:
+def test_provider_declares_one_budgeted_model_connection_per_agent() -> None:
     provider = config()["models"]["providers"]["ninerouter"]
 
     assert provider["baseUrl"] == "http://router:20128/v1"
     assert provider["api"] == "openai-completions"
     assert provider["apiKey"] == EXPECTED_ENV["ATLAS_ROUTER_API_KEY"]
-    assert [model["id"] for model in provider["models"]] == [EXPECTED_ENV["OPENCLAW_ADA_MODEL"]]
-    model = provider["models"][0]
-    assert model["input"] == ["text"]
-    # The model id is operator-selectable, so the default budget must fit a
-    # small tool-capable 9Router model rather than assume a 200k context.
-    assert 8_000 <= model["contextWindow"] <= 64_000
-    assert 1_024 <= model["maxTokens"] <= 8_192
+    assert [model["id"] for model in provider["models"]] == [
+        EXPECTED_ENV[f"OPENCLAW_{agent_id.upper()}_MODEL"] for agent_id in AGENT_IDS
+    ]
+    for model in provider["models"]:
+        assert model["input"] == ["text"]
+        # The model id is operator-selectable, so the default budget must fit a
+        # small tool-capable 9Router model rather than assume a 200k context.
+        assert 8_000 <= model["contextWindow"] <= 64_000
+        assert 1_024 <= model["maxTokens"] <= 8_192
 
 
-def test_ada_has_an_isolated_workspace_model_session_and_tool_policy() -> None:
-    ada = config()["agents"]["entries"]["ada"]
+def test_agents_form_an_explicit_seven_agent_roster() -> None:
+    agents = config()["agents"]
 
-    assert ada["name"] == "ADA"
-    assert ada["workspace"] == "/home/node/.openclaw/workspace-ada"
+    assert agents["ownership"] == "explicit"
+    assert tuple(agents["entries"]) == AGENT_IDS
+    # With an explicit roster, a legacy default marker is not allowed: the
+    # caller must name the agent, and the smoke test names ATLAS.
+    assert all("default" not in entry for entry in agents["entries"].values())
+
+
+@pytest.mark.parametrize("agent_id", TUTOR_IDS)
+def test_each_tutor_has_its_own_workspace_model_session_and_course_pairing(
+    agent_id: str,
+) -> None:
+    course = COURSES[agent_id]
+    entry = config()["agents"]["entries"][agent_id]
+
+    assert entry["name"] == course["tutor"]
+    assert entry["workspace"] == f"/home/node/.openclaw/workspace-{agent_id}"
     # The agent directory owns the auth store and the per-agent session SQLite
-    # database, so ADA never shares a session store with another agent.
-    assert ada["agentDir"] == "/home/node/.openclaw/agents/ada/agent"
-    assert ada["model"] == f"ninerouter/{EXPECTED_ENV['OPENCLAW_ADA_MODEL']}"
-    assert ada["sandbox"]["mode"] == "off"
+    # database, so a tutor never shares a session store with another agent.
+    assert entry["agentDir"] == f"/home/node/.openclaw/agents/{agent_id}/agent"
+    assert entry["model"] == f"ninerouter/{EXPECTED_ENV[f'OPENCLAW_{agent_id.upper()}_MODEL']}"
+    assert entry["sandbox"]["mode"] == "off"
+    assert entry["skills"] == []
+    assert entry["identity"]["name"] == course["tutor"]
+    assert entry["identity"]["emoji"] == course["emoji"]
 
-    tools = ada["tools"]
-    assert tools["profile"] == "minimal"
+    # The confirmed course pairing is visible in the versioned agent config.
+    description = json.dumps(entry, ensure_ascii=False).casefold()
+    assert agent_id in description
+    assert course["fr"].casefold() in description
+    assert course["en"].casefold() in description
+
+
+@pytest.mark.parametrize("agent_id", TUTOR_IDS)
+def test_each_tutor_denies_host_tools_without_denying_mcp_prefixes(agent_id: str) -> None:
+    entry = config()["agents"]["entries"][agent_id]
+    tools = entry["tools"]
+
+    # A restrictive allowlist would be inherited by a spawned tutor and would
+    # remove that tutor's own MCP prefix from the child session. Isolation is
+    # therefore deny-based: full profile, then deny every host-facing tool
+    # group. Cross-scope MCP writes are blocked by the scope-guard hook, not by
+    # a prefix deny, because the deny would be inherited by the child session.
+    assert tools["profile"] == "full"
     assert "allow" not in tools
-    assert {"bundle-mcp", "web_search", "web_fetch"} <= set(tools["alsoAllow"])
-    assert set(tools["deny"]) >= FORBIDDEN_TOOL_GROUPS
+    assert "alsoAllow" not in tools
+    deny = set(tools["deny"])
+    assert not {item for item in deny if item.startswith("atlas-")}
+
+    assert deny >= FORBIDDEN_TOOL_GROUPS | {"group:sessions", "group:agents"}
+    assert deny >= FORBIDDEN_TOOL_NAMES
+    # `bundle-mcp` must stay available: it is the runtime tool that materializes
+    # the scoped MCP servers. Denying it would remove every MCP tool.
+    assert "bundle-mcp" not in deny
 
 
-def test_mcp_server_uses_the_ada_scope_and_read_write_tool_filter() -> None:
-    server = config()["mcp"]["servers"]["atlas-ada"]
+def test_atlas_delegates_with_session_tools_but_has_no_shell_config_or_host_tools() -> None:
+    entry = config()["agents"]["entries"]["atlas"]
+    tools = entry["tools"]
 
-    assert server["url"] == "http://study:8000/mcp/ada"
-    assert server["transport"] == "streamable-http"
-    assert server["enabled"] is True
-    assert server["headers"]["Authorization"] == f"Bearer {EXPECTED_ENV['ATLAS_ADA_MCP_TOKEN']}"
-    assert "Bearer ${ATLAS_ADA_MCP_TOKEN}" in config_text()
-    assert set(server["toolFilter"]["include"]) == READ_TOOLS | WRITE_TOOLS
+    assert entry["name"] == "ATLAS"
+    assert entry["workspace"] == "/home/node/.openclaw/workspace-atlas"
+    assert entry["agentDir"] == "/home/node/.openclaw/agents/atlas/agent"
+    assert entry["model"] == f"ninerouter/{EXPECTED_ENV['OPENCLAW_ATLAS_MODEL']}"
+    assert entry["sandbox"]["mode"] == "off"
+    assert entry["skills"] == []
+    assert tools["profile"] == "full"
+    assert "allow" not in tools
+    assert "alsoAllow" not in tools
+
+    deny = set(tools["deny"])
+    # ATLAS may read every course, but it must not write outside its own
+    # synthesis scope. A per-prefix deny would be inherited by a spawned tutor
+    # and would remove that tutor's own MCP tools, so the scope-guard hook
+    # enforces the write boundary at call time instead.
+    assert not {item for item in deny if item.startswith("atlas-")}
+    assert deny >= FORBIDDEN_TOOL_GROUPS
+    assert deny >= FORBIDDEN_TOOL_NAMES
+    # ATLAS needs the delegation tools, so the session group cannot be denied
+    # wholesale; the individual non-delegation session tools stay denied.
+    assert deny >= {
+        "sessions",
+        "sessions_list",
+        "sessions_history",
+        "sessions_search",
+        "sessions_send",
+        "conversations_list",
+        "conversations_send",
+        "conversations_turn",
+        "github_identity_status",
+        "github_publish",
+        "agents_wait",
+        "suggest_task",
+        "dismiss_task",
+    }
+    # Delegation remains available; `bundle-mcp` is what materializes the
+    # ATLAS-scoped MCP tools. Web tools are denied because no search provider
+    # is configured and a failed web call must not replace course evidence.
+    assert {"sessions_spawn", "sessions_yield", "subagents", "agents_list"} & deny == set()
+    assert {"web_search", "web_fetch"} <= deny
+    assert "group:sessions" not in deny
+    assert "bundle-mcp" not in deny
+
+    subagents = entry["subagents"]
+    assert subagents["allowAgents"] == list(TUTOR_IDS)
+    assert subagents["requireAgentId"] is True
+    assert subagents["delegationMode"] == "prefer"
+
+
+def test_entrypoint_generates_one_token_scoped_bundle_per_agent() -> None:
+    script = ENTRYPOINT_PATH.read_text(encoding="utf-8")
+
+    assert "for scope in atlas ada euler turing codd shannon berners" in script
+    assert "ATLAS_${upper}_MCP_TOKEN" in script
+    assert "http://study:8000/mcp/$scope" in script
+    assert '"atlas-$scope"' in script
+    assert "requestTimeoutMs" in script
+    # The gateway's default MCP tools/list deadline is 1.5s. The study
+    # retrieval stack can exceed it on a cold start, which silently drops that
+    # scope's tools from the agent.
+    assert 'requestTimeoutMs": 15000' in script
+    assert '"wiki_propose"' in script
+    # Tokens are written into the state volume with owner-only permissions.
+    assert 'chmod 600 "$plugin_dir/.mcp.json"' in script
+
+    for tool in READ_TOOLS | TUTOR_WRITE_TOOLS | ATLAS_WRITE_TOOLS:
+        assert f'"{tool}"' in script
+
+    plugins = config()["plugins"]
+    assert plugins["load"]["paths"] == ["/opt/atlas/plugin-scope-guard"]
+    assert plugins["entries"]["atlas-scope-guard"] == {"enabled": True}
+    assert set(plugins["entries"]) == {
+        "atlas-scope-guard",
+        *(f"atlas-mcp-{scope}" for scope in AGENT_IDS),
+    }
+
+
+def test_scope_guard_blocks_cross_scope_mcp_writes_but_not_reads() -> None:
+    source = (SCOPE_GUARD_PATH / "index.cjs").read_text(encoding="utf-8")
+    manifest = json.loads((SCOPE_GUARD_PATH / "openclaw.plugin.json").read_text(encoding="utf-8"))
+    package = json.loads((SCOPE_GUARD_PATH / "package.json").read_text(encoding="utf-8"))
+
+    assert manifest["id"] == "atlas-scope-guard"
+    assert package["openclaw"]["extensions"] == ["./index.cjs"]
+    assert '"before_tool_call"' in source
+    # The hook identifies the caller from the runtime context, and a missing
+    # identity fails closed rather than allowing the call.
+    assert "ctx.agentId" in source
+    assert "block: true" in source
+    assert "scope === agentId" in source
+
+    for tool in MCP_WRITE_TOOLS:
+        assert f'"{tool}"' in source
+    # Reads stay cross-course: the guard names no read tool.
+    for tool in READ_TOOLS:
+        assert f'"{tool}"' not in source
 
 
 def test_audit_records_agent_tool_and_message_activity() -> None:
@@ -126,51 +345,186 @@ def test_audit_records_agent_tool_and_message_activity() -> None:
     assert audit["messages"] in {"direct", "all"}
 
 
-def test_workspace_bootstrap_files_exist_and_state_the_tutor_contract() -> None:
-    agents_md = (WORKSPACE_DIR / "AGENTS.md").read_text(encoding="utf-8")
-    soul_md = (WORKSPACE_DIR / "SOUL.md").read_text(encoding="utf-8")
-    identity_md = (WORKSPACE_DIR / "IDENTITY.md").read_text(encoding="utf-8")
+@pytest.mark.parametrize("agent_id", TUTOR_IDS)
+def test_each_tutor_workspace_states_the_course_contract(agent_id: str) -> None:
+    course = COURSES[agent_id]
+    agents_md = (workspace(agent_id) / "AGENTS.md").read_text(encoding="utf-8")
+    soul_md = (workspace(agent_id) / "SOUL.md").read_text(encoding="utf-8")
+    identity_md = (workspace(agent_id) / "IDENTITY.md").read_text(encoding="utf-8")
 
-    assert "ADA" in agents_md
-    assert "ADA" in identity_md
+    assert course["tutor"] in agents_md
+    assert course["tutor"] in identity_md
     assert "tutor" in soul_md.casefold()
+    assert agent_id in identity_md
+    prompt = "\n".join((agents_md, soul_md, identity_md))
+    folded = prompt.casefold()
 
-    prompt = "\n".join((agents_md, soul_md, identity_md)).casefold()
+    assert course["fr"] in prompt
+    assert course["en"] in prompt
     required_words = {
-        "user_profile",
         "citation_url",
         "external",
         "restricted",
         "personal",
         "shell",
         "preserve",
+        "explain",
+        "solve",
+        "quiz",
+        "review",
+        "synthesis",
     }
-    assert required_words <= set(re.findall(r"[a-z_]+", prompt))
-    # Exact phrases make the language fallback, gap statement, and citation link
-    # contract reviewable, not just implied by longer prose.
-    assert "latest user message" in prompt
-    assert "citation_url" in prompt
-    assert "evidence gap" in prompt
-    assert "**external**" in prompt
-    assert "**externe**" in prompt
+    assert required_words <= set(re.findall(r"[a-z_]+", folded))
+    # The language fallback names the fully-qualified MCP tool, because a bare
+    # `user_profile` is not callable in the OpenClaw tool namespace.
+    assert f"atlas-{agent_id}__user_profile" in folded
+    # Exact phrases make the language fallback, gap statement, mode contract,
+    # cross-course read scope, and citation link reviewable, not just implied.
+    assert "latest user message" in folded
+    assert "citation_url" in folded
+    assert "evidence gap" in folded
+    assert "**external**" in folded
+    assert "**externe**" in folded
+    assert "read all courses" in folded
+    assert "write only" in folded
+    assert "atlas delegation" in folded
+    for field in ("course:", "question:", "mode:", "language:", "context:"):
+        assert field in folded
 
 
-def test_compose_passes_provider_and_mcp_secrets_to_the_gateway() -> None:
+def test_atlas_workspace_states_the_delegation_and_synthesis_contract() -> None:
+    prompt = prompt_text("atlas")
+    folded = prompt.casefold()
+
+    for course in COURSES.values():
+        assert course["fr"] in prompt
+        assert course["en"] in prompt
+    required_words = {
+        "atlas",
+        "tutor",
+        "sessions_spawn",
+        "sessions_yield",
+        "citation_url",
+        "evidence",
+        "synthesis",
+        "shell",
+        "preserve",
+    }
+    assert required_words <= set(re.findall(r"[a-z_]+", folded))
+    assert "atlas-atlas__user_profile" in folded
+    assert "atlas delegation" in folded
+    for field in ("course:", "question:", "mode:", "language:", "context:"):
+        assert field in folded
+    assert "latest user message" in folded
+    assert "write only" in folded
+    assert "never answer" in folded
+    # A lightweight coordinator model once answered a course question itself
+    # after a source read. The hard gate keeps ATLAS from reading course
+    # evidence before the matching tutor returns.
+    assert "first tool call" in folded
+    assert "before the tutor returns" in folded
+
+
+def test_compose_passes_every_agent_secret_and_mounts_the_scope_guard() -> None:
     compose = yaml.safe_load(COMPOSE_PATH.read_text(encoding="utf-8"))
     gateway = compose["services"]["gateway"]
     environment = gateway["environment"]
+    volumes = gateway["volumes"]
 
     assert environment["ATLAS_ROUTER_API_KEY"] == "${ATLAS_ROUTER_API_KEY:-}"
-    assert environment["ATLAS_ADA_MCP_TOKEN"] == "${ATLAS_ADA_MCP_TOKEN:-}"
-    assert environment["OPENCLAW_ADA_MODEL"] == "${OPENCLAW_ADA_MODEL:-atlas-reasoning}"
-    assert (
-        "./docker/openclaw/workspace-ada:/home/node/.openclaw/workspace-ada:ro"
-        in gateway["volumes"]
-    )
+    for scope in AGENT_IDS:
+        key = f"ATLAS_{scope.upper()}_MCP_TOKEN"
+        assert environment[key] == f"${{{key}:-}}"
+        # Workspaces are mounted as prompt sources, not as the writable agent
+        # workspace: the entrypoint copies them and adds the scoped bundle into
+        # the state volume so tokens never land in the repository tree.
+        assert f"./docker/openclaw/workspace-{scope}:/opt/atlas/workspaces/{scope}:ro" in volumes
+    for agent_id in AGENT_IDS:
+        key = f"OPENCLAW_{agent_id.upper()}_MODEL"
+        assert environment[key] == f"${{{key}:-atlas-reasoning}}"
+
+    assert "./docker/openclaw.json:/home/node/.openclaw/openclaw.json:ro" in volumes
+    assert "./docker/openclaw/gateway-entrypoint.sh:/opt/atlas/gateway-entrypoint.sh:ro" in volumes
+    assert "./docker/openclaw/plugin-scope-guard:/opt/atlas/plugin-scope-guard:ro" in volumes
+    assert gateway["command"] == ["/bin/sh", "/opt/atlas/gateway-entrypoint.sh"]
 
 
-def test_env_example_documents_the_agent_secrets() -> None:
+def test_env_example_documents_every_agent_secret() -> None:
     env_example = ENV_EXAMPLE_PATH.read_text(encoding="utf-8")
 
-    assert "ATLAS_ADA_MCP_TOKEN=" in env_example
-    assert "OPENCLAW_ADA_MODEL=atlas-reasoning" in env_example
+    for scope in AGENT_IDS:
+        assert f"ATLAS_{scope.upper()}_MCP_TOKEN=" in env_example
+    for agent_id, model in DEFAULT_MODEL_ENV.items():
+        assert f"{agent_id}={model}" in env_example
+
+
+def test_smoke_routes_one_question_per_course_and_checks_the_delegation_audit() -> None:
+    smoke = SMOKE_PATH.read_text(encoding="utf-8")
+
+    assert "openclaw/atlas" in smoke
+    assert "sessions_spawn" in smoke
+    assert "mcp.tool_call" in smoke
+    assert "--agent" in smoke
+    for code, course in COURSES.items():
+        assert code in smoke
+        assert course["fr"] in smoke
+    makefile = MAKEFILE_PATH.read_text(encoding="utf-8")
+    assert "smoke-atlas:" in makefile
+    assert "smoke_atlas_delegation.py" in makefile
+
+
+def load_smoke_module() -> Any:
+    spec = importlib.util.spec_from_file_location("smoke_atlas_delegation", SMOKE_PATH)
+    assert spec is not None and spec.loader is not None
+    smoke = importlib.util.module_from_spec(spec)
+    # Dataclasses resolve string annotations through ``sys.modules``.
+    sys.modules[spec.name] = smoke
+    spec.loader.exec_module(smoke)
+    return smoke
+
+
+def test_smoke_counts_visible_spawn_sessions_as_delegated() -> None:
+    """A visible ``sessions_spawn`` records a dashboard child session."""
+
+    smoke = load_smoke_module()
+    assert smoke.is_delegated_session_key("agent:codd:subagent:abc")
+    assert smoke.is_delegated_session_key("agent:codd:dashboard:abc")
+    assert not smoke.is_delegated_session_key("agent:codd:openai-user:student")
+    assert not smoke.is_delegated_session_key("agent:codd:internal-session-effects:abc")
+    assert not smoke.is_delegated_session_key(None)
+
+
+def test_smoke_exercises_a_non_default_delegation_mode() -> None:
+    """The smoke pins the envelope mode, including one solve question."""
+
+    smoke = load_smoke_module()
+    modes = {case["mode"] for case in smoke.COURSE_CASES}
+    assert "solve" in modes
+    assert "explain" in modes
+
+
+def test_smoke_language_check_ignores_quoted_source_evidence() -> None:
+    """A short answer must not be scored in the language of its source quote."""
+
+    smoke = load_smoke_module()
+
+    english = (
+        'According to the "CODD smoke delegation fixture" source, a primary key '
+        'uniquely identifies each row in a table (*"Une clé primaire identifie '
+        'chaque ligne de façon unique"*) [CODD smoke delegation fixture, p. 1]'
+        "(http://127.0.0.1:8000/sources/x?page=1&bbox=0.1)."
+    )
+    assert smoke.language_score(english, smoke.ENGLISH_WORDS) >= 2
+    assert smoke.language_score(english, smoke.ENGLISH_WORDS) > smoke.language_score(
+        english, smoke.FRENCH_WORDS
+    )
+
+    french = (
+        "Dans le cours **Programmation Python & Structures de Données**, une "
+        "liste chaînée stocke des nœuds reliés [ADA smoke delegation fixture, "
+        "p. 1](http://127.0.0.1:8000/sources/y?page=1&bbox=0.1)."
+    )
+    assert smoke.language_score(french, smoke.FRENCH_WORDS) >= 2
+    assert smoke.language_score(french, smoke.FRENCH_WORDS) > smoke.language_score(
+        french, smoke.ENGLISH_WORDS
+    )

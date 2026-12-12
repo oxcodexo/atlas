@@ -111,7 +111,11 @@ ReviewStatus = Literal["pending", "approved", "rejected", "changes_requested"]
 
 
 class _Input(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    # Chat models sometimes attach an exploratory field such as ``reason`` to a
+    # tool call. The MCP boundary rejects unknown *effects* through the typed
+    # arguments and scope checks; ignoring an unused annotation keeps a live
+    # agent turn from failing on a harmless extra key.
+    model_config = ConfigDict(extra="ignore")
 
 
 class _Output(BaseModel):
@@ -694,9 +698,12 @@ def _error_result(error: MCPToolError) -> types.CallToolResult:
             details=error.details,
         )
     ).model_dump(mode="json")
+    # An MCP client validates ``structuredContent`` against the tool's declared
+    # success ``outputSchema`` even when ``isError`` is true. An error payload
+    # has a different shape, so keep it in text content only; otherwise the
+    # client replaces the real error with a schema-validation failure.
     return types.CallToolResult(
         content=[types.TextContent(type="text", text=json.dumps(payload, ensure_ascii=False))],
-        structured_content=payload,
         is_error=True,
     )
 

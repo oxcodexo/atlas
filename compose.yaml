@@ -174,8 +174,7 @@ services:
     image: ghcr.io/openclaw/openclaw:2026.9.4@sha256:cc596b846506a5f4cfcee111394a2725f375f01cca2ebb492a161fd1b747f101
     restart: unless-stopped
     init: true
-    command:
-      ["node", "dist/index.js", "gateway", "--bind", "lan", "--port", "18789"]
+    command: ["/bin/sh", "/opt/atlas/gateway-entrypoint.sh"]
     environment:
       HOME: /home/node
       OPENCLAW_HOME: /home/node
@@ -189,16 +188,42 @@ services:
       OPENCLAW_GATEWAY_TOKEN: ${OPENCLAW_GATEWAY_TOKEN:?set OPENCLAW_GATEWAY_TOKEN in .env}
       OPENCLAW_DISABLE_BONJOUR: "1"
       OPENCLAW_TZ: ${ATLAS_TIMEZONE:-Europe/Paris}
-      # 9Router provider and the ADA agent's scoped MCP credential. The token is
-      # issued by `atlas mcp-token-rotate --scope ada` and stored in .env; it is
-      # never baked into the gateway config or the image.
+      # 9Router provider and the scoped MCP credentials for ATLAS and the six
+      # tutors. Each token is issued by `atlas mcp-token-rotate --scope <scope>`
+      # and stored in .env; it is never baked into the gateway config or image.
       ATLAS_ROUTER_API_KEY: ${ATLAS_ROUTER_API_KEY:-}
+      ATLAS_ATLAS_MCP_TOKEN: ${ATLAS_ATLAS_MCP_TOKEN:-}
       ATLAS_ADA_MCP_TOKEN: ${ATLAS_ADA_MCP_TOKEN:-}
+      ATLAS_EULER_MCP_TOKEN: ${ATLAS_EULER_MCP_TOKEN:-}
+      ATLAS_TURING_MCP_TOKEN: ${ATLAS_TURING_MCP_TOKEN:-}
+      ATLAS_CODD_MCP_TOKEN: ${ATLAS_CODD_MCP_TOKEN:-}
+      ATLAS_SHANNON_MCP_TOKEN: ${ATLAS_SHANNON_MCP_TOKEN:-}
+      ATLAS_BERNERS_MCP_TOKEN: ${ATLAS_BERNERS_MCP_TOKEN:-}
+      OPENCLAW_ATLAS_MODEL: ${OPENCLAW_ATLAS_MODEL:-atlas-reasoning}
       OPENCLAW_ADA_MODEL: ${OPENCLAW_ADA_MODEL:-atlas-reasoning}
+      OPENCLAW_EULER_MODEL: ${OPENCLAW_EULER_MODEL:-atlas-reasoning}
+      OPENCLAW_TURING_MODEL: ${OPENCLAW_TURING_MODEL:-atlas-reasoning}
+      OPENCLAW_CODD_MODEL: ${OPENCLAW_CODD_MODEL:-atlas-reasoning}
+      OPENCLAW_SHANNON_MODEL: ${OPENCLAW_SHANNON_MODEL:-atlas-reasoning}
+      OPENCLAW_BERNERS_MODEL: ${OPENCLAW_BERNERS_MODEL:-atlas-reasoning}
     volumes:
       - openclaw-state:/home/node/.openclaw
       - ./docker/openclaw.json:/home/node/.openclaw/openclaw.json:ro
-      - ./docker/openclaw/workspace-ada:/home/node/.openclaw/workspace-ada:ro
+      - ./docker/openclaw/gateway-entrypoint.sh:/opt/atlas/gateway-entrypoint.sh:ro
+      # Cross-scope write guard. OpenClaw merges every workspace MCP bundle
+      # into every agent, so this hook enforces that an agent can only write
+      # through its own scoped prefix.
+      - ./docker/openclaw/plugin-scope-guard:/opt/atlas/plugin-scope-guard:ro
+      # Versioned prompt sources. The entrypoint copies them into the state
+      # volume and adds each workspace's scoped `.mcp.json` there, so tokens
+      # never land in the repository working tree.
+      - ./docker/openclaw/workspace-atlas:/opt/atlas/workspaces/atlas:ro
+      - ./docker/openclaw/workspace-ada:/opt/atlas/workspaces/ada:ro
+      - ./docker/openclaw/workspace-euler:/opt/atlas/workspaces/euler:ro
+      - ./docker/openclaw/workspace-turing:/opt/atlas/workspaces/turing:ro
+      - ./docker/openclaw/workspace-codd:/opt/atlas/workspaces/codd:ro
+      - ./docker/openclaw/workspace-shannon:/opt/atlas/workspaces/shannon:ro
+      - ./docker/openclaw/workspace-berners:/opt/atlas/workspaces/berners:ro
     ports:
       - "127.0.0.1:18789:18789"
     networks:

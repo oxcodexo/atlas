@@ -1,0 +1,1071 @@
+#!/usr/bin/env python3
+"""Live smoke test for ATLAS delegation and the six course tutors.
+
+This exercises the same path as the Control UI: a chat completion request to the
+Gateway routes to ATLAS, ATLAS resolves the course, language, and mode, then
+delegates to the matching tutor with ``sessions_spawn``. Each tutor uses only its
+own scoped MCP server prefix. The script seeds one small course source per
+course, asks one question per course through ATLAS, checks the cited answer and
+reply language, and verifies the delegation chain and tool use in both the
+gateway audit and the study audit log.
+
+Run it from the repository root after ``make dev`` and after putting every
+scoped MCP token from ``atlas mcp-token-rotate --scope <scope>`` in ``.env``:
+
+    uv run python scripts/smoke_atlas_delegation.py
+"""
+
+from __future__ import annotations
+
+import argparse
+import io
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, NoReturn, cast
+from urllib.parse import quote, urljoin
+
+import httpx2 as httpx
+from reportlab.lib.pagesizes import A4
+from reportlab.lib.styles import getSampleStyleSheet
+from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer
+
+ROOT = Path(__file__).resolve().parents[1]
+FRENCH_WORDS = frozenset(
+    {
+        "le",
+        "la",
+        "les",
+        "un",
+        "une",
+        "des",
+        "du",
+        "de",
+        "et",
+        "ou",
+        "est",
+        "sont",
+        "etait",
+        "etaient",
+        "etre",
+        "que",
+        "qui",
+        "dans",
+        "pour",
+        "avec",
+        "sur",
+        "par",
+        "ce",
+        "cette",
+        "ces",
+        "cet",
+        "il",
+        "elle",
+        "ils",
+        "elles",
+        "au",
+        "aux",
+        "en",
+        "selon",
+        "se",
+        "sa",
+        "son",
+        "ses",
+        "leur",
+        "leurs",
+        "nous",
+        "vous",
+        "je",
+        "tu",
+        "on",
+        "ne",
+        "pas",
+        "plus",
+        "mais",
+        "si",
+        "alors",
+        "comme",
+        "dont",
+        "chaque",
+        "tout",
+        "tous",
+        "toute",
+        "toutes",
+        "aussi",
+        "peut",
+        "doivent",
+        "doit",
+        "ont",
+        "avoir",
+        "fait",
+        "faire",
+        "c'est",
+    }
+)
+ENGLISH_WORDS = frozenset(
+    {
+        "the",
+        "a",
+        "an",
+        "and",
+        "or",
+        "of",
+        "to",
+        "in",
+        "on",
+        "for",
+        "with",
+        "is",
+        "are",
+        "was",
+        "were",
+        "be",
+        "been",
+        "being",
+        "by",
+        "this",
+        "that",
+        "these",
+        "those",
+        "it",
+        "its",
+        "as",
+        "at",
+        "from",
+        "according",
+        "there",
+        "their",
+        "they",
+        "we",
+        "you",
+        "not",
+        "but",
+        "if",
+        "then",
+        "than",
+        "which",
+        "who",
+        "what",
+        "when",
+        "where",
+        "how",
+        "can",
+        "will",
+        "would",
+        "should",
+        "could",
+        "has",
+        "have",
+        "had",
+        "do",
+        "does",
+        "did",
+        "each",
+        "all",
+        "any",
+        "some",
+        "more",
+        "most",
+        "other",
+        "such",
+        "only",
+        "also",
+    }
+)
+CITATION_LINK = re.compile(r"\[[^\]]*\]\([^)]*\)")
+BARE_URL = re.compile(r"https?://\S+|/sources/\S+")
+QUOTED_SPAN = re.compile(r'"[^"]*"|“[^”]*”|«[^»]*»')
+TRANSIENT_GATEWAY_STATUS = {429, 500, 502, 503, 504}
+READ_TOOL_NAMES = {
+    "wiki_index",
+    "wiki_search",
+    "wiki_get",
+    "source_search",
+    "source_get_page",
+    "wiki_lint",
+    "user_profile",
+}
+
+COURSE_CASES: tuple[dict[str, Any], ...] = (
+    {
+        "code": "ada",
+        "tutor": "ADA",
+        "fr": "Programmation Python & Structures de Données",
+        "en": "Python Programming & Data Structures",
+        "title": "ADA smoke delegation fixture",
+        "fact": "Une liste chaînée stocke des nœuds reliés.",
+        "language": "fr",
+        "mode": "explain",
+        "question": (
+            "Dans le cours Programmation Python & Structures de Données, "
+            "d'après la source « ADA smoke delegation fixture », qu'est-ce "
+            "qu'une liste chaînée ? Explique et cite le titre et la page, puis "
+            "copie l'URL de citation exacte renvoyée par l'outil source."
+        ),
+        "expected": ("liste", "cha", "nœud", "noeud"),
+    },
+    {
+        "code": "euler",
+        "tutor": "EULER",
+        "fr": "Mathématiques Appliquées à l'IA",
+        "en": "Applied Mathematics for AI",
+        "title": "EULER smoke delegation fixture",
+        "fact": "La dérivée de x^2 est 2x.",
+        "language": "en",
+        "mode": "solve",
+        "question": (
+            "In the Applied Mathematics for AI course, according to the source "
+            '"EULER smoke delegation fixture", what is the derivative of x^2? '
+            "Solve it step by step, then cite the title and page, and copy the "
+            "exact citation URL returned by the source tool."
+        ),
+        "expected": ("2x", "dérivée", "derivee", "x^2"),
+    },
+    {
+        "code": "turing",
+        "tutor": "TURING",
+        "fr": "Fondements de l'IA et du Machine Learning",
+        "en": "Foundations of AI and Machine Learning",
+        "title": "TURING smoke delegation fixture",
+        "fact": "Un perceptron est un classifieur linéaire.",
+        "language": "fr",
+        "mode": "explain",
+        "question": (
+            "Dans le cours Fondements de l'IA et du Machine Learning, d'après "
+            "la source « TURING smoke delegation fixture », qu'est-ce qu'un "
+            "perceptron ? Explique et cite le titre, la page et le lien du "
+            "visualiseur."
+        ),
+        "expected": ("perceptron", "classifieur", "classifier", "linéaire", "linear"),
+    },
+    {
+        "code": "codd",
+        "tutor": "CODD",
+        "fr": "Bases de Données SQL & NoSQL",
+        "en": "SQL & NoSQL Databases",
+        "title": "CODD smoke delegation fixture",
+        "fact": "Une clé primaire identifie chaque ligne de façon unique.",
+        "language": "en",
+        "mode": "explain",
+        "question": (
+            "In the SQL & NoSQL Databases course, according to the source "
+            '"CODD smoke delegation fixture", what is a primary key? Explain '
+            "and cite the title and page, and copy the exact citation URL "
+            "returned by the source tool."
+        ),
+        "expected": ("clé primaire", "primary key", "unique", "ligne", "row"),
+    },
+    {
+        "code": "shannon",
+        "tutor": "SHANNON",
+        "fr": "Compétence Numérique & Culture IA",
+        "en": "Digital Literacy & AI Culture",
+        "title": "SHANNON smoke delegation fixture",
+        "fact": "Le phishing est une attaque d'ingénierie sociale.",
+        "language": "fr",
+        "mode": "explain",
+        "question": (
+            "Dans le cours Compétence Numérique & Culture IA, d'après la source "
+            "« SHANNON smoke delegation fixture », qu'est-ce que le phishing ? "
+            "Explique et cite le titre et la page, puis copie l'URL de citation "
+            "exacte renvoyée par l'outil source."
+        ),
+        "expected": ("phishing", "ingénierie sociale", "social engineering"),
+    },
+    {
+        "code": "berners",
+        "tutor": "BERNERS",
+        "fr": "Développement Web & API REST Hybride",
+        "en": "Web Development & Hybrid REST APIs",
+        "title": "BERNERS smoke delegation fixture",
+        "fact": "Une API REST utilise les méthodes HTTP GET et POST.",
+        "language": "en",
+        "mode": "explain",
+        "question": (
+            "In the Web Development & Hybrid REST APIs course, according to the "
+            'source "BERNERS smoke delegation fixture", which HTTP methods does '
+            "a REST API use? Explain and cite the title and page, and copy the "
+            "exact citation URL returned by the source tool."
+        ),
+        "expected": ("get", "post", "http"),
+    },
+)
+
+
+def load_dotenv(path: Path) -> None:
+    if not path.is_file():
+        return
+    for raw_line in path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        os.environ.setdefault(key.strip(), value.strip().strip("'\""))
+
+
+def fail(message: str) -> NoReturn:
+    print(f"FAIL: {message}", file=sys.stderr)
+    raise SystemExit(1)
+
+
+def ok(message: str) -> None:
+    print(f"ok   {message}")
+
+
+def language_score(text: str, words: frozenset[str]) -> int:
+    """Count language stopwords, ignoring citations and quoted evidence.
+
+    A short answer can quote a source in the other language. The quote is
+    evidence, not the reply language, so it must not decide the check.
+    """
+
+    cleaned = CITATION_LINK.sub(" ", text)
+    cleaned = BARE_URL.sub(" ", cleaned)
+    cleaned = QUOTED_SPAN.sub(" ", cleaned)
+    tokens = re.findall(r"[^\W\d_]+", cleaned.casefold())
+    return sum(token in words for token in tokens)
+
+
+def login(study_url: str, username: str, password: str) -> tuple[httpx.Client, str]:
+    client = httpx.Client(base_url=study_url, timeout=60.0, follow_redirects=True)
+    csrf_response = client.get("/api/auth/csrf")
+    csrf_response.raise_for_status()
+    csrf = csrf_response.json()["csrf_token"]
+    response = client.post(
+        "/api/auth/login",
+        headers={"x-csrf-token": csrf},
+        json={"username": username, "password": password},
+    )
+    response.raise_for_status()
+    return client, response.json()["csrf_token"]
+
+
+def set_language(client: httpx.Client, csrf: str, language: str) -> None:
+    response = client.patch(
+        "/api/auth/me",
+        headers={"x-csrf-token": csrf},
+        json={"language": language},
+    )
+    response.raise_for_status()
+
+
+def source_by_title(client: httpx.Client, title: str, course: str) -> dict[str, Any] | None:
+    response = client.get("/api/sources", params={"include_archived": "true"})
+    response.raise_for_status()
+    for item in response.json()["items"]:
+        if item["title"] == title and item["course"] == course:
+            return cast(dict[str, Any], item)
+    return None
+
+
+def wait_for_source(
+    client: httpx.Client,
+    csrf: str,
+    source_id: str,
+    *,
+    timeout: float,
+) -> dict[str, Any]:
+    deadline = time.monotonic() + timeout
+    last_status = "unknown"
+    while time.monotonic() < deadline:
+        response = client.get(f"/api/sources/{source_id}")
+        response.raise_for_status()
+        source = cast(dict[str, Any], response.json())
+        last_status = source["status"]
+        if source["status"] == "ready":
+            return source
+        if source["status"] == "failed":
+            print(f"     {source['title']}: ingestion failed; re-queueing")
+            requeue = client.post(
+                f"/api/sources/{source_id}/reingest",
+                headers={"x-csrf-token": csrf},
+            )
+            requeue.raise_for_status()
+            time.sleep(2)
+            continue
+        print(f"     {source['title']}: {source['status']}…")
+        time.sleep(5)
+    fail(f"source {source_id} did not become ready (last status: {last_status})")
+
+
+def build_course_pdf(case: dict[str, Any]) -> bytes:
+    """Build a distinct one-page PDF for one smoke course."""
+
+    buffer = io.BytesIO()
+    styles = getSampleStyleSheet()
+    document = SimpleDocTemplate(
+        buffer,
+        pagesize=A4,
+        leftMargin=54,
+        rightMargin=54,
+        topMargin=54,
+        bottomMargin=54,
+        title=case["title"],
+    )
+    story = [
+        Paragraph(f"{case['tutor']}: {case['fr']}", styles["Title"]),
+        Spacer(1, 18),
+        Paragraph(case["fact"], styles["BodyText"]),
+        Spacer(1, 18),
+        Paragraph(
+            "Fait de cours à citer dans le smoke test de délégation ATLAS.",
+            styles["BodyText"],
+        ),
+    ]
+    document.build(story)
+    return buffer.getvalue()
+
+
+def ensure_fixture(
+    client: httpx.Client,
+    csrf: str,
+    *,
+    case: dict[str, Any],
+    timeout: float,
+) -> dict[str, Any]:
+    title = case["title"]
+    existing = source_by_title(client, title, case["code"])
+    if existing is None:
+        pdf = build_course_pdf(case)
+        response = client.post(
+            "/api/sources",
+            headers={"x-csrf-token": csrf},
+            data={
+                "title": title,
+                "course": case["code"],
+                "kind": "slides",
+                "sensitivity": "course",
+            },
+            files={"file": (f"{case['code']}_smoke.pdf", pdf, "application/pdf")},
+        )
+        if response.status_code == 409:
+            error = response.json().get("error", {})
+            existing_id = error.get("details", {}).get("existing_source_id")
+            fail(
+                f"{case['code']} smoke fixture conflicts with source {existing_id}. "
+                "Archive that source and retry, or remove it before running."
+            )
+        response.raise_for_status()
+        existing = cast(dict[str, Any], response.json())
+        ok(f"uploaded {title} as {existing['id']}")
+    else:
+        ok(f"reusing {title} as {existing['id']}")
+
+    if existing["status"] == "archived":
+        fail(
+            f"{title} is archived. Archive handling is manual: upload a new "
+            "fixture or remove the archived source before running the smoke test."
+        )
+    if existing["status"] == "ready":
+        return existing
+    return wait_for_source(client, csrf, existing["id"], timeout=timeout)
+
+
+def answer_text(response: httpx.Response) -> str:
+    body = response.json()
+    if "error" in body:
+        return json.dumps(body["error"], ensure_ascii=False)
+    return body["choices"][0]["message"].get("content") or ""
+
+
+def assistant_text(item: dict[str, Any]) -> str:
+    content = item.get("content")
+    if isinstance(content, str):
+        return content.strip()
+    pieces: list[str] = []
+    for part in content or []:
+        if isinstance(part, dict) and part.get("type") == "text":
+            text = part.get("text")
+            if isinstance(text, str) and text.strip():
+                pieces.append(text)
+    return "\n\n".join(pieces).strip()
+
+
+@dataclass(frozen=True)
+class Gateway:
+    url: str
+    token: str
+
+    def ask(
+        self,
+        message: str,
+        *,
+        user: str,
+        timeout: float,
+        model: str = "openclaw/atlas",
+    ) -> httpx.Response:
+        return httpx.post(
+            f"{self.url.rstrip('/')}/v1/chat/completions",
+            headers={"Authorization": f"Bearer {self.token}"},
+            timeout=timeout,
+            json={
+                "model": model,
+                "user": user,
+                "messages": [{"role": "user", "content": message}],
+            },
+        )
+
+    def history(self, user: str, *, limit: int = 200) -> list[dict[str, Any]]:
+        """Read the gateway session for one OpenAI ``user`` value.
+
+        The OpenAI-compatible endpoint ends its HTTP response when ATLAS yields
+        for a subagent. The tutor announcement then starts a follow-up run in
+        the same session, so the final answer is read from session history.
+        """
+
+        key = quote(f"agent:atlas:openai-user:{user}", safe="")
+        response = httpx.get(
+            f"{self.url.rstrip('/')}/sessions/{key}/history",
+            headers={"Authorization": f"Bearer {self.token}"},
+            params={"limit": limit},
+            timeout=30,
+        )
+        if response.status_code == 404:
+            return []
+        response.raise_for_status()
+        return cast(list[dict[str, Any]], response.json().get("items", []))
+
+    def user_message_count(self, user: str) -> int:
+        try:
+            return sum(1 for item in self.history(user) if item.get("role") == "user")
+        except httpx.HTTPError:
+            return 0
+
+    def wait_for_answer(
+        self,
+        user: str,
+        *,
+        previous_user_messages: int,
+        timeout: float,
+    ) -> str:
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            try:
+                items = self.history(user)
+            except httpx.HTTPError:
+                # The gateway can return 503 while a run is settling or the
+                # process is restarting. The deadline below is the real limit.
+                time.sleep(2)
+                continue
+            user_indexes = [index for index, item in enumerate(items) if item.get("role") == "user"]
+            if len(user_indexes) <= previous_user_messages:
+                time.sleep(2)
+                continue
+            start = user_indexes[-1]
+            for item in reversed(items[start + 1 :]):
+                if item.get("role") != "assistant":
+                    continue
+                text = assistant_text(item)
+                if text and item.get("stopReason") in {None, "stop"}:
+                    return text
+            time.sleep(2)
+        return ""
+
+    def require_answer(
+        self,
+        message: str,
+        *,
+        user: str,
+        timeout: float,
+        attempts: int = 8,
+    ) -> str:
+        """Ask ATLAS, retrying only transient upstream failures."""
+
+        response = None
+        last_transport_error: Exception | None = None
+        for attempt in range(1, attempts + 1):
+            # A failed run can leave tool errors and partial history behind.
+            # Retry in a fresh session so the next attempt is not compacted and
+            # does not resend a growing transcript.
+            attempt_user = f"{user}-r{attempt}"
+            previous_user_messages = self.user_message_count(attempt_user)
+            try:
+                response = self.ask(message, user=attempt_user, timeout=timeout)
+            except httpx.TransportError as exc:
+                response = None
+                last_transport_error = exc
+            if response is not None:
+                if response.status_code < 400:
+                    answer = answer_text(response).strip()
+                    body = response.json()
+                    finish_reason = body.get("choices", [{}])[0].get("finish_reason")
+                    if (
+                        answer
+                        and answer != "No response from OpenClaw."
+                        and finish_reason != "tool_calls"
+                    ):
+                        return answer
+                    answer = self.wait_for_answer(
+                        attempt_user,
+                        previous_user_messages=previous_user_messages,
+                        timeout=timeout,
+                    )
+                    if answer:
+                        return answer
+                elif response.status_code not in TRANSIENT_GATEWAY_STATUS:
+                    break
+            if attempt < attempts:
+                # Free provider tiers throttle input tokens per minute. Back
+                # off long enough for the window to roll over instead of
+                # hammering the gateway with the same large prompt.
+                time.sleep(min(90, 30 * 2 ** (attempt - 1)))
+        if response is None:
+            fail(f"gateway did not answer before the request deadline: {last_transport_error!r}")
+        fail(f"gateway returned {response.status_code}: {response.text[:800]}")
+
+
+def citation_pages(text: str, source_id: str) -> list[tuple[str, int]]:
+    pattern = re.compile(
+        rf"(?P<url>(?:https?://[^\s)\]]+)?/sources/{re.escape(source_id)}"
+        rf"\?page=(?P<page>\d+)(?:&bbox=[^\s)\]]*)?)"
+    )
+    return [(match.group("url"), int(match.group("page"))) for match in pattern.finditer(text)]
+
+
+def verify_citation(
+    client: httpx.Client,
+    study_url: str,
+    answer: str,
+    source: dict[str, Any],
+) -> None:
+    matches = citation_pages(answer, source["id"])
+    if not matches:
+        fail(f"answer did not cite {source['title']} ({source['id']}):\n{answer[:2000]}")
+    raw_url, page = matches[0]
+    if raw_url.startswith("/"):
+        viewer_url = urljoin(f"{study_url.rstrip('/')}/", raw_url.lstrip("/"))
+    else:
+        viewer_url = raw_url
+    page_response = client.get(f"/api/sources/{source['id']}/pages/{page}")
+    if page_response.status_code != 200:
+        fail(f"cited page {page} is not readable: {page_response.status_code}")
+    page_body = page_response.json()
+    if page_body.get("page_number") != page:
+        fail(f"cited page {page} returned page_number {page_body.get('page_number')}")
+    viewer = client.get(viewer_url, follow_redirects=True)
+    if viewer.status_code != 200:
+        fail(f"cited viewer link {viewer_url} returned {viewer.status_code}")
+    ok(f"citation opens {source['title']} page {page}")
+
+
+def check_answer(
+    client: httpx.Client,
+    study_url: str,
+    answer: str,
+    source: dict[str, Any],
+    case: dict[str, Any],
+) -> None:
+    folded = answer.casefold()
+    expected = [term.casefold() for term in case["expected"]]
+    if not any(term in folded for term in expected):
+        fail(f"{case['tutor']} answer did not contain any of {expected}:\n{answer[:1600]}")
+    french = language_score(answer, FRENCH_WORDS)
+    english = language_score(answer, ENGLISH_WORDS)
+    if case["language"] == "fr" and not (french >= 2 and french > english):
+        fail(f"French request to {case['tutor']} did not produce a French answer:\n{answer[:1600]}")
+    if case["language"] == "en" and not (english >= 2 and english > french):
+        fail(
+            f"English request to {case['tutor']} did not produce an English answer:\n"
+            f"{answer[:1600]}"
+        )
+    verify_citation(client, study_url, answer, source)
+    label = "French" if case["language"] == "fr" else "English"
+    ok(f"ATLAS returned {case['tutor']}'s {label} cited answer")
+
+
+def run_compose(*args: str, timeout: float = 180.0) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["docker", "compose", *args],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+    )
+
+
+def gateway_audit(
+    agent: str,
+    kind: str,
+    *,
+    after_ms: int,
+    limit: int = 500,
+) -> list[dict[str, Any]]:
+    result = run_compose(
+        "exec",
+        "-T",
+        "gateway",
+        "node",
+        "dist/index.js",
+        "audit",
+        "--agent",
+        agent,
+        "--kind",
+        kind,
+        "--after",
+        str(after_ms),
+        "--json",
+        "--limit",
+        str(limit),
+    )
+    if result.returncode != 0:
+        fail(f"gateway audit for {agent}/{kind} failed: {result.stderr[-800:]}")
+    return cast(list[dict[str, Any]], json.loads(result.stdout).get("events", []))
+
+
+# ``sessions_spawn`` records a child as a ``:subagent:`` session. A spawn that
+# asks to be visible is recorded as a ``:dashboard:`` session instead. Both are
+# delegated child runs; only the tutor's own channel sessions are not.
+DELEGATED_SESSION_MARKERS = (":subagent:", ":dashboard:")
+
+
+def is_delegated_session_key(value: object) -> bool:
+    key = str(value or "")
+    return any(marker in key for marker in DELEGATED_SESSION_MARKERS)
+
+
+def gateway_sessions(agent: str) -> list[dict[str, Any]]:
+    result = run_compose(
+        "exec",
+        "-T",
+        "gateway",
+        "node",
+        "dist/index.js",
+        "sessions",
+        "--agent",
+        agent,
+        "--json",
+        "--limit",
+        "100",
+    )
+    if result.returncode != 0:
+        fail(f"gateway sessions for {agent} failed: {result.stderr[-800:]}")
+    return cast(list[dict[str, Any]], json.loads(result.stdout).get("sessions", []))
+
+
+def export_prompts(agent: str, session_key: str) -> list[str] | None:
+    result = run_compose(
+        "exec",
+        "-T",
+        "gateway",
+        "node",
+        "dist/index.js",
+        "sessions",
+        "export-trajectory",
+        "--agent",
+        agent,
+        "--session-key",
+        session_key,
+        "--json",
+    )
+    if result.returncode != 0:
+        return None
+    export = json.loads(result.stdout)
+    output_dir = str(export["outputDir"])
+    prompt_result = run_compose("exec", "-T", "gateway", "cat", f"{output_dir}/prompts.json")
+    if prompt_result.returncode != 0:
+        return None
+    payload = json.loads(prompt_result.stdout)
+    # A child may run more than once: the first turn carries the delegation
+    # envelope, later turns are continuation prompts. Search every submitted
+    # prompt for the envelope instead of assuming the latest turn is the task.
+    return [
+        str(item.get("prompt") if isinstance(item, dict) else item)
+        for item in payload.get("submittedPrompts") or []
+    ]
+
+
+def atlas_spawn_prompt(agent: str, *, after_ms: int) -> str | None:
+    """Read the delegation envelope from ATLAS's own spawn call.
+
+    A gateway transcript-writer race can drop a child session even though the
+    child answered, so the parent transcript is the fallback source of truth for
+    the delegation chain.
+    """
+
+    candidates = [
+        row
+        for row in gateway_sessions("atlas")
+        if int(row.get("updatedAt") or 0) >= after_ms - 1_000
+    ]
+    for row in sorted(candidates, key=lambda item: int(item.get("updatedAt") or 0), reverse=True):
+        session_key = str(row.get("key") or "")
+        if not session_key:
+            continue
+        result = run_compose(
+            "exec",
+            "-T",
+            "gateway",
+            "node",
+            "dist/index.js",
+            "sessions",
+            "export-trajectory",
+            "--agent",
+            "atlas",
+            "--session-key",
+            session_key,
+            "--json",
+        )
+        if result.returncode != 0:
+            continue
+        output_dir = str(json.loads(result.stdout).get("outputDir") or "")
+        if not output_dir:
+            continue
+        events = run_compose("exec", "-T", "gateway", "cat", f"{output_dir}/events.jsonl")
+        if events.returncode != 0:
+            continue
+        for line in events.stdout.splitlines():
+            try:
+                event = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            data = event.get("data") or {}
+            if data.get("name") != "sessions_spawn":
+                continue
+            arguments = data.get("arguments") or data.get("args") or {}
+            if not isinstance(arguments, dict):
+                continue
+            task = str(arguments.get("task") or "")
+            if arguments.get("agentId") == agent and "atlas delegation" in task.casefold():
+                return task
+    return None
+
+
+def child_prompt(agent: str, *, after_ms: int) -> str:
+    candidates = [
+        row
+        for row in gateway_sessions(agent)
+        if is_delegated_session_key(row.get("key"))
+        and int(row.get("updatedAt") or 0) >= after_ms - 1_000
+    ]
+    for row in sorted(candidates, key=lambda item: int(item.get("updatedAt") or 0), reverse=True):
+        prompts = export_prompts(agent, str(row["key"]))
+        if prompts is None:
+            continue
+        for prompt in prompts:
+            if "atlas delegation" in prompt.casefold():
+                return prompt
+    fallback = atlas_spawn_prompt(agent, after_ms=after_ms)
+    if fallback is not None:
+        return fallback
+    fail(f"no recent delegation envelope found for {agent}")
+
+
+def check_delegation_prompt(agent: str, case: dict[str, Any], *, after_ms: int) -> None:
+    prompt = child_prompt(agent, after_ms=after_ms).casefold()
+    if "atlas delegation" not in prompt:
+        fail(f"{agent} child prompt has no ATLAS delegation block:\n{prompt[:1200]}")
+    for field in ("course:", "question:", "mode:", "language:", "context:"):
+        if field not in prompt:
+            fail(f"{agent} delegation prompt is missing {field!r}:\n{prompt[:1200]}")
+    if case["code"] not in prompt:
+        fail(f"{agent} delegation prompt does not name course {case['code']}")
+    if f"language: {case['language']}" not in prompt:
+        fail(f"{agent} delegation prompt does not carry language {case['language']}")
+    if f"mode: {case['mode']}" not in prompt:
+        fail(f"{agent} delegation prompt does not carry mode {case['mode']}")
+    ok(f"{agent} received a complete ATLAS delegation envelope")
+
+
+def check_study_audit(started_at_ms: int, *, cases: tuple[dict[str, Any], ...]) -> None:
+    result = run_compose(
+        "exec",
+        "-T",
+        "db",
+        "psql",
+        "-U",
+        "atlas",
+        "-d",
+        "atlas",
+        "-tA",
+        "-F",
+        "|",
+        "-c",
+        (
+            "select coalesce(details->>'scope', ''), target_id, "
+            "coalesce(details->>'status', '') "
+            "from audit_log where action = 'mcp.tool_call' "
+            f"and created_at >= to_timestamp({started_at_ms} / 1000.0)"
+        ),
+    )
+    if result.returncode != 0:
+        fail(f"study audit query failed: {result.stderr[-800:]}")
+    rows: dict[str, list[tuple[str, str]]] = {}
+    for line in result.stdout.splitlines():
+        parts = line.split("|")
+        if len(parts) != 3:
+            continue
+        scope, tool, status = parts
+        rows.setdefault(scope, []).append((tool, status))
+    for case in cases:
+        scoped = rows.get(case["code"], [])
+        successful_reads = [
+            tool for tool, status in scoped if status == "ok" and tool in READ_TOOL_NAMES
+        ]
+        if not successful_reads:
+            fail(f"study audit has no successful {case['tutor']} MCP read; rows: {scoped}")
+        if not any(
+            tool in {"wiki_search", "wiki_get", "source_search", "source_get_page"}
+            and status == "ok"
+            for tool, status in scoped
+        ):
+            fail(f"study audit shows no evidence search/read for {case['tutor']}; rows: {scoped}")
+        ok(f"study audit records {case['tutor']} MCP tools ({len(scoped)} calls)")
+
+
+def check_gateway_audit(
+    started_at_ms: int,
+    *,
+    cases: tuple[dict[str, Any], ...],
+    check_prompts: bool,
+) -> None:
+    atlas_runs = gateway_audit("atlas", "agent_run", after_ms=started_at_ms)
+    if not any(event.get("status") == "succeeded" for event in atlas_runs):
+        fail("gateway audit has no succeeded ATLAS run from this smoke test")
+
+    spawns = [
+        event
+        for event in gateway_audit("atlas", "tool_action", after_ms=started_at_ms)
+        if str(event.get("toolName", "")).endswith("sessions_spawn")
+        and event.get("status") == "succeeded"
+    ]
+    if len(spawns) < len(cases):
+        fail(
+            f"gateway audit shows {len(spawns)} successful sessions_spawn calls; "
+            f"expected at least {len(cases)}"
+        )
+    ok(f"gateway audit records {len(spawns)} ATLAS delegation calls")
+
+    for case in cases:
+        runs = gateway_audit(case["code"], "agent_run", after_ms=started_at_ms)
+        # The answer check already proves the tutor replied. A gateway
+        # transcript-writer race can mark that run failed after its answer was
+        # announced, so the chain assertion looks for the delegated run record,
+        # not only a succeeded terminal status.
+        delegated = [event for event in runs if is_delegated_session_key(event.get("sessionKey"))]
+        if not delegated:
+            fail(f"gateway audit has no delegated {case['tutor']} run")
+        succeeded = sum(event.get("status") == "succeeded" for event in delegated)
+        # MCP bundle tool calls are recorded by the study service, not as
+        # gateway ``tool_action`` events; the study audit below checks them.
+        ok(
+            f"gateway audit links ATLAS to {case['tutor']} through "
+            f"{len(delegated)} delegated run(s), {succeeded} succeeded"
+        )
+        if check_prompts:
+            check_delegation_prompt(case["code"], case, after_ms=started_at_ms)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--study-url",
+        default=os.environ.get("ATLAS_STUDY_URL", "http://127.0.0.1:8000"),
+    )
+    parser.add_argument(
+        "--gateway-url",
+        default=os.environ.get("OPENCLAW_GATEWAY_URL", "http://127.0.0.1:18789"),
+    )
+    parser.add_argument("--timeout", type=float, default=600.0)
+    parser.add_argument("--source-timeout", type=float, default=600.0)
+    parser.add_argument(
+        "--pause",
+        type=float,
+        default=float(os.environ.get("ATLAS_SMOKE_PAUSE_SECONDS", "30")),
+        help=(
+            "Seconds to wait between course questions (default: 30; set "
+            "ATLAS_SMOKE_PAUSE_SECONDS to override). Increase this on a "
+            "rate-limited free provider tier."
+        ),
+    )
+    parser.add_argument(
+        "--course",
+        action="append",
+        choices=[case["code"] for case in COURSE_CASES],
+        help="Run only this course (repeatable); useful when debugging one tutor.",
+    )
+    parser.add_argument("--skip-audit", action="store_true")
+    parser.add_argument("--skip-prompts", action="store_true")
+    args = parser.parse_args()
+    cases = tuple(case for case in COURSE_CASES if not args.course or case["code"] in args.course)
+
+    load_dotenv(ROOT / ".env")
+    gateway_token = os.environ.get("OPENCLAW_GATEWAY_TOKEN", "")
+    password = os.environ.get("ATLAS_E2E_PASSWORD", "")
+    if not password:
+        password_file = ROOT / "secrets" / "admin_password.txt"
+        if password_file.is_file():
+            password = password_file.read_text(encoding="utf-8").strip()
+    if not gateway_token:
+        fail("OPENCLAW_GATEWAY_TOKEN is not set in .env")
+    if not password:
+        fail("set ATLAS_E2E_PASSWORD or provide secrets/admin_password.txt")
+    missing_tokens = [
+        scope
+        for scope in ("atlas", *(case["code"] for case in cases))
+        if not os.environ.get(f"ATLAS_{scope.upper()}_MCP_TOKEN", "")
+    ]
+    if missing_tokens:
+        fail(
+            "missing scoped MCP tokens for: "
+            + ", ".join(missing_tokens)
+            + ". Run `docker compose run --rm study atlas mcp-token-rotate "
+            "--scope <scope>` for each and put the value in .env."
+        )
+
+    study_url = args.study_url.rstrip("/")
+    gateway = Gateway(args.gateway_url, gateway_token)
+    started_at_ms = int(time.time() * 1000)
+    run_id = f"{started_at_ms:x}"
+    client, csrf = login(
+        study_url,
+        os.environ.get("ATLAS_ADMIN_USERNAME", "student"),
+        password,
+    )
+    original_language = client.get("/api/auth/session").json()["user"]["language"]
+    try:
+        sources: dict[str, dict[str, Any]] = {}
+        for case in cases:
+            sources[case["code"]] = ensure_fixture(
+                client,
+                csrf,
+                case=case,
+                timeout=args.source_timeout,
+            )
+
+        for index, case in enumerate(cases):
+            if index and args.pause > 0:
+                time.sleep(args.pause)
+            answer = gateway.require_answer(
+                case["question"],
+                user=f"atlas-smoke-{case['code']}-{run_id}",
+                timeout=args.timeout,
+            )
+            check_answer(client, study_url, answer, sources[case["code"]], case)
+
+        if not args.skip_audit:
+            check_gateway_audit(
+                started_at_ms,
+                cases=cases,
+                check_prompts=not args.skip_prompts,
+            )
+            check_study_audit(started_at_ms, cases=cases)
+        elif not args.skip_prompts:
+            for case in cases:
+                check_delegation_prompt(case["code"], case, after_ms=started_at_ms)
+    finally:
+        try:
+            set_language(client, csrf, original_language)
+        finally:
+            client.close()
+
+    print("\nATLAS delegation smoke test passed.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

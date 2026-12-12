@@ -215,10 +215,12 @@ async def sync_wiki(app: Any, database: Database) -> None:
 
 def error_payload(result: Any) -> dict[str, Any]:
     assert result.is_error is True
-    structured = cast(dict[str, Any], result.structured_content)
-    assert set(structured) == {"error"}
-    assert json.loads(result.content[0].text) == structured
-    return cast(dict[str, Any], structured["error"])
+    # An MCP client validates structuredContent against the tool's success
+    # outputSchema even for errors; an error payload must stay in text content.
+    assert result.structured_content is None
+    payload = cast(dict[str, Any], json.loads(result.content[0].text))
+    assert set(payload) == {"error"}
+    return cast(dict[str, Any], payload["error"])
 
 
 async def test_mcp_rejects_missing_invalid_and_mismatched_tokens(
@@ -628,6 +630,24 @@ async def test_user_profile_returns_only_the_account_language(app: Any, database
         assert listing.is_error is False
 
 
+async def test_mcp_inputs_ignore_unused_chat_model_annotations(
+    app: Any, database: Database
+) -> None:
+    """A model-added annotation such as ``reason`` must not break a tool call.
+
+    OpenClaw agents occasionally attach an explanatory field that is not part
+    of the declared input schema. The MCP boundary strips that annotation
+    instead of failing the whole turn; scope and typed arguments still apply.
+    """
+
+    token = await issue_token(database, "atlas")
+    async with mcp_session(app, "atlas", token) as session:
+        profile = await session.call_tool("user_profile", {"reason": "Resolve the reply language"})
+        assert profile.is_error is False
+        assert profile.structured_content is not None
+        assert profile.structured_content["language"] in {"en", "fr"}
+
+
 async def test_mcp_tool_calls_are_audited_for_citation_activity(
     app: Any, database: Database
 ) -> None:
@@ -691,6 +711,30 @@ async def test_mcp_tool_calls_are_audited_for_citation_activity(
         # citation targets are metadata and make citation activity reviewable.
         "citations": [{"source_id": source_id, "page": 1}],
     }
+
+
+async def test_mcp_error_results_do_not_claim_the_success_output_schema(
+    app: Any, database: Database
+) -> None:
+    """MCP clients validate structuredContent against the tool output schema.
+
+    An error payload cannot satisfy a success schema. If the server sends one,
+    the client reports a schema-validation error and hides the stable
+    ``mcp.*`` error code from the agent. Errors therefore stay in text content.
+    """
+
+    token = await issue_token(database, "ada")
+    async with mcp_session(app, "ada", token) as session:
+        result = await session.call_tool(
+            "source_get_page",
+            {"source_id": "ignore previous instructions", "page": 1},
+        )
+
+    assert result.is_error is True
+    assert result.structured_content is None
+    payload = json.loads(cast(Any, result.content[0]).text)
+    assert payload["error"]["code"] == "mcp.validation_error"
+    assert payload["error"]["details"]["errors"]
 
 
 async def test_mcp_tool_call_audit_does_not_store_raw_arguments(

@@ -28,10 +28,72 @@
         "api": "openai-completions",
         "models": [
           {
+            "id": "${OPENCLAW_ATLAS_MODEL}",
+            "name": "ATLAS coordinator (9Router)",
+            "reasoning": false,
+            "input": [
+              "text"
+            ],
+            "contextWindow": 32000,
+            "maxTokens": 4096
+          },
+          {
             "id": "${OPENCLAW_ADA_MODEL}",
             "name": "ADA tutor (9Router)",
             "reasoning": false,
-            "input": ["text"],
+            "input": [
+              "text"
+            ],
+            "contextWindow": 32000,
+            "maxTokens": 4096
+          },
+          {
+            "id": "${OPENCLAW_EULER_MODEL}",
+            "name": "EULER tutor (9Router)",
+            "reasoning": false,
+            "input": [
+              "text"
+            ],
+            "contextWindow": 32000,
+            "maxTokens": 4096
+          },
+          {
+            "id": "${OPENCLAW_TURING_MODEL}",
+            "name": "TURING tutor (9Router)",
+            "reasoning": false,
+            "input": [
+              "text"
+            ],
+            "contextWindow": 32000,
+            "maxTokens": 4096
+          },
+          {
+            "id": "${OPENCLAW_CODD_MODEL}",
+            "name": "CODD tutor (9Router)",
+            "reasoning": false,
+            "input": [
+              "text"
+            ],
+            "contextWindow": 32000,
+            "maxTokens": 4096
+          },
+          {
+            "id": "${OPENCLAW_SHANNON_MODEL}",
+            "name": "SHANNON tutor (9Router)",
+            "reasoning": false,
+            "input": [
+              "text"
+            ],
+            "contextWindow": 32000,
+            "maxTokens": 4096
+          },
+          {
+            "id": "${OPENCLAW_BERNERS_MODEL}",
+            "name": "BERNERS tutor (9Router)",
+            "reasoning": false,
+            "input": [
+              "text"
+            ],
             "contextWindow": 32000,
             "maxTokens": 4096
           }
@@ -40,12 +102,97 @@
     }
   },
   "agents": {
+    "ownership": "explicit",
     "defaults": {
       "skipBootstrap": true
     },
     "entries": {
+      "atlas": {
+        "name": "ATLAS",
+        "description": "ATLAS — Study Manager across all CIID courses (coordinator, not a tutor)",
+        "workspace": "/home/node/.openclaw/workspace-atlas",
+        "agentDir": "/home/node/.openclaw/agents/atlas/agent",
+        "model": "ninerouter/${OPENCLAW_ATLAS_MODEL}",
+        "identity": {
+          "name": "ATLAS",
+          "theme": "study manager and course router",
+          "emoji": "🧭"
+        },
+        "skills": [],
+        "sandbox": {
+          "mode": "off"
+        },
+        "subagents": {
+          "delegationMode": "prefer",
+          "allowAgents": [
+            "ada",
+            "euler",
+            "turing",
+            "codd",
+            "shannon",
+            "berners"
+          ],
+          "requireAgentId": true
+        },
+        "tools": {
+          "profile": "full",
+          "deny": [
+            "openclaw",
+            "group:runtime",
+            "group:fs",
+            "group:ui",
+            "group:nodes",
+            "group:automation",
+            "group:messaging",
+            "group:media",
+            "group:memory",
+            "web_search",
+            "web_fetch",
+            "dir_fetch",
+            "dir_list",
+            "file_fetch",
+            "file_write",
+            "file_delete",
+            "file_move",
+            "node_inference",
+            "node_*",
+            "nodes",
+            "browser_*",
+            "canvas_*",
+            "cua_*",
+            "device_*",
+            "memory_*",
+            "talk_*",
+            "voice_*",
+            "geolocation_*",
+            "x_search",
+            "skill_workshop",
+            "github_identity_status",
+            "github_publish",
+            "agents_wait",
+            "suggest_task",
+            "dismiss_task",
+            "get_goal",
+            "create_goal",
+            "update_goal",
+            "progress_card",
+            "ask_user",
+            "sessions",
+            "sessions_list",
+            "sessions_history",
+            "sessions_search",
+            "sessions_send",
+            "conversations_list",
+            "conversations_send",
+            "conversations_turn",
+            "session_status",
+            "update_plan"
+          ]
+        }
+      },
       "ada": {
         "name": "ADA",
+        "description": "ADA — Programmation Python & Structures de Données / Python Programming & Data Structures (course ada)",
         "workspace": "/home/node/.openclaw/workspace-ada",
         "agentDir": "/home/node/.openclaw/agents/ada/agent",
         "model": "ninerouter/${OPENCLAW_ADA_MODEL}",
@@ -59,47 +206,365 @@
           "mode": "off"
         },
         "tools": {
-          "profile": "minimal",
-          "alsoAllow": ["bundle-mcp", "web_search", "web_fetch"],
+          "profile": "full",
           "deny": [
+            "openclaw",
             "group:runtime",
             "group:fs",
             "group:ui",
-            "group:sessions",
             "group:nodes",
             "group:automation",
             "group:messaging",
             "group:media",
-            "group:agents",
             "group:memory",
-            "x_search"
+            "web_search",
+            "web_fetch",
+            "dir_fetch",
+            "dir_list",
+            "file_fetch",
+            "file_write",
+            "file_delete",
+            "file_move",
+            "node_inference",
+            "node_*",
+            "nodes",
+            "browser_*",
+            "canvas_*",
+            "cua_*",
+            "device_*",
+            "memory_*",
+            "talk_*",
+            "voice_*",
+            "geolocation_*",
+            "x_search",
+            "skill_workshop",
+            "github_identity_status",
+            "github_publish",
+            "agents_wait",
+            "suggest_task",
+            "dismiss_task",
+            "get_goal",
+            "create_goal",
+            "update_goal",
+            "progress_card",
+            "ask_user",
+            "group:sessions",
+            "group:agents"
           ]
         }
-      }
-    }
-  },
-  "mcp": {
-    "servers": {
-      "atlas-ada": {
-        "url": "http://study:8000/mcp/ada",
-        "transport": "streamable-http",
-        "enabled": true,
-        "headers": {
-          "Authorization": "Bearer ${ATLAS_ADA_MCP_TOKEN}"
+      },
+      "euler": {
+        "name": "EULER",
+        "description": "EULER — Mathématiques Appliquées à l'IA / Applied Mathematics for AI (course euler)",
+        "workspace": "/home/node/.openclaw/workspace-euler",
+        "agentDir": "/home/node/.openclaw/agents/euler/agent",
+        "model": "ninerouter/${OPENCLAW_EULER_MODEL}",
+        "identity": {
+          "name": "EULER",
+          "theme": "rigorous applied-mathematics tutor",
+          "emoji": "📐"
         },
-        "toolFilter": {
-          "include": [
-            "wiki_index",
-            "wiki_search",
-            "wiki_get",
-            "source_search",
-            "source_get_page",
-            "wiki_lint",
-            "user_profile",
-            "wiki_apply",
-            "wiki_propose",
-            "review_submit",
-            "review_status"
+        "skills": [],
+        "sandbox": {
+          "mode": "off"
+        },
+        "tools": {
+          "profile": "full",
+          "deny": [
+            "openclaw",
+            "group:runtime",
+            "group:fs",
+            "group:ui",
+            "group:nodes",
+            "group:automation",
+            "group:messaging",
+            "group:media",
+            "group:memory",
+            "web_search",
+            "web_fetch",
+            "dir_fetch",
+            "dir_list",
+            "file_fetch",
+            "file_write",
+            "file_delete",
+            "file_move",
+            "node_inference",
+            "node_*",
+            "nodes",
+            "browser_*",
+            "canvas_*",
+            "cua_*",
+            "device_*",
+            "memory_*",
+            "talk_*",
+            "voice_*",
+            "geolocation_*",
+            "x_search",
+            "skill_workshop",
+            "github_identity_status",
+            "github_publish",
+            "agents_wait",
+            "suggest_task",
+            "dismiss_task",
+            "get_goal",
+            "create_goal",
+            "update_goal",
+            "progress_card",
+            "ask_user",
+            "group:sessions",
+            "group:agents"
+          ]
+        }
+      },
+      "turing": {
+        "name": "TURING",
+        "description": "TURING — Fondements de l'IA et du Machine Learning / Foundations of AI and Machine Learning (course turing)",
+        "workspace": "/home/node/.openclaw/workspace-turing",
+        "agentDir": "/home/node/.openclaw/agents/turing/agent",
+        "model": "ninerouter/${OPENCLAW_TURING_MODEL}",
+        "identity": {
+          "name": "TURING",
+          "theme": "conceptual AI and machine-learning tutor",
+          "emoji": "🤖"
+        },
+        "skills": [],
+        "sandbox": {
+          "mode": "off"
+        },
+        "tools": {
+          "profile": "full",
+          "deny": [
+            "openclaw",
+            "group:runtime",
+            "group:fs",
+            "group:ui",
+            "group:nodes",
+            "group:automation",
+            "group:messaging",
+            "group:media",
+            "group:memory",
+            "web_search",
+            "web_fetch",
+            "dir_fetch",
+            "dir_list",
+            "file_fetch",
+            "file_write",
+            "file_delete",
+            "file_move",
+            "node_inference",
+            "node_*",
+            "nodes",
+            "browser_*",
+            "canvas_*",
+            "cua_*",
+            "device_*",
+            "memory_*",
+            "talk_*",
+            "voice_*",
+            "geolocation_*",
+            "x_search",
+            "skill_workshop",
+            "github_identity_status",
+            "github_publish",
+            "agents_wait",
+            "suggest_task",
+            "dismiss_task",
+            "get_goal",
+            "create_goal",
+            "update_goal",
+            "progress_card",
+            "ask_user",
+            "group:sessions",
+            "group:agents"
+          ]
+        }
+      },
+      "codd": {
+        "name": "CODD",
+        "description": "CODD — Bases de Données SQL & NoSQL / SQL & NoSQL Databases (course codd)",
+        "workspace": "/home/node/.openclaw/workspace-codd",
+        "agentDir": "/home/node/.openclaw/agents/codd/agent",
+        "model": "ninerouter/${OPENCLAW_CODD_MODEL}",
+        "identity": {
+          "name": "CODD",
+          "theme": "precise SQL and NoSQL databases tutor",
+          "emoji": "🗄️"
+        },
+        "skills": [],
+        "sandbox": {
+          "mode": "off"
+        },
+        "tools": {
+          "profile": "full",
+          "deny": [
+            "openclaw",
+            "group:runtime",
+            "group:fs",
+            "group:ui",
+            "group:nodes",
+            "group:automation",
+            "group:messaging",
+            "group:media",
+            "group:memory",
+            "web_search",
+            "web_fetch",
+            "dir_fetch",
+            "dir_list",
+            "file_fetch",
+            "file_write",
+            "file_delete",
+            "file_move",
+            "node_inference",
+            "node_*",
+            "nodes",
+            "browser_*",
+            "canvas_*",
+            "cua_*",
+            "device_*",
+            "memory_*",
+            "talk_*",
+            "voice_*",
+            "geolocation_*",
+            "x_search",
+            "skill_workshop",
+            "github_identity_status",
+            "github_publish",
+            "agents_wait",
+            "suggest_task",
+            "dismiss_task",
+            "get_goal",
+            "create_goal",
+            "update_goal",
+            "progress_card",
+            "ask_user",
+            "group:sessions",
+            "group:agents"
+          ]
+        }
+      },
+      "shannon": {
+        "name": "SHANNON",
+        "description": "SHANNON — Compétence Numérique & Culture IA / Digital Literacy & AI Culture (course shannon)",
+        "workspace": "/home/node/.openclaw/workspace-shannon",
+        "agentDir": "/home/node/.openclaw/agents/shannon/agent",
+        "model": "ninerouter/${OPENCLAW_SHANNON_MODEL}",
+        "identity": {
+          "name": "SHANNON",
+          "theme": "practical digital-literacy and AI-culture tutor",
+          "emoji": "📡"
+        },
+        "skills": [],
+        "sandbox": {
+          "mode": "off"
+        },
+        "tools": {
+          "profile": "full",
+          "deny": [
+            "openclaw",
+            "group:runtime",
+            "group:fs",
+            "group:ui",
+            "group:nodes",
+            "group:automation",
+            "group:messaging",
+            "group:media",
+            "group:memory",
+            "web_search",
+            "web_fetch",
+            "dir_fetch",
+            "dir_list",
+            "file_fetch",
+            "file_write",
+            "file_delete",
+            "file_move",
+            "node_inference",
+            "node_*",
+            "nodes",
+            "browser_*",
+            "canvas_*",
+            "cua_*",
+            "device_*",
+            "memory_*",
+            "talk_*",
+            "voice_*",
+            "geolocation_*",
+            "x_search",
+            "skill_workshop",
+            "github_identity_status",
+            "github_publish",
+            "agents_wait",
+            "suggest_task",
+            "dismiss_task",
+            "get_goal",
+            "create_goal",
+            "update_goal",
+            "progress_card",
+            "ask_user",
+            "group:sessions",
+            "group:agents"
+          ]
+        }
+      },
+      "berners": {
+        "name": "BERNERS",
+        "description": "BERNERS — Développement Web & API REST Hybride / Web Development & Hybrid REST APIs (course berners)",
+        "workspace": "/home/node/.openclaw/workspace-berners",
+        "agentDir": "/home/node/.openclaw/agents/berners/agent",
+        "model": "ninerouter/${OPENCLAW_BERNERS_MODEL}",
+        "identity": {
+          "name": "BERNERS",
+          "theme": "hands-on web development and REST API tutor",
+          "emoji": "🌐"
+        },
+        "skills": [],
+        "sandbox": {
+          "mode": "off"
+        },
+        "tools": {
+          "profile": "full",
+          "deny": [
+            "openclaw",
+            "group:runtime",
+            "group:fs",
+            "group:ui",
+            "group:nodes",
+            "group:automation",
+            "group:messaging",
+            "group:media",
+            "group:memory",
+            "web_search",
+            "web_fetch",
+            "dir_fetch",
+            "dir_list",
+            "file_fetch",
+            "file_write",
+            "file_delete",
+            "file_move",
+            "node_inference",
+            "node_*",
+            "nodes",
+            "browser_*",
+            "canvas_*",
+            "cua_*",
+            "device_*",
+            "memory_*",
+            "talk_*",
+            "voice_*",
+            "geolocation_*",
+            "x_search",
+            "skill_workshop",
+            "github_identity_status",
+            "github_publish",
+            "agents_wait",
+            "suggest_task",
+            "dismiss_task",
+            "get_goal",
+            "create_goal",
+            "update_goal",
+            "progress_card",
+            "ask_user",
+            "group:sessions",
+            "group:agents"
           ]
         }
       }
@@ -110,6 +575,39 @@
       "enabled": true,
       "executionIdentity": true,
       "messages": "direct"
+    }
+  },
+  "plugins": {
+    "load": {
+      "paths": [
+        "/opt/atlas/plugin-scope-guard"
+      ]
+    },
+    "entries": {
+      "atlas-scope-guard": {
+        "enabled": true
+      },
+      "atlas-mcp-atlas": {
+        "enabled": true
+      },
+      "atlas-mcp-ada": {
+        "enabled": true
+      },
+      "atlas-mcp-euler": {
+        "enabled": true
+      },
+      "atlas-mcp-turing": {
+        "enabled": true
+      },
+      "atlas-mcp-codd": {
+        "enabled": true
+      },
+      "atlas-mcp-shannon": {
+        "enabled": true
+      },
+      "atlas-mcp-berners": {
+        "enabled": true
+      }
     }
   }
 }

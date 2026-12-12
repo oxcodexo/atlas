@@ -1,0 +1,14 @@
+{
+  "id": "atlas-scope-guard",
+  "name": "ATLAS scope guard",
+  "description": "Blocks an agent from writing through another agent's scoped MCP prefix.",
+  "version": "1.0.0",
+  "activation": {
+    "onStartup": true
+  },
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {}
+  }
+}

@@ -2,7 +2,7 @@ SHELL := /bin/bash
 COMPOSE := docker compose
 COMPOSE_DEV := $(COMPOSE) -f compose.yaml -f compose.dev.yaml
 
-.PHONY: init up down logs ps dev dev-migrate migrate test e2e lint typecheck fmt compose-config smoke-ada
+.PHONY: init up down logs ps dev dev-migrate migrate test e2e lint typecheck fmt compose-config smoke-ada smoke-atlas
 
 init:
 	./scripts/init-secrets.sh
@@ -59,6 +59,9 @@ fmt:
 smoke-ada:
 	uv run python scripts/smoke_ada_tutor.py
 	node scripts/smoke_openclaw_control_ui.cjs
+
+smoke-atlas:
+	uv run python scripts/smoke_atlas_delegation.py
 
 compose-config: init
 	$(COMPOSE) config --quiet
