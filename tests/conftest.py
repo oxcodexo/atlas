@@ -67,6 +67,11 @@ class FakeUpstream:
         self.drafting_mode = "ok"
         self.drafting_content: str | None = None
         self.drafting_requests: list[dict[str, Any]] = []
+        self.quiz_status = 200
+        self.quiz_mode = "ok"
+        self.quiz_content: str | None = None
+        self.quiz_contents: list[str] = []
+        self.quiz_requests: list[dict[str, Any]] = []
         self.embedding_mode = "ok"
         self.embedding_dimension = 3
         self.embedding_fn: Callable[[str], list[float]] | None = None
@@ -119,6 +124,8 @@ class FakeUpstream:
                 )
                 if isinstance(schema, dict) and schema.get("name") == "atlas_concept_draft":
                     return self._drafting(body)
+                if isinstance(schema, dict) and schema.get("name") == "atlas_quiz_generation":
+                    return self._quiz(body)
                 if self.json_status >= 400:
                     return self._api_error(self.json_status)
                 return self._json_response()
@@ -256,6 +263,122 @@ class FakeUpstream:
             },
         )
 
+    def _quiz(self, body: dict[str, Any]) -> httpx.Response:
+        self.quiz_requests.append(body)
+        if self.quiz_status >= 400:
+            return self._api_error(self.quiz_status)
+        request = self._quiz_request(body)
+        content = self.quiz_contents.pop(0) if self.quiz_contents else None
+        if content is None and self.quiz_content is not None:
+            content = self.quiz_content
+        if content is None:
+            content = self._quiz_response_for(request)
+        return httpx.Response(
+            200,
+            json={
+                "id": "chatcmpl-quiz",
+                "object": "chat.completion",
+                "model": self.chat_response_model,
+                "choices": [
+                    {
+                        "index": 0,
+                        "message": {"role": "assistant", "content": content},
+                        "finish_reason": "stop",
+                    }
+                ],
+            },
+        )
+
+    @staticmethod
+    def _quiz_request(body: dict[str, Any]) -> dict[str, Any]:
+        messages = body.get("messages")
+        if not isinstance(messages, list) or not messages:
+            return {}
+        content = messages[-1].get("content") if isinstance(messages[-1], dict) else None
+        if not isinstance(content, str) or "{" not in content:
+            return {}
+        try:
+            parsed = json.loads(content[content.index("{") :])
+        except json.JSONDecodeError:
+            return {}
+        return parsed if isinstance(parsed, dict) else {}
+
+    def _quiz_response_for(self, request: dict[str, Any]) -> str:
+        concepts = [str(item) for item in request.get("concept_ids") or [] if str(item)]
+        evidence = [
+            str(item.get("evidence_id"))
+            for item in request.get("evidence") or []
+            if isinstance(item, dict) and item.get("evidence_id")
+        ]
+        mode = (
+            request.get("mode") if request.get("mode") in ("multiple_choice", "numeric") else None
+        )
+        mode = mode or "multiple_choice"
+        difficulty = request.get("difficulty")
+        if difficulty not in ("easy", "medium", "hard"):
+            difficulty = "medium"
+        count = request.get("count")
+        limit = count if isinstance(count, int) and count > 0 else 5
+        evidence_ids = evidence[:1] or []
+        if self.quiz_mode == "invalid_json":
+            return "Ceci n'est pas du JSON."
+        if self.quiz_mode == "invalid_schema":
+            return json.dumps({"title": "Broken quiz", "items": [{"prompt": ""}]})
+        if self.quiz_mode == "uncovered_concept" and concepts:
+            concepts = concepts[:1]
+        items: list[dict[str, Any]] = []
+        for index, concept in enumerate(concepts or ["ada.concept.quiz"]):
+            if index >= limit:
+                break
+            prompt = f"Question {index + 1} about {concept.rsplit('.', 1)[-1]}."
+            if self.quiz_mode == "duplicate_stems":
+                prompt = "A duplicate stem."
+            if mode == "numeric":
+                items.append(
+                    {
+                        "prompt": prompt,
+                        "choices": [],
+                        "answer": "3.14",
+                        "tolerance": 0.01,
+                        "rationale": "The cited source gives the value.",
+                        "difficulty": difficulty,
+                        "concept_ids": [concept],
+                        "evidence_ids": evidence_ids,
+                    }
+                )
+                continue
+            choices = [
+                {"id": "A", "text": "A recursive call"},
+                {"id": "B", "text": "A base case"},
+            ]
+            answer = "A" if self.quiz_mode != "bad_answer_key" else "Z"
+            items.append(
+                {
+                    "prompt": prompt,
+                    "choices": choices,
+                    "answer": answer,
+                    "tolerance": 0,
+                    "rationale": "The cited source defines the concept.",
+                    "difficulty": difficulty,
+                    "concept_ids": [concept],
+                    "evidence_ids": [] if self.quiz_mode == "missing_citation" else evidence_ids,
+                }
+            )
+        if not items:
+            items.append(
+                {
+                    "prompt": "Question.",
+                    "choices": [{"id": "A", "text": "One"}, {"id": "B", "text": "Two"}],
+                    "answer": "A",
+                    "tolerance": 0,
+                    "rationale": "Because.",
+                    "difficulty": difficulty,
+                    "concept_ids": concepts or ["ada.concept.quiz"],
+                    "evidence_ids": evidence_ids,
+                }
+            )
+        return json.dumps({"title": "Practice quiz", "items": items}, ensure_ascii=False)
+
     def _embedding(self, body: dict[str, Any]) -> httpx.Response:
         raw = body.get("input", [])
         inputs = [raw] if isinstance(raw, str) else [str(item) for item in raw]
@@ -334,8 +457,8 @@ async def clean_database(postgres_url: str, settings: Settings) -> AsyncIterator
                 "TRUNCATE TABLE users, auth_sessions, login_attempts, jobs, "
                 "worker_heartbeats, doctor_runs, system_config, chunks, source_pages, "
                 "sources, wiki_links, wiki_evidence, wiki_pages, embedding_cache, "
-                "chunk_embeddings, wiki_page_embeddings, review_items, audit_log, "
-                "mcp_tokens RESTART IDENTITY CASCADE"
+                "chunk_embeddings, wiki_page_embeddings, review_items, quiz_items, "
+                "quizzes, audit_log, mcp_tokens RESTART IDENTITY CASCADE"
             )
         )
     await engine.dispose()

@@ -1,0 +1,1423 @@
+"""Evidence-grounded quiz generation and validation.
+
+The model receives a bounded set of approved wiki evidence records and returns
+multiple-choice or numeric items that cite those records. Every item is
+validated before it is stored: the schema, answer key, citations, prompt
+uniqueness, and concept coverage must all hold. Invalid output is retried at
+most twice. Valid practice items auto-approve with an AI-generated badge;
+exam-critical items enter the human review queue.
+
+A router or validation failure keeps the quiz draft, its request, and the raw
+model attempts so the student can see what happened and retry.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import math
+import re
+import uuid
+from dataclasses import dataclass
+from typing import Any
+
+import httpx
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from atlas.config import Settings
+from atlas.drafting import LANGUAGE_NAMES, resolve_request_language
+from atlas.evidence import EvidenceRecord, EvidenceResolver, ResolvedEvidence
+from atlas.language import LanguageSource, UserLanguage
+from atlas.models import AuditLog, Quiz, QuizItem, WikiEvidence, WikiPage, utcnow
+from atlas.review import ReviewService
+from atlas.sensitivity import may_leave_machine
+from atlas.wiki import (
+    OFFICIAL_SOURCE_KINDS,
+    PAGE_ID_RE,
+    WikiError,
+    isoformat,
+    json_safe,
+    slugify,
+)
+
+logger = logging.getLogger("atlas.quizzes")
+
+QUIZ_MODES = ("multiple_choice", "numeric")
+QUIZ_DIFFICULTIES = ("easy", "medium", "hard")
+QUIZ_STATUSES = ("generating", "approved", "pending_review", "failed")
+QUIZ_ITEM_STATUSES = ("approved", "pending_review", "rejected")
+QUIZ_MAX_ATTEMPTS = 3
+QUIZ_SCHEMA_NAME = "atlas_quiz_generation"
+QUIZ_TITLE_MAX = 300
+QUIZ_PROMPT_MAX = 2000
+QUIZ_MAX_CANDIDATE_PAGES = 50
+MAX_EVIDENCE_PER_WIKI_PAGE = 2
+
+QUIZ_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["title", "items"],
+    "properties": {
+        "title": {"type": "string"},
+        "items": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": [
+                    "prompt",
+                    "choices",
+                    "answer",
+                    "tolerance",
+                    "rationale",
+                    "difficulty",
+                    "concept_ids",
+                    "evidence_ids",
+                ],
+                "properties": {
+                    "prompt": {"type": "string"},
+                    "choices": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "additionalProperties": False,
+                            "required": ["id", "text"],
+                            "properties": {
+                                "id": {"type": "string"},
+                                "text": {"type": "string"},
+                            },
+                        },
+                    },
+                    "answer": {"type": "string"},
+                    "tolerance": {"type": "number"},
+                    "rationale": {"type": "string"},
+                    "difficulty": {"type": "string", "enum": list(QUIZ_DIFFICULTIES)},
+                    "concept_ids": {
+                        "type": "array",
+                        "minItems": 1,
+                        "items": {"type": "string"},
+                    },
+                    "evidence_ids": {
+                        "type": "array",
+                        "minItems": 1,
+                        "items": {"type": "string"},
+                    },
+                },
+            },
+        },
+    },
+}
+
+SYSTEM_PROMPT = (
+    "You write ATLAS practice quiz items from approved course wiki pages and "
+    "their evidence. Use only the supplied evidence. Every item must cite at "
+    "least one evidence_id. Never invent facts, sources, page numbers, quotes, "
+    "choices, or answer values. Cover every requested concept and use the exact "
+    "concept_ids supplied. Write the quiz title, prompts, choices, and rationales "
+    "in the requested language. Preserve source-language technical terms, names, "
+    "acronyms, code identifiers, and quoted evidence exactly as they appear. "
+    "Return only the strict JSON object requested by the schema."
+)
+
+
+class QuizError(WikiError):
+    """Stable quiz-domain error translated by the API layer."""
+
+
+@dataclass(frozen=True)
+class QuizEvidence:
+    evidence_id: str
+    wiki_page_id: str
+    wiki_title: str
+    resolved: ResolvedEvidence
+
+    def as_prompt_dict(self) -> dict[str, Any]:
+        source = self.resolved.source
+        return {
+            "evidence_id": self.evidence_id,
+            "wiki_page_id": self.wiki_page_id,
+            "wiki_title": self.wiki_title,
+            "source_title": source.title if source is not None else "",
+            "source_kind": source.kind if source is not None else "",
+            "page": self.resolved.page,
+            "quote": self.resolved.quote,
+        }
+
+    def as_citation(self) -> dict[str, Any]:
+        return {
+            "source_id": self.resolved.source_id,
+            "page": self.resolved.page,
+            "quote": self.resolved.quote,
+            "bbox": self.resolved.bbox,
+        }
+
+
+@dataclass(frozen=True)
+class ValidatedItem:
+    prompt: str
+    choices: list[dict[str, str]]
+    answer_key: dict[str, Any]
+    rationale: str
+    difficulty: str
+    concept_ids: list[str]
+    citations: list[dict[str, Any]]
+
+
+@dataclass(frozen=True)
+class GeneratedQuiz:
+    quiz: dict[str, Any]
+    review_items: list[dict[str, Any]]
+    language: UserLanguage
+    language_source: LanguageSource
+
+
+class _QuizValidation(Exception):
+    """Internal retry signal carrying the validation issues for feedback."""
+
+    def __init__(self, issues: list[dict[str, Any]]) -> None:
+        self.issues = issues
+        super().__init__("quiz validation failed")
+
+
+def _issue(code: str, message: str, **details: Any) -> dict[str, Any]:
+    return {"code": code, "message": message, "details": details}
+
+
+def _clean_text(value: object, limit: int) -> str | None:
+    if not isinstance(value, str):
+        return None
+    clean = " ".join(value.split())
+    if not clean or len(clean) > limit:
+        return None
+    return clean
+
+
+def _normalize_stem(value: str) -> str:
+    return re.sub(r"[\W_]+", " ", value.casefold()).strip()
+
+
+def _origin(evidence: list[QuizEvidence]) -> str:
+    origins = {
+        "external"
+        if item.resolved.source is not None and item.resolved.source.kind == "external"
+        else "official"
+        for item in evidence
+    }
+    if len(origins) > 1:
+        return "mixed"
+    return next(iter(origins), "ai")
+
+
+class QuizService:
+    """Generate, validate, persist, list, and read practice quizzes."""
+
+    def __init__(
+        self,
+        settings: Settings,
+        review: ReviewService,
+        *,
+        http_transport: httpx.AsyncBaseTransport | None = None,
+    ) -> None:
+        self.settings = settings
+        self.review = review
+        self.http_transport = http_transport
+
+    async def generate(
+        self,
+        session: AsyncSession,
+        *,
+        actor: str,
+        course: str,
+        concept_ids: list[str],
+        mode: str = "multiple_choice",
+        count: int = 5,
+        difficulty: str | None = None,
+        requested_language: UserLanguage | None,
+        ui_language: UserLanguage,
+        exam_critical: bool = False,
+    ) -> GeneratedQuiz:
+        if mode not in QUIZ_MODES:
+            raise QuizError(
+                "quiz.invalid_mode",
+                "The quiz mode is not supported.",
+                status_code=422,
+                details={"mode": mode, "supported": list(QUIZ_MODES)},
+            )
+        if difficulty is not None and difficulty not in QUIZ_DIFFICULTIES:
+            raise QuizError(
+                "quiz.invalid_difficulty",
+                "The quiz difficulty is not supported.",
+                status_code=422,
+                details={"difficulty": difficulty, "supported": list(QUIZ_DIFFICULTIES)},
+            )
+
+        concepts = self._normalize_concepts(course, concept_ids)
+        language, language_source = resolve_request_language(
+            " ".join(concept_ids),
+            requested_language,
+            ui_language,
+        )
+        requested_at = isoformat(utcnow())
+        quiz = Quiz(
+            course=course,
+            title=f"{course.upper()} practice quiz",
+            mode=mode,
+            status="generating",
+            tier="exam-critical" if exam_critical else "normal",
+            difficulty=difficulty or "mixed",
+            language=language,
+            language_source=language_source,
+            ai_generated=True,
+            origin="official",
+            concept_ids=concepts,
+            created_by=actor,
+            provenance=json_safe(
+                {
+                    "model": self.settings.chat_model,
+                    "requested_at": requested_at,
+                    "mode": mode,
+                    "requested_count": count,
+                    "requested_difficulty": difficulty,
+                    "language": language,
+                    "language_source": language_source,
+                    "status": "generating",
+                }
+            ),
+        )
+        session.add(quiz)
+        await session.commit()
+
+        evidence = await self._retrieve_evidence(
+            session,
+            course,
+            concepts,
+            require_official=exam_critical,
+        )
+        if not evidence:
+            error = QuizError(
+                "quiz.evidence_unavailable",
+                "No approved wiki evidence is available for that course concept set.",
+                status_code=409,
+                details={
+                    "course": course,
+                    "concept_ids": concepts,
+                    "requires_official": exam_critical,
+                },
+            )
+            await self._save_failure(
+                session,
+                quiz,
+                actor=actor,
+                code=error.code,
+                message=error.message,
+                attempts=0,
+                validation_issues=[],
+                raw_attempts=[],
+            )
+            error.details = {
+                **error.details,
+                "quiz_id": str(quiz.id),
+                "draft_saved": True,
+                "retryable": True,
+            }
+            raise error
+
+        evidence_by_id = {f"E{index}": item for index, item in enumerate(evidence, start=1)}
+        validation_issues: list[dict[str, Any]] = []
+        raw_attempts: list[dict[str, Any]] = []
+        for attempt in range(1, QUIZ_MAX_ATTEMPTS + 1):
+            try:
+                content = await self._generate(
+                    course=course,
+                    concepts=concepts,
+                    mode=mode,
+                    count=count,
+                    difficulty=difficulty,
+                    language=language,
+                    evidence_by_id=evidence_by_id,
+                    feedback=validation_issues if attempt > 1 else [],
+                )
+            except QuizError as exc:
+                await self._save_failure(
+                    session,
+                    quiz,
+                    actor=actor,
+                    code=exc.code,
+                    message=exc.message,
+                    attempts=attempt,
+                    validation_issues=validation_issues,
+                    raw_attempts=raw_attempts,
+                )
+                exc.details = {
+                    **exc.details,
+                    "quiz_id": str(quiz.id),
+                    "draft_saved": True,
+                    "retryable": True,
+                    "attempts": attempt,
+                }
+                raise
+
+            raw_attempts.append({"attempt": attempt, "content": content})
+            try:
+                title, items = self._parse_and_validate(
+                    content,
+                    course=course,
+                    evidence_by_id=evidence_by_id,
+                    concepts=concepts,
+                    mode=mode,
+                    count=count,
+                )
+            except _QuizValidation as exc:
+                validation_issues = exc.issues
+                logger.info(
+                    "quiz validation rejected attempt=%s course=%s issues=%s",
+                    attempt,
+                    course,
+                    [issue["code"] for issue in exc.issues],
+                )
+                continue
+
+            return await self._persist_success(
+                session,
+                quiz,
+                actor=actor,
+                title=title,
+                items=items,
+                mode=mode,
+                evidence_by_id=evidence_by_id,
+                attempts=attempt,
+                exam_critical=exam_critical,
+                language=language,
+                language_source=language_source,
+            )
+
+        error = QuizError(
+            "quiz.validation_failed",
+            "The model did not return a valid, grounded quiz after "
+            f"{QUIZ_MAX_ATTEMPTS} attempts. The request and raw model output were saved.",
+            status_code=422,
+            details={
+                "quiz_id": str(quiz.id),
+                "draft_saved": True,
+                "retryable": True,
+                "attempts": QUIZ_MAX_ATTEMPTS,
+                "validation_errors": validation_issues,
+            },
+        )
+        await self._save_failure(
+            session,
+            quiz,
+            actor=actor,
+            code=error.code,
+            message=error.message,
+            attempts=QUIZ_MAX_ATTEMPTS,
+            validation_issues=validation_issues,
+            raw_attempts=raw_attempts,
+        )
+        raise error
+
+    async def list_quizzes(
+        self,
+        session: AsyncSession,
+        *,
+        course: str | None = None,
+        status: str | None = None,
+        limit: int = 50,
+    ) -> list[dict[str, Any]]:
+        counts = (
+            select(QuizItem.quiz_id, func.count(QuizItem.id).label("item_count"))
+            .group_by(QuizItem.quiz_id)
+            .subquery()
+        )
+        statement = (
+            select(Quiz, func.coalesce(counts.c.item_count, 0))
+            .outerjoin(counts, counts.c.quiz_id == Quiz.id)
+            .order_by(Quiz.created_at.desc(), Quiz.id)
+            .limit(limit)
+        )
+        if course is not None:
+            statement = statement.where(Quiz.course == course)
+        if status is not None:
+            statement = statement.where(Quiz.status == status)
+        rows = (await session.execute(statement)).all()
+        return [self._summary(quiz, int(count)) for quiz, count in rows]
+
+    async def get_quiz(
+        self,
+        session: AsyncSession,
+        quiz_id: uuid.UUID,
+    ) -> dict[str, Any]:
+        quiz = await session.get(Quiz, quiz_id)
+        if quiz is None:
+            raise QuizError(
+                "quiz.not_found",
+                "The quiz was not found.",
+                status_code=404,
+                details={"quiz_id": str(quiz_id)},
+            )
+        return await self._detail(session, quiz)
+
+    async def _persist_success(
+        self,
+        session: AsyncSession,
+        quiz: Quiz,
+        *,
+        actor: str,
+        title: str,
+        items: list[ValidatedItem],
+        mode: str,
+        evidence_by_id: dict[str, QuizEvidence],
+        attempts: int,
+        exam_critical: bool,
+        language: UserLanguage,
+        language_source: LanguageSource,
+    ) -> GeneratedQuiz:
+        used_ids = list(
+            dict.fromkeys(
+                evidence_id
+                for item in items
+                for citation in item.citations
+                for evidence_id, evidence in evidence_by_id.items()
+                if evidence.as_citation() == citation
+            )
+        )
+        used = [evidence_by_id[evidence_id] for evidence_id in used_ids]
+        status = "pending_review" if exam_critical else "approved"
+        now = utcnow()
+        quiz.title = title
+        quiz.status = status
+        quiz.origin = _origin(used)
+        quiz.error = None
+        quiz.updated_at = now
+        quiz.provenance = json_safe(
+            {
+                **dict(quiz.provenance or {}),
+                "status": status,
+                "generated_at": isoformat(now),
+                "attempts": attempts,
+                "evidence_count": len(used),
+                "used_evidence_ids": used_ids,
+                "wiki_page_ids": list(dict.fromkeys(item.wiki_page_id for item in used)),
+                "model": self.settings.chat_model,
+                "language": language,
+                "language_source": language_source,
+            }
+        )
+
+        rows: list[QuizItem] = []
+        for position, item in enumerate(items, start=1):
+            row = QuizItem(
+                quiz_id=quiz.id,
+                position=position,
+                mode=mode,
+                prompt=item.prompt,
+                choices=item.choices,
+                answer_key=item.answer_key,
+                rationale=item.rationale,
+                difficulty=item.difficulty,
+                concept_ids=item.concept_ids,
+                citations=item.citations,
+                status=status,
+                ai_generated=True,
+            )
+            session.add(row)
+            rows.append(row)
+        await session.flush()
+
+        review_items: list[dict[str, Any]] = []
+        if exam_critical:
+            for row in rows:
+                resolved_citations: list[dict[str, Any]] = []
+                for citation in row.citations or []:
+                    for evidence in evidence_by_id.values():
+                        if evidence.as_citation() == citation:
+                            resolved_citations.append(evidence.resolved.as_dict())
+                            break
+                review_items.append(
+                    await self.review.submit(
+                        session,
+                        actor=actor,
+                        kind="quiz_item",
+                        target_id=str(row.id),
+                        tier="exam-critical",
+                        title=f"{title} — {row.position}"[:QUIZ_TITLE_MAX],
+                        course=quiz.course,
+                        reason=(
+                            "Exam-critical generated quiz item requires human review "
+                            "before it can be used."
+                        ),
+                        proposal={
+                            "quiz_id": str(quiz.id),
+                            "prompt": row.prompt,
+                            "choices": row.choices,
+                            "answer_key": row.answer_key,
+                            "rationale": row.rationale,
+                            "difficulty": row.difficulty,
+                            "concept_ids": row.concept_ids,
+                            "citations": resolved_citations,
+                        },
+                    )
+                )
+
+        session.add(
+            AuditLog(
+                actor=actor,
+                action="quiz.generate",
+                target_type="quiz",
+                target_id=str(quiz.id),
+                details=json_safe(
+                    {
+                        "course": quiz.course,
+                        "mode": mode,
+                        "status": status,
+                        "tier": quiz.tier,
+                        "attempts": attempts,
+                        "evidence_count": len(used),
+                        "review_items": len(review_items),
+                    }
+                ),
+            )
+        )
+        await session.commit()
+        detail = await self._detail(session, quiz)
+        return GeneratedQuiz(
+            quiz=detail,
+            review_items=review_items,
+            language=language,
+            language_source=language_source,
+        )
+
+    async def _save_failure(
+        self,
+        session: AsyncSession,
+        quiz: Quiz,
+        *,
+        actor: str,
+        code: str,
+        message: str,
+        attempts: int,
+        validation_issues: list[dict[str, Any]],
+        raw_attempts: list[dict[str, Any]],
+    ) -> None:
+        now = utcnow()
+        quiz.status = "failed"
+        quiz.updated_at = now
+        quiz.error = json_safe(
+            {
+                "code": code,
+                "message": message,
+                "attempts": attempts,
+                "validation_errors": validation_issues,
+                "raw_attempts": raw_attempts,
+                "failed_at": isoformat(now),
+            }
+        )
+        quiz.provenance = json_safe(
+            {
+                **dict(quiz.provenance or {}),
+                "status": "failed",
+                "failed_at": isoformat(now),
+                "attempts": attempts,
+                "error_code": code,
+            }
+        )
+        session.add(
+            AuditLog(
+                actor=actor,
+                action="quiz.generate",
+                target_type="quiz",
+                target_id=str(quiz.id),
+                details=json_safe(
+                    {
+                        "course": quiz.course,
+                        "status": "failed",
+                        "error_code": code,
+                        "attempts": attempts,
+                    }
+                ),
+            )
+        )
+        await session.commit()
+
+    def _normalize_concepts(self, course: str, concept_ids: list[str]) -> list[str]:
+        normalized: list[str] = []
+        for raw in concept_ids:
+            term = " ".join(str(raw).split()).strip()
+            if not term:
+                continue
+            canonical = term.lower()
+            match = PAGE_ID_RE.fullmatch(canonical)
+            if match is not None:
+                if match.group("course") != course:
+                    raise QuizError(
+                        "quiz.invalid_concept_course",
+                        "Every concept must belong to the requested course.",
+                        status_code=422,
+                        details={"course": course, "concept_id": term},
+                    )
+                normalized.append(canonical)
+            else:
+                normalized.append(f"{course}.concept.{slugify(term)}")
+        if not normalized:
+            raise QuizError(
+                "quiz.concepts_required",
+                "At least one concept is required to generate a quiz.",
+                status_code=422,
+            )
+        return list(dict.fromkeys(normalized))
+
+    async def _retrieve_evidence(
+        self,
+        session: AsyncSession,
+        course: str,
+        concepts: list[str],
+        *,
+        require_official: bool,
+    ) -> list[QuizEvidence]:
+        pages = list(
+            await session.scalars(
+                select(WikiPage)
+                .where(
+                    WikiPage.course == course,
+                    WikiPage.status == "approved",
+                )
+                .order_by(WikiPage.updated_at.desc(), WikiPage.id)
+                .limit(QUIZ_MAX_CANDIDATE_PAGES)
+            )
+        )
+        concept_set = set(concepts)
+        terms = {concept.rsplit(".", 1)[-1].replace("-", " ").casefold() for concept in concepts}
+
+        def relevance(page: WikiPage) -> int:
+            page_concepts = {str(item) for item in (page.frontmatter or {}).get("concepts") or []}
+            if page.id in concept_set:
+                return 3
+            if page_concepts & concept_set:
+                return 2
+            text = f"{page.title} {page.body}".casefold()
+            if any(term and term in text for term in terms):
+                return 1
+            return 0
+
+        ordered = sorted(
+            pages,
+            key=lambda page: (-relevance(page), -page.updated_at.timestamp(), page.id),
+        )
+        resolver = EvidenceResolver(session, public_base_url=self.settings.public_base_url)
+        evidence: list[QuizEvidence] = []
+        seen: set[tuple[str, int | None, str]] = set()
+        for page in ordered:
+            rows = list(
+                await session.scalars(
+                    select(WikiEvidence)
+                    .where(WikiEvidence.page_id == page.id)
+                    .order_by(WikiEvidence.position)
+                )
+            )
+            accepted = 0
+            for row in rows:
+                item = await resolver.resolve(
+                    EvidenceRecord(
+                        source_id=row.source_ref,
+                        page=row.page_number,
+                        quote=row.quote,
+                        bbox=[float(value) for value in row.bbox],
+                    )
+                )
+                if (
+                    not item.resolved
+                    or item.issues
+                    or item.page is None
+                    or item.source is None
+                    or not item.quote.strip()
+                    or item.source.status != "ready"
+                    or not may_leave_machine(item.source.sensitivity)
+                    or (require_official and item.source.kind not in OFFICIAL_SOURCE_KINDS)
+                ):
+                    continue
+                key = (item.source_id, item.page, " ".join(item.quote.split()))
+                if key in seen:
+                    continue
+                seen.add(key)
+                evidence.append(
+                    QuizEvidence(
+                        evidence_id=f"E{len(evidence) + 1}",
+                        wiki_page_id=page.id,
+                        wiki_title=page.title,
+                        resolved=item,
+                    )
+                )
+                accepted += 1
+                if (
+                    len(evidence) >= self.settings.quiz_max_evidence
+                    or accepted >= MAX_EVIDENCE_PER_WIKI_PAGE
+                ):
+                    break
+            if len(evidence) >= self.settings.quiz_max_evidence:
+                break
+        return evidence
+
+    async def _generate(
+        self,
+        *,
+        course: str,
+        concepts: list[str],
+        mode: str,
+        count: int,
+        difficulty: str | None,
+        language: UserLanguage,
+        evidence_by_id: dict[str, QuizEvidence],
+        feedback: list[dict[str, Any]],
+    ) -> str:
+        shape = (
+            "multiple-choice items, each with two to four choices whose ids are "
+            "stable labels such as A, B, C. Set answer to the correct choice id. "
+            "Keep choices non-empty."
+            if mode == "multiple_choice"
+            else "numeric items. Set choices to an empty array, answer to the exact "
+            "numeric value as a decimal string, and tolerance to the accepted "
+            "absolute error (zero or greater)."
+        )
+        user_payload: dict[str, Any] = {
+            "course": course,
+            "concept_ids": concepts,
+            "mode": mode,
+            "count": count,
+            "difficulty": difficulty or "mixed",
+            "language": language,
+            "language_name": LANGUAGE_NAMES[language],
+            "evidence": [item.as_prompt_dict() for item in evidence_by_id.values()],
+        }
+        instruction = (
+            "Write up to "
+            f"{count} practice quiz items for this course concept set. Return {shape} "
+            f"Write the title, prompts, choices, and rationales in "
+            f"{LANGUAGE_NAMES[language]}. Each item must cover at least one requested "
+            "concept and cite at least one evidence_id. Keep quoted evidence and "
+            "technical terms in their original language."
+        )
+        if feedback:
+            instruction += (
+                " Your previous output was rejected by validation: "
+                + "; ".join(f"{issue.get('code')} {issue.get('details', {})}" for issue in feedback)
+                + ". Fix every issue and return complete strict JSON."
+            )
+        payload = {
+            "model": self.settings.chat_model,
+            "messages": [
+                {"role": "system", "content": SYSTEM_PROMPT},
+                {
+                    "role": "user",
+                    "content": instruction
+                    + "\n\n"
+                    + json.dumps(user_payload, ensure_ascii=False, sort_keys=True),
+                },
+            ],
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": {
+                    "name": QUIZ_SCHEMA_NAME,
+                    "strict": True,
+                    "schema": QUIZ_SCHEMA,
+                },
+            },
+            "temperature": 0.2,
+            "max_tokens": 4096,
+        }
+        headers: dict[str, str] = {}
+        if self.settings.router_api_key is not None:
+            headers["Authorization"] = f"Bearer {self.settings.router_api_key.get_secret_value()}"
+        try:
+            async with httpx.AsyncClient(
+                timeout=self.settings.quiz_generation_timeout_seconds,
+                transport=self.http_transport,
+            ) as client:
+                response = await client.post(
+                    f"{self.settings.router_url}/chat/completions",
+                    json=payload,
+                    headers=headers,
+                )
+        except httpx.TimeoutException as exc:
+            raise QuizError(
+                "quiz.router_timeout",
+                "9Router did not answer the quiz request within "
+                f"{self.settings.quiz_generation_timeout_seconds:g} s. The quiz request "
+                "was saved; retry when the router is responsive.",
+                status_code=502,
+                details={"timeout_seconds": self.settings.quiz_generation_timeout_seconds},
+            ) from exc
+        except httpx.HTTPError as exc:
+            raise QuizError(
+                "quiz.router_unreachable",
+                f"9Router is unreachable at {self.settings.router_url}. The quiz request "
+                "was saved; retry when the router is available.",
+                status_code=502,
+                details={"router_url": self.settings.router_url},
+            ) from exc
+
+        if response.status_code in {401, 403}:
+            raise QuizError(
+                "quiz.router_auth_failed",
+                f"9Router rejected the API key (HTTP {response.status_code}). Check "
+                "ATLAS_ROUTER_API_KEY, then recreate the study service.",
+                status_code=502,
+                details={"http_status": response.status_code},
+            )
+        if response.status_code >= 400:
+            raise QuizError(
+                "quiz.router_error",
+                f"The quiz generation call failed (HTTP {response.status_code}). The quiz "
+                "request was saved; retry when the router is healthy.",
+                status_code=502,
+                details={
+                    "http_status": response.status_code,
+                    "technical_detail": self._error_detail(response),
+                },
+            )
+
+        try:
+            body = response.json()
+        except ValueError:
+            return ""
+        choices = body.get("choices") if isinstance(body, dict) else None
+        if not isinstance(choices, list) or not choices:
+            return ""
+        message = choices[0].get("message") if isinstance(choices[0], dict) else None
+        content = message.get("content") if isinstance(message, dict) else None
+        return content if isinstance(content, str) else ""
+
+    def _parse_and_validate(
+        self,
+        content: str,
+        *,
+        course: str,
+        evidence_by_id: dict[str, QuizEvidence],
+        concepts: list[str],
+        mode: str,
+        count: int,
+    ) -> tuple[str, list[ValidatedItem]]:
+        try:
+            parsed = json.loads(content)
+        except json.JSONDecodeError as exc:
+            raise _QuizValidation(
+                [
+                    _issue(
+                        "quiz.validation.invalid_json",
+                        "The model response was not valid JSON.",
+                        error=str(exc),
+                    )
+                ]
+            ) from exc
+        if not isinstance(parsed, dict):
+            raise _QuizValidation(
+                [
+                    _issue(
+                        "quiz.validation.invalid_schema",
+                        "The model response was not a JSON object.",
+                    )
+                ]
+            )
+
+        issues: list[dict[str, Any]] = []
+        title = _clean_text(parsed.get("title"), QUIZ_TITLE_MAX)
+        if title is None:
+            issues.append(
+                _issue(
+                    "quiz.validation.invalid_schema",
+                    "The quiz title must be a non-empty string.",
+                    field="title",
+                )
+            )
+            title = "Practice quiz"
+
+        raw_items = parsed.get("items")
+        if not isinstance(raw_items, list) or not raw_items:
+            raise _QuizValidation(
+                [
+                    *issues,
+                    _issue(
+                        "quiz.validation.invalid_schema",
+                        "The quiz must contain at least one item.",
+                        field="items",
+                    ),
+                ]
+            )
+        if len(raw_items) > count:
+            issues.append(
+                _issue(
+                    "quiz.validation.invalid_schema",
+                    "The model returned more items than requested.",
+                    requested=count,
+                    returned=len(raw_items),
+                )
+            )
+
+        validated: list[ValidatedItem] = []
+        for index, raw in enumerate(raw_items):
+            item_issues = len(issues)
+            if not isinstance(raw, dict):
+                issues.append(
+                    _issue(
+                        "quiz.validation.invalid_schema",
+                        "A quiz item was not an object.",
+                        item=index,
+                    )
+                )
+                continue
+
+            prompt = _clean_text(raw.get("prompt"), QUIZ_PROMPT_MAX)
+            if prompt is None:
+                issues.append(
+                    _issue(
+                        "quiz.validation.invalid_schema",
+                        "A quiz item has no usable prompt.",
+                        item=index,
+                        field="prompt",
+                    )
+                )
+
+            choices, choice_ids = self._validate_choices(
+                raw.get("choices"),
+                mode=mode,
+                item=index,
+                issues=issues,
+            )
+            answer_key = self._validate_answer(
+                raw,
+                mode=mode,
+                choice_ids=choice_ids,
+                item=index,
+                issues=issues,
+            )
+            rationale = _clean_text(raw.get("rationale"), 4000)
+            if rationale is None:
+                issues.append(
+                    _issue(
+                        "quiz.validation.invalid_schema",
+                        "A quiz item has no usable rationale.",
+                        item=index,
+                        field="rationale",
+                    )
+                )
+            difficulty = raw.get("difficulty")
+            if difficulty not in QUIZ_DIFFICULTIES:
+                issues.append(
+                    _issue(
+                        "quiz.validation.invalid_schema",
+                        "A quiz item has an unsupported difficulty.",
+                        item=index,
+                        field="difficulty",
+                    )
+                )
+
+            item_concepts = self._validate_concepts(
+                raw.get("concept_ids"),
+                course=course,
+                requested=concepts,
+                item=index,
+                issues=issues,
+            )
+            citations = self._validate_citations(
+                raw.get("evidence_ids"),
+                evidence_by_id=evidence_by_id,
+                item=index,
+                issues=issues,
+            )
+
+            if len(issues) > item_issues or prompt is None or rationale is None:
+                continue
+            if answer_key is None or difficulty not in QUIZ_DIFFICULTIES:
+                continue
+            validated.append(
+                ValidatedItem(
+                    prompt=prompt,
+                    choices=choices,
+                    answer_key=answer_key,
+                    rationale=rationale,
+                    difficulty=str(difficulty),
+                    concept_ids=item_concepts,
+                    citations=citations,
+                )
+            )
+
+        normalized_stems: dict[str, int] = {}
+        for index, item in enumerate(validated):
+            stem = _normalize_stem(item.prompt)
+            if stem in normalized_stems:
+                issues.append(
+                    _issue(
+                        "quiz.validation.duplicate_stem",
+                        "Two generated items use the same prompt.",
+                        item=index,
+                        duplicate_of=normalized_stems[stem],
+                    )
+                )
+            else:
+                normalized_stems[stem] = index
+
+        covered = {concept for item in validated for concept in item.concept_ids}
+        missing = [concept for concept in concepts if concept not in covered]
+        if missing:
+            issues.append(
+                _issue(
+                    "quiz.validation.uncovered_concept",
+                    "The generated items do not cover every requested concept.",
+                    concept_ids=missing,
+                )
+            )
+
+        if not validated:
+            issues.append(
+                _issue(
+                    "quiz.validation.invalid_schema",
+                    "No usable quiz item survived validation.",
+                )
+            )
+        if issues:
+            raise _QuizValidation(issues)
+        return title, validated
+
+    def _validate_choices(
+        self,
+        raw: object,
+        *,
+        mode: str,
+        item: int,
+        issues: list[dict[str, Any]],
+    ) -> tuple[list[dict[str, str]], list[str]]:
+        if not isinstance(raw, list):
+            issues.append(
+                _issue(
+                    "quiz.validation.invalid_schema",
+                    "A quiz item has no choices array.",
+                    item=item,
+                    field="choices",
+                )
+            )
+            return [], []
+        if mode == "numeric" and raw:
+            issues.append(
+                _issue(
+                    "quiz.validation.inconsistent_answer_key",
+                    "A numeric item must not include choices.",
+                    item=item,
+                )
+            )
+        choices: list[dict[str, str]] = []
+        ids: list[str] = []
+        for choice in raw:
+            if not isinstance(choice, dict):
+                issues.append(
+                    _issue(
+                        "quiz.validation.invalid_schema",
+                        "A quiz choice was not an object.",
+                        item=item,
+                    )
+                )
+                continue
+            choice_id = _clean_text(choice.get("id"), 16)
+            text = _clean_text(choice.get("text"), 500)
+            if choice_id is None or text is None:
+                issues.append(
+                    _issue(
+                        "quiz.validation.invalid_schema",
+                        "A quiz choice needs a short id and a non-empty text.",
+                        item=item,
+                    )
+                )
+                continue
+            choices.append({"id": choice_id, "text": text})
+            ids.append(choice_id)
+        if len(set(ids)) != len(ids):
+            issues.append(
+                _issue(
+                    "quiz.validation.invalid_schema",
+                    "A quiz item has duplicate choice ids.",
+                    item=item,
+                )
+            )
+        if mode == "multiple_choice" and len(choices) < 2:
+            issues.append(
+                _issue(
+                    "quiz.validation.invalid_schema",
+                    "A multiple-choice item needs at least two choices.",
+                    item=item,
+                )
+            )
+        return choices, ids
+
+    def _validate_answer(
+        self,
+        raw: dict[str, Any],
+        *,
+        mode: str,
+        choice_ids: list[str],
+        item: int,
+        issues: list[dict[str, Any]],
+    ) -> dict[str, Any] | None:
+        answer = raw.get("answer")
+        if mode == "multiple_choice":
+            if not isinstance(answer, str) or answer not in choice_ids:
+                issues.append(
+                    _issue(
+                        "quiz.validation.inconsistent_answer_key",
+                        "The answer key does not point at one of the choices.",
+                        item=item,
+                    )
+                )
+                return None
+            return {"choice_id": answer}
+
+        if choice_ids:
+            return None
+        if isinstance(answer, bool) or not isinstance(answer, str | int | float):
+            issues.append(
+                _issue(
+                    "quiz.validation.inconsistent_answer_key",
+                    "The numeric answer is not a finite number.",
+                    item=item,
+                )
+            )
+            return None
+        try:
+            value = float(answer)
+        except (TypeError, ValueError):
+            issues.append(
+                _issue(
+                    "quiz.validation.inconsistent_answer_key",
+                    "The numeric answer is not a finite number.",
+                    item=item,
+                )
+            )
+            return None
+        if not math.isfinite(value):
+            issues.append(
+                _issue(
+                    "quiz.validation.inconsistent_answer_key",
+                    "The numeric answer is not a finite number.",
+                    item=item,
+                )
+            )
+            return None
+        tolerance = raw.get("tolerance")
+        if (
+            not isinstance(tolerance, int | float)
+            or isinstance(tolerance, bool)
+            or not math.isfinite(float(tolerance))
+            or float(tolerance) < 0
+        ):
+            issues.append(
+                _issue(
+                    "quiz.validation.inconsistent_answer_key",
+                    "The numeric tolerance must be zero or greater.",
+                    item=item,
+                )
+            )
+            return None
+        return {"value": value, "tolerance": float(tolerance)}
+
+    def _validate_concepts(
+        self,
+        raw: object,
+        *,
+        course: str,
+        requested: list[str],
+        item: int,
+        issues: list[dict[str, Any]],
+    ) -> list[str]:
+        if not isinstance(raw, list) or not raw or not all(isinstance(value, str) for value in raw):
+            issues.append(
+                _issue(
+                    "quiz.validation.invalid_schema",
+                    "A quiz item must list at least one concept id.",
+                    item=item,
+                    field="concept_ids",
+                )
+            )
+            return []
+        requested_set = set(requested)
+        normalized: list[str] = []
+        for value in raw:
+            term = " ".join(value.split()).strip()
+            if not term:
+                continue
+            canonical = term.lower()
+            match = PAGE_ID_RE.fullmatch(canonical)
+            if match is None or match.group("course") != course:
+                canonical = f"{course}.concept.{slugify(term)}"
+            if canonical not in requested_set:
+                issues.append(
+                    _issue(
+                        "quiz.validation.unknown_concept",
+                        "A quiz item referenced a concept outside the request.",
+                        item=item,
+                        concept_id=canonical,
+                    )
+                )
+                continue
+            normalized.append(canonical)
+        if not normalized:
+            issues.append(
+                _issue(
+                    "quiz.validation.invalid_schema",
+                    "A quiz item did not reference a requested concept.",
+                    item=item,
+                    field="concept_ids",
+                )
+            )
+        return list(dict.fromkeys(normalized))
+
+    def _validate_citations(
+        self,
+        raw: object,
+        *,
+        evidence_by_id: dict[str, QuizEvidence],
+        item: int,
+        issues: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        if not isinstance(raw, list) or not raw or not all(isinstance(value, str) for value in raw):
+            issues.append(
+                _issue(
+                    "quiz.validation.missing_citations",
+                    "A quiz item did not cite any evidence.",
+                    item=item,
+                )
+            )
+            return []
+        ids = list(dict.fromkeys(value.strip() for value in raw if value.strip()))
+        unknown = [value for value in ids if value not in evidence_by_id]
+        if unknown:
+            issues.append(
+                _issue(
+                    "quiz.validation.unknown_citation",
+                    "A quiz item cited evidence outside the supplied set.",
+                    item=item,
+                    evidence_ids=unknown,
+                )
+            )
+        citations = [
+            evidence_by_id[value].as_citation() for value in ids if value in evidence_by_id
+        ]
+        if not citations:
+            issues.append(
+                _issue(
+                    "quiz.validation.missing_citations",
+                    "A quiz item did not cite usable evidence.",
+                    item=item,
+                )
+            )
+        return citations
+
+    def _summary(self, quiz: Quiz, item_count: int) -> dict[str, Any]:
+        return {
+            "id": str(quiz.id),
+            "course": quiz.course,
+            "title": quiz.title,
+            "mode": quiz.mode,
+            "status": quiz.status,
+            "tier": quiz.tier,
+            "difficulty": quiz.difficulty,
+            "language": quiz.language,
+            "language_source": quiz.language_source,
+            "ai_generated": quiz.ai_generated,
+            "origin": quiz.origin,
+            "concept_ids": list(quiz.concept_ids or []),
+            "item_count": item_count,
+            "provenance": json_safe(quiz.provenance or {}),
+            "error": self._error_summary(quiz.error),
+            "created_by": quiz.created_by,
+            "created_at": isoformat(quiz.created_at),
+            "updated_at": isoformat(quiz.updated_at),
+        }
+
+    @staticmethod
+    def _error_summary(error: dict[str, Any] | None) -> dict[str, Any] | None:
+        if not isinstance(error, dict):
+            return None
+        return {
+            "code": error.get("code"),
+            "message": error.get("message"),
+            "attempts": error.get("attempts"),
+        }
+
+    async def _detail(self, session: AsyncSession, quiz: Quiz) -> dict[str, Any]:
+        rows = list(
+            await session.scalars(
+                select(QuizItem)
+                .where(QuizItem.quiz_id == quiz.id)
+                .order_by(QuizItem.position, QuizItem.id)
+            )
+        )
+        item = self._summary(quiz, len(rows))
+        resolver = EvidenceResolver(session, public_base_url=self.settings.public_base_url)
+        items: list[dict[str, Any]] = []
+        for row in rows:
+            records = [
+                EvidenceRecord(
+                    source_id=str(citation.get("source_id") or ""),
+                    page=citation.get("page") if isinstance(citation.get("page"), int) else None,
+                    quote=str(citation.get("quote") or ""),
+                    bbox=[
+                        float(value)
+                        for value in citation.get("bbox") or []
+                        if isinstance(value, int | float) and not isinstance(value, bool)
+                    ],
+                )
+                for citation in row.citations or []
+                if isinstance(citation, dict)
+            ]
+            resolved = await resolver.resolve_many(records)
+            items.append(
+                {
+                    "id": str(row.id),
+                    "position": row.position,
+                    "mode": row.mode,
+                    "prompt": row.prompt,
+                    "choices": json_safe(row.choices or []),
+                    "answer_key": json_safe(row.answer_key or {}),
+                    "rationale": row.rationale,
+                    "difficulty": row.difficulty,
+                    "concept_ids": list(row.concept_ids or []),
+                    "status": row.status,
+                    "ai_generated": row.ai_generated,
+                    "citations": [evidence.as_dict() for evidence in resolved],
+                    "created_at": isoformat(row.created_at),
+                    "updated_at": isoformat(row.updated_at),
+                }
+            )
+        item["items"] = items
+        item["error_detail"] = json_safe(quiz.error) if quiz.error else None
+        return item
+
+    @staticmethod
+    def _error_detail(response: httpx.Response) -> str:
+        try:
+            body = response.json()
+        except ValueError:
+            body = None
+        if isinstance(body, dict):
+            error = body.get("error")
+            if isinstance(error, dict):
+                message = error.get("message")
+                if isinstance(message, str) and message.strip():
+                    return message.strip()[:300]
+            if isinstance(error, str) and error.strip():
+                return error.strip()[:300]
+        text = response.text.strip()
+        return text[:300] if text else "no detail"
+
+
+__all__ = [
+    "QUIZ_DIFFICULTIES",
+    "QUIZ_ITEM_STATUSES",
+    "QUIZ_MAX_ATTEMPTS",
+    "QUIZ_MODES",
+    "QUIZ_SCHEMA",
+    "QUIZ_SCHEMA_NAME",
+    "QUIZ_STATUSES",
+    "GeneratedQuiz",
+    "QuizError",
+    "QuizService",
+]

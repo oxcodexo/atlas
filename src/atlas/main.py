@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from atlas.api import auth, review, search, sources, system, wiki
+from atlas.api import auth, quizzes, review, search, sources, system, wiki
 from atlas.api import settings as settings_api
 from atlas.auth_service import ensure_admin_user
 from atlas.config import Settings, get_settings
@@ -93,6 +93,7 @@ def create_app(
     app.include_router(search.router)
     app.include_router(wiki.router)
     app.include_router(review.router)
+    app.include_router(quizzes.router)
     app.include_router(system.router)
 
     mcp = MCPEndpoint(app)

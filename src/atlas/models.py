@@ -425,6 +425,95 @@ class ReviewItem(Base):
     )
 
 
+class Quiz(Base):
+    """One generated quiz grounded in approved wiki pages and evidence."""
+
+    __tablename__ = "quizzes"
+    __table_args__ = (
+        CheckConstraint(
+            "mode IN ('multiple_choice', 'numeric')",
+            name="ck_quizzes_mode",
+        ),
+        CheckConstraint(
+            "status IN ('generating', 'approved', 'pending_review', 'failed')",
+            name="ck_quizzes_status",
+        ),
+        CheckConstraint(
+            "tier IN ('normal', 'exam-critical')",
+            name="ck_quizzes_tier",
+        ),
+        Index("ix_quizzes_course_status", "course", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    course: Mapped[str] = mapped_column(String(16))
+    title: Mapped[str] = mapped_column(String(300), default="")
+    mode: Mapped[str] = mapped_column(String(32))
+    status: Mapped[str] = mapped_column(String(20), default="generating")
+    tier: Mapped[str] = mapped_column(String(16), default="normal")
+    difficulty: Mapped[str] = mapped_column(String(16), default="mixed")
+    language: Mapped[str] = mapped_column(String(2), default="en")
+    language_source: Mapped[str] = mapped_column(String(16), default="ui")
+    ai_generated: Mapped[bool] = mapped_column(Boolean, default=True)
+    origin: Mapped[str] = mapped_column(String(16), default="official")
+    concept_ids: Mapped[list[str]] = mapped_column(JSONB, default=list)
+    provenance: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    error: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    created_by: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow, server_default=func.now()
+    )
+
+    items: Mapped[list[QuizItem]] = relationship(
+        back_populates="quiz",
+        cascade="all, delete-orphan",
+        order_by="QuizItem.position",
+    )
+
+
+class QuizItem(Base):
+    """One validated multiple-choice or numeric quiz item."""
+
+    __tablename__ = "quiz_items"
+    __table_args__ = (
+        CheckConstraint(
+            "mode IN ('multiple_choice', 'numeric')",
+            name="ck_quiz_items_mode",
+        ),
+        CheckConstraint(
+            "status IN ('approved', 'pending_review', 'rejected')",
+            name="ck_quiz_items_status",
+        ),
+        UniqueConstraint("quiz_id", "position", name="uq_quiz_items_quiz_position"),
+        Index("ix_quiz_items_quiz_id", "quiz_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    quiz_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("quizzes.id", ondelete="CASCADE"))
+    position: Mapped[int] = mapped_column(Integer)
+    mode: Mapped[str] = mapped_column(String(32))
+    prompt: Mapped[str] = mapped_column(Text)
+    choices: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list)
+    answer_key: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    rationale: Mapped[str] = mapped_column(Text, default="")
+    difficulty: Mapped[str] = mapped_column(String(16))
+    concept_ids: Mapped[list[str]] = mapped_column(JSONB, default=list)
+    citations: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list)
+    status: Mapped[str] = mapped_column(String(20), default="approved")
+    ai_generated: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow, server_default=func.now()
+    )
+
+    quiz: Mapped[Quiz] = relationship(back_populates="items")
+
+
 class AuditLog(Base):
     """Local audit trail for reviews, agent writes, and model calls."""
 

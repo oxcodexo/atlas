@@ -954,3 +954,171 @@ export async function seedReviewItem(): Promise<ReviewItemResponse> {
     body: JSON.stringify({}),
   });
 }
+
+export type QuizMode = "multiple_choice" | "numeric";
+export type QuizStatus =
+  | "generating"
+  | "approved"
+  | "pending_review"
+  | "failed";
+export type QuizDifficulty = "easy" | "medium" | "hard";
+export type QuizItemStatus = "approved" | "pending_review" | "rejected";
+
+export interface QuizChoice {
+  id: string;
+  text: string;
+}
+
+export interface QuizAnswerKey {
+  choice_id?: string;
+  value?: number;
+  tolerance?: number;
+}
+
+export interface QuizValidationIssue {
+  code: string;
+  message: string;
+  details: Record<string, unknown>;
+}
+
+export interface QuizErrorSummary {
+  code: string | null;
+  message: string | null;
+  attempts: number | null;
+}
+
+export interface QuizErrorDetail {
+  code?: string;
+  message?: string;
+  attempts?: number;
+  validation_errors?: QuizValidationIssue[];
+  raw_attempts?: { attempt: number; content: string }[];
+  failed_at?: string;
+}
+
+export interface QuizProvenance {
+  model?: string;
+  requested_at?: string;
+  mode?: QuizMode;
+  requested_count?: number;
+  requested_difficulty?: QuizDifficulty | null;
+  language?: "en" | "fr";
+  language_source?: "request" | "ui";
+  status?: string;
+  generated_at?: string;
+  failed_at?: string;
+  attempts?: number;
+  evidence_count?: number;
+  used_evidence_ids?: string[];
+  wiki_page_ids?: string[];
+  error_code?: string;
+  [key: string]: unknown;
+}
+
+export interface QuizSummary {
+  id: string;
+  course: SourceCourse;
+  title: string;
+  mode: QuizMode;
+  status: QuizStatus;
+  tier: ReviewTier;
+  difficulty: QuizDifficulty | "mixed";
+  language: "en" | "fr";
+  language_source: "request" | "ui";
+  ai_generated: boolean;
+  origin: WikiOrigin;
+  concept_ids: string[];
+  item_count: number;
+  provenance: QuizProvenance;
+  error: QuizErrorSummary | null;
+  created_by: string;
+  created_at: string | null;
+  updated_at: string | null;
+}
+
+export interface QuizItem {
+  id: string;
+  position: number;
+  mode: QuizMode;
+  prompt: string;
+  choices: QuizChoice[];
+  answer_key: QuizAnswerKey;
+  rationale: string;
+  difficulty: QuizDifficulty;
+  concept_ids: string[];
+  status: QuizItemStatus;
+  ai_generated: boolean;
+  citations: WikiResolvedEvidence[];
+  created_at: string | null;
+  updated_at: string | null;
+}
+
+export interface Quiz extends QuizSummary {
+  items: QuizItem[];
+  error_detail: QuizErrorDetail | null;
+}
+
+export interface QuizListInput {
+  course?: SourceCourse | "all";
+  status?: QuizStatus | "all";
+  limit?: number;
+}
+
+export interface QuizListResponse {
+  items: QuizSummary[];
+}
+
+export interface QuizDetailResponse {
+  quiz: Quiz;
+}
+
+export interface QuizGenerateInput {
+  course: SourceCourse;
+  concept_ids: string[];
+  mode: QuizMode;
+  count: number;
+  difficulty?: QuizDifficulty;
+  language?: "en" | "fr";
+  exam_critical?: boolean;
+}
+
+export interface QuizGenerateResponse {
+  quiz: Quiz;
+  review_items: ReviewItemSummary[];
+  language: "en" | "fr";
+  language_source: "request" | "ui";
+}
+
+export async function listQuizzes(
+  input: QuizListInput = {},
+): Promise<QuizListResponse> {
+  const params = new URLSearchParams();
+  if (input.course && input.course !== "all") {
+    params.set("course", input.course);
+  }
+  if (input.status && input.status !== "all") {
+    params.set("status", input.status);
+  }
+  if (input.limit) {
+    params.set("limit", String(input.limit));
+  }
+  const query = params.toString();
+  return request<QuizListResponse>(
+    `/api/quizzes${query ? `?${query}` : ""}`,
+  );
+}
+
+export async function getQuiz(quizId: string): Promise<QuizDetailResponse> {
+  return request<QuizDetailResponse>(
+    `/api/quizzes/${encodeURIComponent(quizId)}`,
+  );
+}
+
+export async function generateQuiz(
+  input: QuizGenerateInput,
+): Promise<QuizGenerateResponse> {
+  return request<QuizGenerateResponse>("/api/quizzes/generate", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}

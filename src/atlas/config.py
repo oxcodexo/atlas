@@ -75,6 +75,8 @@ class Settings(BaseSettings):
     doctor_timeout_seconds: float = 30.0
     drafting_timeout_seconds: float = 60.0
     drafting_max_evidence: int = 8
+    quiz_generation_timeout_seconds: float = 60.0
+    quiz_max_evidence: int = 8
 
     embedding_timeout_seconds: float = 30.0
     embedding_batch_size: int = 32
@@ -206,6 +208,10 @@ class Settings(BaseSettings):
             raise ValueError("ATLAS_DRAFTING_TIMEOUT_SECONDS must be positive")
         if self.drafting_max_evidence < 1:
             raise ValueError("ATLAS_DRAFTING_MAX_EVIDENCE must be at least 1")
+        if self.quiz_generation_timeout_seconds <= 0:
+            raise ValueError("ATLAS_QUIZ_GENERATION_TIMEOUT_SECONDS must be positive")
+        if self.quiz_max_evidence < 1:
+            raise ValueError("ATLAS_QUIZ_MAX_EVIDENCE must be at least 1")
         if self.embedding_batch_size < 1:
             raise ValueError("ATLAS_EMBEDDING_BATCH_SIZE must be at least 1")
         if self.embedding_max_chars < 100:
