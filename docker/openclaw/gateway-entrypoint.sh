@@ -6,10 +6,11 @@
 # inheritance: each workspace declares only the token for its own scope, and the
 # study service enforces each token's write scope.
 #
-# OpenClaw merges every enabled workspace bundle into every agent, so reads
-# across courses work and every agent still sees the other prefixes. The
-# `atlas-scope-guard` plugin's before_tool_call hook blocks a write whose prefix
-# does not match the calling agent; that is the runtime write-isolation layer.
+# OpenClaw merges every enabled workspace bundle into every agent, so wiki and
+# source reads across courses work and every agent still sees the other
+# prefixes. The `atlas-scope-guard` plugin's before_tool_call hook blocks a
+# write or an assessment read whose prefix does not match the calling agent;
+# that is the runtime scope-isolation layer.
 #
 # The versioned workspaces are mounted read-only under /opt/atlas/workspaces.
 # Copy them into the state volume so the generated `.mcp.json` (which contains a

@@ -377,14 +377,18 @@ sources are versioned under `docker/openclaw/workspace-<id>`.
 The gateway entrypoint (`docker/openclaw/gateway-entrypoint.sh`) copies those
 prompts into the state volume and, for each agent, writes a workspace-scoped
 `.mcp.json` containing only that agent's token. OpenClaw merges every enabled
-workspace bundle, so every agent can read every course prefix. Two layers keep
-writes scoped:
+workspace bundle, so every agent can read every course's wiki and source
+prefix. Two layers keep writes and assessment reads scoped:
 
-- the study service enforces the token's write scope at the MCP boundary;
-- the `atlas-scope-guard` gateway plugin's `before_tool_call` hook blocks
-  `wiki_apply`, `wiki_propose`, `review_submit`, `quiz_generate`, and
-  `quiz_grade` when the prefix does not match the calling agent. ATLAS writes
-  only `atlas-atlas__*` (synthesis); each tutor writes only its own course.
+- the study service derives the course from the token and enforces own-course
+  access to quizzes, progress, mastery, and review items; ATLAS can read all
+  progress and review items;
+- the `atlas-scope-guard` gateway plugin's `before_tool_call` hook blocks write
+  tools (`wiki_apply`, `wiki_propose`, `review_submit`, `quiz_generate`,
+  `quiz_grade`) and assessment reads (`quiz_get`, `progress_get`, `mastery_get`,
+  `review_status`) when the prefix does not match the calling agent. ATLAS
+  writes only `atlas-atlas__*` (synthesis); each tutor writes and reads
+  assessments only in its own course.
 
 1. Configure a provider and tool-capable models in 9Router, then create an API
    key and set `ATLAS_ROUTER_API_KEY` in `.env`.

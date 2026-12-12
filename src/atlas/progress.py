@@ -311,6 +311,13 @@ def _count_attempt_concepts(
 class ProgressService:
     """Read the mastery heatmap, weak concepts, attempts, and next action."""
 
+    @staticmethod
+    def bands() -> dict[str, float]:
+        return {
+            "weak": MASTERY_WEAK_THRESHOLD,
+            "strong": MASTERY_STRONG_THRESHOLD,
+        }
+
     async def overview(
         self,
         session: AsyncSession,
@@ -415,10 +422,7 @@ class ProgressService:
 
         return {
             "course": course,
-            "bands": {
-                "weak": MASTERY_WEAK_THRESHOLD,
-                "strong": MASTERY_STRONG_THRESHOLD,
-            },
+            "bands": self.bands(),
             "concepts": concepts,
             "weak_concepts": weak_concepts,
             "recent_attempts": recent_attempts,

@@ -162,9 +162,9 @@ stable boundary between OpenClaw agents and the study service.
 derives the allowed course from the token and enforces it on every write.
 
 **Scope guard** — The gateway `before_tool_call` hook that allows cross-course
-reads but blocks `wiki_apply`, `wiki_propose`, and `review_submit` when the MCP
-prefix does not match the calling agent. The MCP token remains the second write
-boundary.
+wiki and source reads but blocks writes and assessment reads (`quiz_get`,
+`progress_get`, `mastery_get`, `review_status`) when the MCP prefix does not
+match the calling agent. The MCP token remains the second scope boundary.
 
 **Golden set** — Twenty ADA questions with reference answers and citations. A
 manual evaluation harness for model or prompt changes, not a pass/fail CI test.

@@ -19,7 +19,7 @@ import math
 import re
 import uuid
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 from sqlalchemy import func, select
@@ -45,6 +45,8 @@ from atlas.wiki import (
 
 logger = logging.getLogger("atlas.quizzes")
 
+QuizMode = Literal["multiple_choice", "numeric"]
+QuizDifficulty = Literal["easy", "medium", "hard"]
 QUIZ_MODES = ("multiple_choice", "numeric")
 QUIZ_DIFFICULTIES = ("easy", "medium", "hard")
 QUIZ_MAX_ATTEMPTS = 3
@@ -630,13 +632,12 @@ class QuizService:
         self,
         session: AsyncSession,
         quiz_id: uuid.UUID,
+        *,
+        include_answers: bool | None = None,
     ) -> dict[str, Any]:
         quiz = await self._quiz_or_raise(session, quiz_id)
-        return await self._detail(
-            session,
-            quiz,
-            include_answers=quiz.status != "approved",
-        )
+        reveal = quiz.status != "approved" if include_answers is None else include_answers
+        return await self._detail(session, quiz, include_answers=reveal)
 
     async def submit_attempt(
         self,
@@ -1930,7 +1931,9 @@ __all__ = [
     "QUIZ_SCHEMA",
     "QUIZ_SCHEMA_NAME",
     "GeneratedQuiz",
+    "QuizDifficulty",
     "QuizError",
+    "QuizMode",
     "QuizService",
     "SubmittedAnswer",
 ]

@@ -76,8 +76,8 @@ async def test_generate_fetch_grade_and_read_updated_mastery_through_mcp(
 
         fetched = await call_tool(session, "quiz_get", {"quiz_id": quiz_id})
         assert fetched["quiz"]["id"] == quiz_id
-        assert fetched["quiz"]["items"][0]["answer_key"] == {}
-        assert fetched["quiz"]["items"][0]["rationale"] == ""
+        assert fetched["quiz"]["items"][0]["answer_key"] == {"choice_id": "A"}
+        assert fetched["quiz"]["items"][0]["rationale"] == "The cited source describes the concept."
         assert (
             fetched["quiz"]["items"][0]["citations"][0]["quote"]
             == "Une fonction récursive s'appelle elle-même."

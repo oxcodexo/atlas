@@ -24,17 +24,13 @@ function call(toolName, agentId) {
   return handler({ toolName }, agentId === undefined ? {} : { agentId });
 }
 
-test("allows cross-course reads through any scoped prefix", () => {
-  for (const tool of [
-    "source_search",
-    "source_get_page",
-    "wiki_get",
-    "user_profile",
-    "progress_get",
-    "mastery_get",
-  ]) {
+const ASSESSMENT_READ_TOOLS = ["quiz_get", "progress_get", "mastery_get", "review_status"];
+
+test("allows cross-course wiki and source reads through any scoped prefix", () => {
+  for (const tool of ["source_search", "source_get_page", "wiki_get", "wiki_index"]) {
     assert.equal(call(`atlas-codd__${tool}`, "ada"), undefined);
   }
+  assert.equal(call("atlas-codd__user_profile", "ada"), undefined);
 });
 
 test("allows an agent to write through its own prefix", () => {
@@ -47,6 +43,15 @@ test("allows an agent to write through its own prefix", () => {
   ]) {
     assert.equal(call(`atlas-ada__${tool}`, "ada"), undefined);
   }
+});
+
+test("allows assessment reads through the caller's own prefix", () => {
+  for (const tool of ASSESSMENT_READ_TOOLS) {
+    assert.equal(call(`atlas-ada__${tool}`, "ada"), undefined);
+  }
+  assert.equal(call("atlas-atlas__progress_get", "atlas"), undefined);
+  assert.equal(call("atlas-atlas__mastery_get", "atlas"), undefined);
+  assert.equal(call("atlas-atlas__review_status", "atlas"), undefined);
 });
 
 test("blocks every scoped write through another agent's prefix", () => {
@@ -63,13 +68,23 @@ test("blocks every scoped write through another agent's prefix", () => {
   }
 });
 
-test("fails closed when the calling agent is unknown", () => {
-  const result = call("atlas-ada__wiki_apply");
-  assert.equal(result.block, true);
-  assert.match(result.blockReason, /calling agent is unknown/);
+test("blocks assessment reads through another agent's prefix", () => {
+  for (const tool of ASSESSMENT_READ_TOOLS) {
+    const result = call(`atlas-codd__${tool}`, "ada");
+    assert.equal(result.block, true);
+    assert.match(result.blockReason, /Cross-scope assessment read blocked/);
+  }
 });
 
-test("leaves native and read-only tools untouched", () => {
+test("fails closed when the calling agent is unknown", () => {
+  for (const tool of ["wiki_apply", "progress_get"]) {
+    const result = call(`atlas-ada__${tool}`);
+    assert.equal(result.block, true);
+    assert.match(result.blockReason, /calling agent is unknown/);
+  }
+});
+
+test("leaves native and wiki read-only tools untouched", () => {
   assert.equal(call("sessions_spawn", "atlas"), undefined);
-  assert.equal(call("atlas-ada__review_status", "atlas"), undefined);
+  assert.equal(call("atlas-ada__wiki_get", "atlas"), undefined);
 });

@@ -103,6 +103,13 @@ MCP_WRITE_TOOLS = {
     "quiz_generate",
     "quiz_grade",
 }
+ASSESSMENT_READ_TOOLS = {
+    "quiz_get",
+    "progress_get",
+    "mastery_get",
+    "review_status",
+}
+CROSS_COURSE_READ_TOOLS = READ_TOOLS - ASSESSMENT_READ_TOOLS
 FORBIDDEN_TOOL_GROUPS = {
     "group:runtime",
     "group:fs",
@@ -329,7 +336,7 @@ def test_entrypoint_generates_one_token_scoped_bundle_per_agent() -> None:
     }
 
 
-def test_scope_guard_blocks_cross_scope_mcp_writes_but_not_reads() -> None:
+def test_scope_guard_blocks_cross_scope_mcp_writes_and_assessment_reads() -> None:
     source = (SCOPE_GUARD_PATH / "index.cjs").read_text(encoding="utf-8")
     manifest = json.loads((SCOPE_GUARD_PATH / "openclaw.plugin.json").read_text(encoding="utf-8"))
     package = json.loads((SCOPE_GUARD_PATH / "package.json").read_text(encoding="utf-8"))
@@ -343,10 +350,10 @@ def test_scope_guard_blocks_cross_scope_mcp_writes_but_not_reads() -> None:
     assert "block: true" in source
     assert "scope === agentId" in source
 
-    for tool in MCP_WRITE_TOOLS:
+    for tool in MCP_WRITE_TOOLS | ASSESSMENT_READ_TOOLS:
         assert f'"{tool}"' in source
-    # Reads stay cross-course: the guard names no read tool.
-    for tool in READ_TOOLS:
+    # Wiki and source reads stay cross-course: the guard names no such tool.
+    for tool in CROSS_COURSE_READ_TOOLS:
         assert f'"{tool}"' not in source
 
 
@@ -355,7 +362,8 @@ def test_scope_guard_runtime_allows_own_writes_and_blocks_other_scopes() -> None
 
     The gateway's merged MCP bundles expose every prefix to every agent, so this
     hook is the runtime layer that keeps a tutor from borrowing another course's
-    write tool. A source grep cannot prove the allow/block decisions.
+    write tool or assessment data. A source grep cannot prove the allow/block
+    decisions.
     """
 
     node = shutil.which("node")

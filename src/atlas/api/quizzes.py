@@ -13,13 +13,11 @@ from atlas.api.common import actor_name
 from atlas.api.deps import get_current_session, get_db, require_session_csrf
 from atlas.language import UserLanguage, ui_language_or_default
 from atlas.models import AuthSession, User
-from atlas.quizzes import QuizError, QuizService, SubmittedAnswer
+from atlas.quizzes import QuizDifficulty, QuizError, QuizMode, QuizService, SubmittedAnswer
 from atlas.review import ReviewService
 from atlas.scopes import Course
 from atlas.wiki import WikiService
 
-QuizMode = Literal["multiple_choice", "numeric"]
-QuizDifficulty = Literal["easy", "medium", "hard"]
 QuizStatus = Literal["generating", "approved", "pending_review", "failed"]
 
 router = APIRouter(prefix="/api/quizzes", tags=["quizzes"])

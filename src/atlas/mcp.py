@@ -46,12 +46,8 @@ from atlas.models import (
 from atlas.models import (
     WikiPage as WikiPageRow,
 )
-from atlas.progress import (
-    MASTERY_STRONG_THRESHOLD,
-    MASTERY_WEAK_THRESHOLD,
-    ProgressService,
-)
-from atlas.quizzes import QuizService, SubmittedAnswer
+from atlas.progress import ProgressService
+from atlas.quizzes import QuizDifficulty, QuizMode, QuizService, SubmittedAnswer
 from atlas.retrieval import (
     Candidate,
     Diagnostic,
@@ -115,8 +111,6 @@ WikiOrigin = Literal["official", "external", "student", "ai", "mixed"]
 ReviewKind = Literal["wiki_page", "quiz_item", "exam_simulation"]
 ReviewTier = Literal["normal", "exam-critical"]
 ReviewStatus = Literal["pending", "approved", "rejected", "changes_requested"]
-QuizMode = Literal["multiple_choice", "numeric"]
-QuizDifficulty = Literal["easy", "medium", "hard"]
 
 
 class _Input(BaseModel):
@@ -557,7 +551,7 @@ class QuizGenerateOutput(_Output):
 
 
 class QuizGetInput(_Input):
-    quiz_id: str = Field(min_length=1, max_length=64)
+    quiz_id: uuid.UUID
 
 
 class QuizGetOutput(_Output):
@@ -571,7 +565,7 @@ class QuizGradeAnswerInput(_Input):
 
 
 class QuizGradeInput(_Input):
-    quiz_id: str = Field(min_length=1, max_length=64)
+    quiz_id: uuid.UUID
     answers: list[QuizGradeAnswerInput] = Field(max_length=100)
     duration_seconds: int = Field(default=0, ge=0)
 
@@ -978,25 +972,6 @@ def _validate(model: type[BaseModel], arguments: dict[str, Any] | None) -> Any:
             "mcp.validation_error",
             "The tool arguments are invalid.",
             details=details,
-        ) from exc
-
-
-def _parse_uuid(value: str, field: str) -> uuid.UUID:
-    try:
-        return uuid.UUID(value)
-    except ValueError as exc:
-        raise MCPToolError(
-            "mcp.validation_error",
-            f"{field} must be a UUID.",
-            details={
-                "errors": [
-                    {
-                        "loc": [field],
-                        "msg": "must be a UUID",
-                        "type": "value_error",
-                    }
-                ]
-            },
         ) from exc
 
 
@@ -1841,13 +1816,9 @@ class MCPTools:
         return WikiLintOutput.model_validate(filtered)
 
     async def _user_profile(self, arguments: UserProfileInput) -> UserProfileOutput:
-        # This deployment serves one local account; the MCP token identifies the
-        # scope, not a separate user, so the account row is the language source.
         async with self.app.state.db.session() as session:
-            user = await session.scalar(select(User).order_by(User.id).limit(1))
-        return UserProfileOutput(
-            language=ui_language_or_default(user.language if user is not None else None)
-        )
+            user = await self._local_user(session)
+        return UserProfileOutput(language=ui_language_or_default(user.language))
 
     def _review(self) -> ReviewService:
         settings = self.settings
@@ -2349,7 +2320,8 @@ class MCPTools:
 
     async def _local_user(self, session: AsyncSession) -> User:
         # This deployment serves one local account; the MCP token identifies the
-        # scope, not a separate user, so the account row owns attempts and mastery.
+        # scope, not a separate user, so the account row owns language, attempts,
+        # and mastery.
         user = await session.scalar(select(User).order_by(User.id).limit(1))
         if user is None:
             raise MCPToolError(
@@ -2359,10 +2331,32 @@ class MCPTools:
         return user
 
     def _bands(self) -> MasteryBands:
-        return MasteryBands(
-            weak=MASTERY_WEAK_THRESHOLD,
-            strong=MASTERY_STRONG_THRESHOLD,
-        )
+        return MasteryBands.model_validate(ProgressService.bands())
+
+    async def _load_quiz(
+        self,
+        session: AsyncSession,
+        quiz_id: uuid.UUID,
+        *,
+        scope: str,
+        action: str,
+    ) -> Quiz:
+        quiz = await session.get(Quiz, quiz_id)
+        if quiz is None:
+            raise MCPToolError(
+                "mcp.not_found",
+                "The requested quiz was not found.",
+                details={"quiz_id": str(quiz_id)},
+            )
+        if quiz.course != scope:
+            raise _forbidden_scope(
+                scope,
+                "This token cannot access quizzes outside its course.",
+                action=action,
+                course=quiz.course,
+                quiz_id=str(quiz.id),
+            )
+        return quiz
 
     async def _quiz_generate(self, arguments: QuizGenerateInput, scope: str) -> QuizGenerateOutput:
         course = _require_tutor_course(scope, arguments.course, action="quiz_generate")
@@ -2407,45 +2401,30 @@ class MCPTools:
 
     async def _quiz_get(self, arguments: QuizGetInput, scope: str) -> QuizGetOutput:
         _require_tutor(scope, action="quiz_get")
-        quiz_id = _parse_uuid(arguments.quiz_id, "quiz_id")
         async with self.app.state.db.session() as session:
-            quiz = await session.get(Quiz, quiz_id)
-            if quiz is None:
-                raise MCPToolError(
-                    "mcp.not_found",
-                    "The requested quiz was not found.",
-                    details={"quiz_id": str(quiz_id)},
-                )
-            if quiz.course != scope:
-                raise _forbidden_scope(
-                    scope,
-                    "This token cannot read quizzes outside its course.",
-                    action="quiz_get",
-                    course=quiz.course,
-                    quiz_id=str(quiz.id),
-                )
-            detail = await self._quizzes().get_quiz(session, quiz_id)
+            quiz = await self._load_quiz(
+                session,
+                arguments.quiz_id,
+                scope=scope,
+                action="quiz_get",
+            )
+            detail = await self._quizzes().get_quiz(
+                session,
+                quiz.id,
+                include_answers=True,
+            )
         return QuizGetOutput(quiz=QuizDetail.model_validate(detail))
 
     async def _quiz_grade(self, arguments: QuizGradeInput, scope: str) -> QuizGradeOutput:
         _require_tutor(scope, action="quiz_grade")
-        quiz_id = _parse_uuid(arguments.quiz_id, "quiz_id")
+        quiz_id = arguments.quiz_id
         async with self.app.state.db.session() as session:
-            quiz = await session.get(Quiz, quiz_id)
-            if quiz is None:
-                raise MCPToolError(
-                    "mcp.not_found",
-                    "The requested quiz was not found.",
-                    details={"quiz_id": str(quiz_id)},
-                )
-            if quiz.course != scope:
-                raise _forbidden_scope(
-                    scope,
-                    "This token cannot grade quizzes outside its course.",
-                    action="quiz_grade",
-                    course=quiz.course,
-                    quiz_id=str(quiz.id),
-                )
+            quiz = await self._load_quiz(
+                session,
+                quiz_id,
+                scope=scope,
+                action="quiz_grade",
+            )
             user = await self._local_user(session)
             attempt = await self._quizzes().submit_attempt(
                 session,
@@ -2503,15 +2482,15 @@ class MCPTools:
                     user_id=user.id,
                     concept_id=arguments.concept_id,
                 )
-                if scope in COURSE_CODES and concept["course"] != scope:
-                    raise _forbidden_scope(
-                        scope,
-                        "This token cannot read mastery outside its course.",
-                        action="mastery_get",
-                        course=concept["course"],
-                        concept_id=arguments.concept_id,
-                    )
                 if scope_course is not None and concept["course"] != scope_course:
+                    if scope in COURSE_CODES:
+                        raise _forbidden_scope(
+                            scope,
+                            "This token cannot read mastery outside its course.",
+                            action="mastery_get",
+                            course=concept["course"],
+                            concept_id=arguments.concept_id,
+                        )
                     raise MCPToolError(
                         "mcp.validation_error",
                         "course does not match the concept.",

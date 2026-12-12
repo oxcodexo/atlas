@@ -1,6 +1,6 @@
 # ADR-0012: Scoped MCP bundles and a gateway write guard
 
-- Status: Accepted
+- Status: Accepted; amended 2026-12-12 by ADR-0013 (assessment reads are prefix-bound)
 - Date: 2026-12-11
 - Amends: ADR-0005 (per-scope MCP token isolation)
 
