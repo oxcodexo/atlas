@@ -19,6 +19,7 @@ import math
 import re
 import uuid
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import Any
 
 import httpx
@@ -29,7 +30,7 @@ from atlas.config import Settings
 from atlas.drafting import LANGUAGE_NAMES, resolve_request_language
 from atlas.evidence import EvidenceRecord, EvidenceResolver, ResolvedEvidence
 from atlas.language import LanguageSource, UserLanguage
-from atlas.models import AuditLog, Quiz, QuizItem, WikiEvidence, WikiPage, utcnow
+from atlas.models import AuditLog, Quiz, QuizAttempt, QuizItem, WikiEvidence, WikiPage, utcnow
 from atlas.review import ReviewService
 from atlas.sensitivity import may_leave_machine
 from atlas.wiki import (
@@ -61,6 +62,7 @@ QUIZ_CHOICE_KEYS = {"id", "text"}
 QUIZ_TITLE_MAX = 300
 QUIZ_PROMPT_MAX = 2000
 QUIZ_MAX_CANDIDATE_PAGES = 50
+QUIZ_ATTEMPT_MAX_DURATION_SECONDS = 7 * 24 * 60 * 60
 MAX_EVIDENCE_PER_WIKI_PAGE = 2
 
 # Language validation is deliberately conservative: generated items may keep
@@ -279,6 +281,15 @@ class GeneratedQuiz:
     language_source: LanguageSource
 
 
+@dataclass(frozen=True)
+class SubmittedAnswer:
+    """One answer the student submitted for a quiz item."""
+
+    item_id: str
+    choice_id: str | None = None
+    value: str | None = None
+
+
 class _QuizValidation(Exception):
     """Internal retry signal carrying the validation issues for feedback."""
 
@@ -302,6 +313,19 @@ def _clean_text(value: object, limit: int) -> str | None:
 
 def _normalize_stem(value: str) -> str:
     return re.sub(r"[\W_]+", " ", value.casefold()).strip()
+
+
+def _parse_numeric_answer(value: str) -> float | None:
+    clean = value.strip()
+    if not clean:
+        return None
+    if "," in clean and "." not in clean:
+        clean = clean.replace(",", ".")
+    try:
+        parsed = float(clean)
+    except ValueError:
+        return None
+    return parsed if math.isfinite(parsed) else None
 
 
 def _language_mismatch(text: str, expected: UserLanguage) -> UserLanguage | None:
@@ -591,6 +615,311 @@ class QuizService:
                 details={"quiz_id": str(quiz_id)},
             )
         return await self._detail(session, quiz)
+
+    async def submit_attempt(
+        self,
+        session: AsyncSession,
+        *,
+        quiz_id: uuid.UUID,
+        user_id: int,
+        actor: str,
+        answers: list[SubmittedAnswer],
+        duration_seconds: int,
+    ) -> dict[str, Any]:
+        quiz = await session.get(Quiz, quiz_id)
+        if quiz is None:
+            raise QuizError(
+                "quiz.not_found",
+                "The quiz was not found.",
+                status_code=404,
+                details={"quiz_id": str(quiz_id)},
+            )
+        rows = list(
+            await session.scalars(
+                select(QuizItem)
+                .where(QuizItem.quiz_id == quiz.id)
+                .order_by(QuizItem.position, QuizItem.id)
+            )
+        )
+        if quiz.status != "approved" or not rows or any(row.status != "approved" for row in rows):
+            raise QuizError(
+                "quiz.not_ready",
+                "This quiz is not ready to take yet.",
+                status_code=409,
+                details={"quiz_id": str(quiz.id), "status": quiz.status},
+            )
+        if duration_seconds < 0 or duration_seconds > QUIZ_ATTEMPT_MAX_DURATION_SECONDS:
+            raise QuizError(
+                "quiz.attempt_invalid_duration",
+                "The attempt duration must be between zero and seven days.",
+                status_code=422,
+                details={
+                    "duration_seconds": duration_seconds,
+                    "max_duration_seconds": QUIZ_ATTEMPT_MAX_DURATION_SECONDS,
+                },
+            )
+
+        items_by_id = {str(row.id): row for row in rows}
+        seen: set[str] = set()
+        for submitted in answers:
+            if submitted.item_id not in items_by_id:
+                raise QuizError(
+                    "quiz.attempt_unknown_item",
+                    "The attempt references an item that does not belong to this quiz.",
+                    status_code=422,
+                    details={"item_id": submitted.item_id},
+                )
+            if submitted.item_id in seen:
+                raise QuizError(
+                    "quiz.attempt_duplicate_item",
+                    "The attempt contains more than one answer for the same item.",
+                    status_code=422,
+                    details={"item_id": submitted.item_id},
+                )
+            seen.add(submitted.item_id)
+
+        missing = [str(row.id) for row in rows if str(row.id) not in seen]
+        if missing:
+            raise QuizError(
+                "quiz.attempt_incomplete",
+                "Answer every question before submitting the attempt.",
+                status_code=422,
+                details={"missing_item_ids": missing, "count": len(missing)},
+            )
+
+        submitted_by_id = {answer.item_id: answer for answer in answers}
+        resolver = EvidenceResolver(session, public_base_url=self.settings.public_base_url)
+        graded: list[dict[str, Any]] = []
+        for row in rows:
+            citations = await self._item_citations(row, resolver)
+            graded.append(self._grade_item(row, submitted_by_id[str(row.id)], citations=citations))
+
+        correct_count = sum(1 for answer in graded if answer["is_correct"] is True)
+        now = utcnow()
+        attempt = QuizAttempt(
+            id=uuid.uuid4(),
+            quiz_id=quiz.id,
+            user_id=user_id,
+            created_by=actor,
+            mode=quiz.mode,
+            score=correct_count / len(rows),
+            correct_count=correct_count,
+            item_count=len(rows),
+            duration_seconds=duration_seconds,
+            answers=json_safe(graded),
+            item_ids=[str(row.id) for row in rows],
+            concept_ids=list(
+                dict.fromkeys(
+                    concept_id for answer in graded for concept_id in answer["concept_ids"]
+                )
+            ),
+            ai_generated=quiz.ai_generated,
+            origin=quiz.origin,
+            started_at=now - timedelta(seconds=duration_seconds),
+            submitted_at=now,
+        )
+        session.add(attempt)
+        session.add(
+            AuditLog(
+                actor=actor,
+                action="quiz.attempt",
+                target_type="quiz",
+                target_id=str(quiz.id),
+                details=json_safe(
+                    {
+                        "course": quiz.course,
+                        "attempt_id": str(attempt.id),
+                        "score": attempt.score,
+                        "correct_count": correct_count,
+                        "item_count": len(rows),
+                        "duration_seconds": duration_seconds,
+                        "concept_ids": attempt.concept_ids,
+                    }
+                ),
+            )
+        )
+        await session.commit()
+        return self._attempt_detail(attempt, quiz)
+
+    async def list_attempts(
+        self,
+        session: AsyncSession,
+        *,
+        quiz_id: uuid.UUID,
+        user_id: int,
+        limit: int = 50,
+    ) -> list[dict[str, Any]]:
+        quiz = await session.get(Quiz, quiz_id)
+        if quiz is None:
+            raise QuizError(
+                "quiz.not_found",
+                "The quiz was not found.",
+                status_code=404,
+                details={"quiz_id": str(quiz_id)},
+            )
+        rows = list(
+            await session.scalars(
+                select(QuizAttempt)
+                .where(
+                    QuizAttempt.quiz_id == quiz.id,
+                    QuizAttempt.user_id == user_id,
+                )
+                .order_by(QuizAttempt.submitted_at.desc(), QuizAttempt.id)
+                .limit(limit)
+            )
+        )
+        return [self._attempt_detail(row, quiz) for row in rows]
+
+    def _grade_item(
+        self,
+        item: QuizItem,
+        submitted: SubmittedAnswer,
+        *,
+        citations: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        response: dict[str, Any]
+        answer_key: dict[str, Any]
+        if item.mode == "multiple_choice":
+            if submitted.choice_id is None or submitted.value is not None:
+                raise QuizError(
+                    "quiz.attempt_invalid_answer",
+                    "A multiple-choice answer must name exactly one choice.",
+                    status_code=422,
+                    details={"item_id": str(item.id), "mode": item.mode},
+                )
+            choices = {
+                str(choice.get("id")): str(choice.get("text") or "")
+                for choice in item.choices or []
+                if isinstance(choice, dict) and choice.get("id") is not None
+            }
+            if submitted.choice_id not in choices:
+                raise QuizError(
+                    "quiz.attempt_invalid_choice",
+                    "The submitted choice does not belong to this item.",
+                    status_code=422,
+                    details={"item_id": str(item.id), "choice_id": submitted.choice_id},
+                )
+            expected = (
+                item.answer_key.get("choice_id") if isinstance(item.answer_key, dict) else None
+            )
+            response = {
+                "choice_id": submitted.choice_id,
+                "choice_text": choices[submitted.choice_id],
+            }
+            answer_key = {
+                "choice_id": expected,
+                "choice_text": choices.get(str(expected), ""),
+            }
+            is_correct = submitted.choice_id == expected
+        elif item.mode == "numeric":
+            if submitted.value is None or submitted.choice_id is not None:
+                raise QuizError(
+                    "quiz.attempt_invalid_answer",
+                    "A numeric answer must provide one numeric value.",
+                    status_code=422,
+                    details={"item_id": str(item.id), "mode": item.mode},
+                )
+            value = _parse_numeric_answer(submitted.value)
+            if value is None:
+                raise QuizError(
+                    "quiz.attempt_invalid_number",
+                    "The submitted numeric answer is not a finite number.",
+                    status_code=422,
+                    details={"item_id": str(item.id)},
+                )
+            key = item.answer_key if isinstance(item.answer_key, dict) else {}
+            expected = key.get("value")
+            tolerance = key.get("tolerance", 0)
+            if (
+                not isinstance(expected, int | float)
+                or isinstance(expected, bool)
+                or not math.isfinite(float(expected))
+                or not isinstance(tolerance, int | float)
+                or isinstance(tolerance, bool)
+                or not math.isfinite(float(tolerance))
+                or float(tolerance) < 0
+            ):
+                raise QuizError(
+                    "quiz.attempt_unusable_answer_key",
+                    "This item has no usable numeric answer key.",
+                    status_code=409,
+                    details={"item_id": str(item.id)},
+                )
+            response = {"value": value, "raw": submitted.value.strip()}
+            answer_key = {
+                "value": float(expected),
+                "tolerance": float(tolerance),
+            }
+            is_correct = abs(value - float(expected)) <= float(tolerance)
+        else:
+            raise QuizError(
+                "quiz.attempt_invalid_answer",
+                "This item type cannot be graded deterministically.",
+                status_code=409,
+                details={"item_id": str(item.id), "mode": item.mode},
+            )
+
+        return {
+            "item_id": str(item.id),
+            "position": item.position,
+            "mode": item.mode,
+            "prompt": item.prompt,
+            "difficulty": item.difficulty,
+            "concept_ids": list(item.concept_ids or []),
+            "response": response,
+            "answer_key": answer_key,
+            "is_correct": is_correct,
+            "score": 1.0 if is_correct else 0.0,
+            "rationale": item.rationale,
+            "citations": citations,
+        }
+
+    async def _item_citations(
+        self,
+        row: QuizItem,
+        resolver: EvidenceResolver,
+    ) -> list[dict[str, Any]]:
+        records = [
+            EvidenceRecord(
+                source_id=str(citation.get("source_id") or ""),
+                page=citation.get("page") if isinstance(citation.get("page"), int) else None,
+                quote=str(citation.get("quote") or ""),
+                bbox=[
+                    float(value)
+                    for value in citation.get("bbox") or []
+                    if isinstance(value, int | float) and not isinstance(value, bool)
+                ],
+            )
+            for citation in row.citations or []
+            if isinstance(citation, dict)
+        ]
+        resolved = await resolver.resolve_many(records)
+        return [json_safe(evidence.as_dict()) for evidence in resolved]
+
+    def _attempt_detail(self, attempt: QuizAttempt, quiz: Quiz) -> dict[str, Any]:
+        return {
+            "id": str(attempt.id),
+            "quiz_id": str(attempt.quiz_id),
+            "course": quiz.course,
+            "quiz_title": quiz.title,
+            "mode": attempt.mode,
+            "score": attempt.score,
+            "correct_count": attempt.correct_count,
+            "item_count": attempt.item_count,
+            "duration_seconds": attempt.duration_seconds,
+            "item_ids": list(attempt.item_ids or []),
+            "concept_ids": list(attempt.concept_ids or []),
+            "answers": json_safe(attempt.answers or []),
+            "ai_generated": attempt.ai_generated,
+            "origin": attempt.origin,
+            "tier": quiz.tier,
+            "difficulty": quiz.difficulty,
+            "quiz_provenance": json_safe(quiz.provenance or {}),
+            "created_by": attempt.created_by,
+            "started_at": isoformat(attempt.started_at),
+            "submitted_at": isoformat(attempt.submitted_at),
+            "created_at": isoformat(attempt.created_at),
+        }
 
     async def _persist_success(
         self,
@@ -1539,21 +1868,6 @@ class QuizService:
         resolver = EvidenceResolver(session, public_base_url=self.settings.public_base_url)
         items: list[dict[str, Any]] = []
         for row in rows:
-            records = [
-                EvidenceRecord(
-                    source_id=str(citation.get("source_id") or ""),
-                    page=citation.get("page") if isinstance(citation.get("page"), int) else None,
-                    quote=str(citation.get("quote") or ""),
-                    bbox=[
-                        float(value)
-                        for value in citation.get("bbox") or []
-                        if isinstance(value, int | float) and not isinstance(value, bool)
-                    ],
-                )
-                for citation in row.citations or []
-                if isinstance(citation, dict)
-            ]
-            resolved = await resolver.resolve_many(records)
             items.append(
                 {
                     "id": str(row.id),
@@ -1567,7 +1881,7 @@ class QuizService:
                     "concept_ids": list(row.concept_ids or []),
                     "status": row.status,
                     "ai_generated": row.ai_generated,
-                    "citations": [evidence.as_dict() for evidence in resolved],
+                    "citations": await self._item_citations(row, resolver),
                     "created_at": isoformat(row.created_at),
                     "updated_at": isoformat(row.updated_at),
                 }
@@ -1603,4 +1917,5 @@ __all__ = [
     "GeneratedQuiz",
     "QuizError",
     "QuizService",
+    "SubmittedAnswer",
 ]

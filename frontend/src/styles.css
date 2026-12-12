@@ -1605,3 +1605,133 @@ textarea:focus {
   color: var(--danger);
   font-size: 0.82rem;
 }
+
+.quiz-runner {
+  display: grid;
+  gap: 1rem;
+}
+
+.quiz-runner-bar,
+.quiz-result-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.quiz-runner-bar h2,
+.quiz-result-heading h2 {
+  margin: 0 0 0.3rem;
+}
+
+.quiz-runner-bar p,
+.quiz-result-heading p {
+  margin: 0;
+}
+
+.quiz-runner-status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.quiz-runner-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.6rem;
+}
+
+.quiz-answer-options {
+  display: grid;
+  gap: 0.45rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.quiz-answer-options legend {
+  margin-bottom: 0.45rem;
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
+.quiz-answer-choice {
+  cursor: pointer;
+}
+
+.quiz-answer-choice input {
+  width: auto;
+  margin: 0;
+}
+
+.quiz-answer-choice.selected {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.quiz-choice.incorrect {
+  border-color: #dfb6b0;
+  background: #fbeeed;
+}
+
+.quiz-numeric-input {
+  display: grid;
+  gap: 0.35rem;
+  max-width: 18rem;
+}
+
+.quiz-result-heading {
+  margin-bottom: 1rem;
+}
+
+.quiz-score {
+  display: grid;
+  gap: 0.15rem;
+  justify-items: end;
+  text-align: right;
+}
+
+.quiz-score strong {
+  font-size: 2rem;
+  line-height: 1;
+}
+
+.quiz-item.is-correct {
+  border-left: 4px solid var(--accent);
+}
+
+.quiz-item.is-incorrect {
+  border-left: 4px solid var(--danger);
+}
+
+.quiz-attempt-list {
+  display: grid;
+  gap: 0.55rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.quiz-attempt-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 0.6rem;
+  background: var(--surface-strong);
+}
+
+.quiz-attempt-meta {
+  font-size: 0.78rem;
+}
+
+@media (max-width: 640px) {
+  .quiz-score {
+    justify-items: start;
+    text-align: left;
+  }
+}

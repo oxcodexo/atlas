@@ -1090,6 +1090,74 @@ export interface QuizGenerateResponse {
   language_source: "request" | "ui";
 }
 
+export interface QuizAttemptAnswerInput {
+  item_id: string;
+  choice_id?: string;
+  value?: string;
+}
+
+export interface QuizAttemptInput {
+  answers: QuizAttemptAnswerInput[];
+  duration_seconds: number;
+}
+
+export interface QuizAttemptFeedback {
+  item_id: string;
+  position: number;
+  mode: QuizMode;
+  prompt: string;
+  difficulty: QuizDifficulty;
+  concept_ids: string[];
+  response: {
+    choice_id?: string;
+    choice_text?: string;
+    value?: number;
+    raw?: string;
+  };
+  answer_key: {
+    choice_id?: string;
+    choice_text?: string;
+    value?: number;
+    tolerance?: number;
+  };
+  is_correct: boolean;
+  score: number;
+  rationale: string;
+  citations: WikiResolvedEvidence[];
+}
+
+export interface QuizAttempt {
+  id: string;
+  quiz_id: string;
+  course: SourceCourse;
+  quiz_title: string;
+  mode: QuizMode;
+  score: number;
+  correct_count: number;
+  item_count: number;
+  duration_seconds: number;
+  item_ids: string[];
+  concept_ids: string[];
+  answers: QuizAttemptFeedback[];
+  ai_generated: boolean;
+  origin: WikiOrigin;
+  tier: ReviewTier;
+  difficulty: QuizDifficulty | "mixed";
+  quiz_provenance: QuizProvenance;
+  created_by: string;
+  started_at: string;
+  submitted_at: string;
+  created_at: string;
+}
+
+export interface QuizAttemptResponse {
+  attempt: QuizAttempt;
+}
+
+export interface QuizAttemptListResponse {
+  items: QuizAttempt[];
+}
+
 export async function listQuizzes(
   input: QuizListInput = {},
 ): Promise<QuizListResponse> {
@@ -1122,4 +1190,25 @@ export async function generateQuiz(
     method: "POST",
     body: JSON.stringify(input),
   });
+}
+
+export async function submitQuizAttempt(
+  quizId: string,
+  input: QuizAttemptInput,
+): Promise<QuizAttemptResponse> {
+  return request<QuizAttemptResponse>(
+    `/api/quizzes/${encodeURIComponent(quizId)}/attempts`,
+    {
+      method: "POST",
+      body: JSON.stringify(input),
+    },
+  );
+}
+
+export async function listQuizAttempts(
+  quizId: string,
+): Promise<QuizAttemptListResponse> {
+  return request<QuizAttemptListResponse>(
+    `/api/quizzes/${encodeURIComponent(quizId)}/attempts`,
+  );
 }

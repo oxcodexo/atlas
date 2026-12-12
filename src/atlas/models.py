@@ -514,6 +514,41 @@ class QuizItem(Base):
     quiz: Mapped[Quiz] = relationship(back_populates="items")
 
 
+class QuizAttempt(Base):
+    """One self-contained student submission to a generated quiz."""
+
+    __tablename__ = "quiz_attempts"
+    __table_args__ = (
+        CheckConstraint("score >= 0 AND score <= 1", name="ck_quiz_attempts_score"),
+        CheckConstraint("item_count >= 1", name="ck_quiz_attempts_item_count"),
+        CheckConstraint("duration_seconds >= 0", name="ck_quiz_attempts_duration"),
+        Index("ix_quiz_attempts_quiz_submitted", "quiz_id", "submitted_at"),
+        Index("ix_quiz_attempts_user_submitted", "user_id", "submitted_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    quiz_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("quizzes.id", ondelete="CASCADE"), index=True
+    )
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    created_by: Mapped[str] = mapped_column(String(64))
+    mode: Mapped[str] = mapped_column(String(32))
+    score: Mapped[float] = mapped_column(Float)
+    correct_count: Mapped[int] = mapped_column(Integer)
+    item_count: Mapped[int] = mapped_column(Integer)
+    duration_seconds: Mapped[int] = mapped_column(Integer)
+    answers: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list)
+    item_ids: Mapped[list[str]] = mapped_column(JSONB, default=list)
+    concept_ids: Mapped[list[str]] = mapped_column(JSONB, default=list)
+    ai_generated: Mapped[bool] = mapped_column(Boolean, default=True)
+    origin: Mapped[str] = mapped_column(String(16), default="official")
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    submitted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, server_default=func.now()
+    )
+
+
 class AuditLog(Base):
     """Local audit trail for reviews, agent writes, and model calls."""
 

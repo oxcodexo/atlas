@@ -399,6 +399,10 @@ filters and citation deep links, and logout.
 - `POST /api/review/items` — submit a page, quiz item, or exam simulation for review (CSRF required).
 - `POST /api/review/items/{id}/decide` — approve, reject, or request changes; decisions are audited and page approvals commit to Git (CSRF required).
 - `POST /api/review/seed` — create or reuse the seeded demo draft for the review queue (CSRF required).
+- `POST /api/quizzes/generate` — generate an evidence-grounded practice quiz from approved wiki pages (CSRF required).
+- `GET /api/quizzes` and `GET /api/quizzes/{id}` — list generated quizzes and read items, provenance, status, and resolved citations.
+- `POST /api/quizzes/{id}/attempts` — deterministically grade a multiple-choice or numeric attempt, with per-item feedback and stored item/concept evidence (CSRF required).
+- `GET /api/quizzes/{id}/attempts` — timestamped attempt history with answers, scores, durations, item IDs, and concept IDs.
 - `POST /mcp/{scope}` — Streamable HTTP MCP with a per-scope bearer token; exposes the read tools plus scoped draft, proposal, and review tools, and rejects `personal`/`restricted` content.
 
 Every state-changing request under `/api` requires a `X-CSRF-Token` header that

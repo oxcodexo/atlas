@@ -13,7 +13,7 @@ from atlas.api.common import actor_name
 from atlas.api.deps import get_current_session, get_db, require_session_csrf
 from atlas.language import UserLanguage, ui_language_or_default
 from atlas.models import AuthSession, User
-from atlas.quizzes import QuizError, QuizService
+from atlas.quizzes import QuizError, QuizService, SubmittedAnswer
 from atlas.review import ReviewService
 from atlas.scopes import Course
 from atlas.wiki import WikiService
@@ -35,6 +35,21 @@ class QuizGenerateRequest(BaseModel):
     difficulty: QuizDifficulty | None = None
     language: UserLanguage | None = None
     exam_critical: bool = False
+
+
+class QuizAttemptAnswerRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    item_id: str = Field(min_length=1, max_length=100)
+    choice_id: str | None = Field(default=None, max_length=100)
+    value: str | None = Field(default=None, max_length=100)
+
+
+class QuizAttemptRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    answers: list[QuizAttemptAnswerRequest] = Field(max_length=100)
+    duration_seconds: int = 0
 
 
 def _service(request: Request) -> QuizService:
@@ -102,6 +117,49 @@ async def get_quiz(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> dict[str, Any]:
     return {"quiz": await _service(request).get_quiz(db, _quiz_id(quiz_id))}
+
+
+@router.post("/{quiz_id}/attempts", status_code=201)
+async def submit_quiz_attempt(
+    quiz_id: str,
+    payload: QuizAttemptRequest,
+    request: Request,
+    session: Annotated[AuthSession, Depends(require_session_csrf)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> dict[str, Any]:
+    attempt = await _service(request).submit_attempt(
+        db,
+        quiz_id=_quiz_id(quiz_id),
+        user_id=session.user_id,
+        actor=await actor_name(db, session),
+        answers=[
+            SubmittedAnswer(
+                item_id=answer.item_id,
+                choice_id=answer.choice_id,
+                value=answer.value,
+            )
+            for answer in payload.answers
+        ],
+        duration_seconds=payload.duration_seconds,
+    )
+    return {"attempt": attempt}
+
+
+@router.get("/{quiz_id}/attempts")
+async def list_quiz_attempts(
+    quiz_id: str,
+    request: Request,
+    session: Annotated[AuthSession, Depends(get_current_session)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+) -> dict[str, Any]:
+    items = await _service(request).list_attempts(
+        db,
+        quiz_id=_quiz_id(quiz_id),
+        user_id=session.user_id,
+        limit=limit,
+    )
+    return {"items": items}
 
 
 def _quiz_id(value: str) -> uuid.UUID:
