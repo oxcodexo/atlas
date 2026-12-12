@@ -358,11 +358,13 @@ make e2e           # build SPA + Playwright browser suite
 `make test` requires a running Docker daemon because it starts
 `pgvector/pgvector:pg17` through testcontainers and applies the same Alembic
 migrations used in production. The Playwright browser suite starts its own
-disposable PostgreSQL container and the real FastAPI app, then verifies login,
-the protected shell, `/system` health cards, session persistence on reload,
-ingestion-settings save/reload/reset, source citation fidelity across a language
-switch, separate source kind/format badges and format filtering, hybrid search
-filters and citation deep links, and logout.
+disposable PostgreSQL container and the real FastAPI app, then verifies login
+and language persistence, the protected shell and `/system` health cards,
+ingestion-settings save/reload/reset, sensitivity badges, wiki
+create/edit/approve/search, review approve and request-changes flows, taking a
+quiz with deterministic feedback and attempt history, source citation fidelity
+across a language switch, separate source kind/format badges and filtering,
+hybrid search filters and citation deep links, and logout.
 
 ## API and security
 
@@ -400,8 +402,8 @@ filters and citation deep links, and logout.
 - `POST /api/review/items/{id}/decide` — approve, reject, or request changes; decisions are audited and page approvals commit to Git (CSRF required).
 - `POST /api/review/seed` — create or reuse the seeded demo draft for the review queue (CSRF required).
 - `POST /api/quizzes/generate` — generate an evidence-grounded practice quiz from approved wiki pages (CSRF required).
-- `GET /api/quizzes` and `GET /api/quizzes/{id}` — list generated quizzes and read items, provenance, status, and resolved citations.
-- `POST /api/quizzes/{id}/attempts` — deterministically grade a multiple-choice or numeric attempt, with per-item feedback and stored item/concept evidence (CSRF required).
+- `GET /api/quizzes` and `GET /api/quizzes/{id}` — list generated quizzes and read items, provenance, status, and resolved citations. Approved quiz detail hides answer keys and rationales until an attempt is graded; pending-review detail keeps them.
+- `POST /api/quizzes/{id}/attempts` — deterministically grade a multiple-choice or numeric attempt, with per-item feedback and stored item/concept evidence (CSRF required). Attempts on a quiz that is not approved return `409 quiz.not_ready`.
 - `GET /api/quizzes/{id}/attempts` — timestamped attempt history with answers, scores, durations, item IDs, and concept IDs.
 - `POST /mcp/{scope}` — Streamable HTTP MCP with a per-scope bearer token; exposes the read tools plus scoped draft, proposal, and review tools, and rejects `personal`/`restricted` content.
 

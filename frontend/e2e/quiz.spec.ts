@@ -185,6 +185,13 @@ test("student starts and submits a five-question quiz", async ({ page }) => {
 
   await page.getByTestId("quiz-start").click();
   await expect(page.getByTestId("quiz-runner")).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Recursion practice" }),
+  ).toBeVisible();
+  await expect(page.getByTestId("quiz-provenance")).toContainText(
+    "openai/gpt-4o-mini",
+  );
+  await expect(page.getByText("AI generated").first()).toBeVisible();
 
   const submit = page.getByTestId("quiz-submit-attempt");
   await expect(submit).toBeDisabled();

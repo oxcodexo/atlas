@@ -51,7 +51,6 @@ export function QuizRunner({
       return;
     }
     if (missingCount > 0) {
-      setError(t("quizzes.attempt.answerAll"));
       return;
     }
     const duration = Math.max(

@@ -45,34 +45,65 @@ function AttemptFeedbackItem({
 
       <p className="quiz-prompt">{answer.prompt}</p>
 
-      {item && item.choices.length > 0 ? (
-        <ul className="quiz-choices">
-          {item.choices.map((choice) => {
-            const selected = selectedChoice === choice.id;
-            const correct = correctChoice === choice.id;
-            return (
+      {answer.mode === "multiple_choice" ? (
+        item && item.choices.length > 0 ? (
+          <ul className="quiz-choices">
+            {item.choices.map((choice) => {
+              const selected = selectedChoice === choice.id;
+              const correct = correctChoice === choice.id;
+              return (
+                <li
+                  key={choice.id}
+                  className={`quiz-choice${correct ? " correct" : ""}${
+                    selected && !correct ? " incorrect" : ""
+                  }`}
+                >
+                  <span className="quiz-choice-id">{choice.id}</span>
+                  <span>{choice.text}</span>
+                  {selected ? (
+                    <span className="badge neutral">
+                      {t("quizzes.attempt.yourAnswer")}
+                    </span>
+                  ) : null}
+                  {correct ? (
+                    <span className="badge ok">
+                      {t("quizzes.detail.correctChoice")}
+                    </span>
+                  ) : null}
+                </li>
+              );
+            })}
+          </ul>
+        ) : (
+          <ul className="quiz-choices">
+            {answer.response.choice_text ? (
               <li
-                key={choice.id}
-                className={`quiz-choice${correct ? " correct" : ""}${
-                  selected && !correct ? " incorrect" : ""
+                className={`quiz-choice${
+                  answer.is_correct ? " correct" : " incorrect"
                 }`}
               >
-                <span className="quiz-choice-id">{choice.id}</span>
-                <span>{choice.text}</span>
-                {selected ? (
-                  <span className="badge neutral">
-                    {t("quizzes.attempt.yourAnswer")}
-                  </span>
-                ) : null}
-                {correct ? (
-                  <span className="badge ok">
-                    {t("quizzes.detail.correctChoice")}
-                  </span>
-                ) : null}
+                <span className="quiz-choice-id">
+                  {answer.response.choice_id}
+                </span>
+                <span>{answer.response.choice_text}</span>
+                <span className="badge neutral">
+                  {t("quizzes.attempt.yourAnswer")}
+                </span>
               </li>
-            );
-          })}
-        </ul>
+            ) : null}
+            {!answer.is_correct && answer.answer_key.choice_text ? (
+              <li className="quiz-choice correct">
+                <span className="quiz-choice-id">
+                  {answer.answer_key.choice_id}
+                </span>
+                <span>{answer.answer_key.choice_text}</span>
+                <span className="badge ok">
+                  {t("quizzes.detail.correctChoice")}
+                </span>
+              </li>
+            ) : null}
+          </ul>
+        )
       ) : (
         <div className="quiz-numeric-answer">
           <p>

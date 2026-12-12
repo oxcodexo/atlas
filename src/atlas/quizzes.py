@@ -314,19 +314,26 @@ def _normalize_stem(value: str) -> str:
     return re.sub(r"[\W_]+", " ", value.casefold()).strip()
 
 
+def _finite_number(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    number = float(value)
+    return number if math.isfinite(number) else None
+
+
 def _parse_numeric_answer(value: str) -> float | None:
     clean = value.strip()
     if not clean:
         return None
-    # A comma is always a decimal separator here; thousands separators are
-    # ambiguous across locales, so students should type the digits only.
+    # A comma always means a decimal separator here (French style, "3,14").
+    # Thousands separators are unsupported: "1,000" is parsed as 1.0.
     if "," in clean and "." not in clean:
         clean = clean.replace(",", ".")
     try:
         parsed = float(clean)
     except ValueError:
         return None
-    return parsed if math.isfinite(parsed) else None
+    return _finite_number(parsed)
 
 
 def _language_mismatch(text: str, expected: UserLanguage) -> UserLanguage | None:
@@ -826,17 +833,9 @@ class QuizService:
                     details={"item_id": str(item.id)},
                 )
             key = item.answer_key if isinstance(item.answer_key, dict) else {}
-            expected = key.get("value")
-            tolerance = key.get("tolerance", 0)
-            if (
-                not isinstance(expected, int | float)
-                or isinstance(expected, bool)
-                or not math.isfinite(float(expected))
-                or not isinstance(tolerance, int | float)
-                or isinstance(tolerance, bool)
-                or not math.isfinite(float(tolerance))
-                or float(tolerance) < 0
-            ):
+            expected = _finite_number(key.get("value"))
+            tolerance = _finite_number(key.get("tolerance", 0))
+            if expected is None or tolerance is None or tolerance < 0:
                 raise QuizError(
                     "quiz.attempt_unusable_answer_key",
                     "This item has no usable numeric answer key.",
@@ -844,11 +843,8 @@ class QuizService:
                     details={"item_id": str(item.id)},
                 )
             response = {"value": value, "raw": submitted.value.strip()}
-            answer_key = {
-                "value": float(expected),
-                "tolerance": float(tolerance),
-            }
-            is_correct = abs(value - float(expected)) <= float(tolerance)
+            answer_key = {"value": expected, "tolerance": tolerance}
+            is_correct = abs(value - expected) <= tolerance
         else:
             raise QuizError(
                 "quiz.attempt_invalid_answer",
