@@ -709,6 +709,7 @@
   "quiz.attempt_unusable_answer_key": "This item has no usable numeric answer key.",
   "quizzes.attempt.takeTitle": "Take the quiz",
   "quizzes.attempt.takeLead": "Answer every question, then submit once. Grading is deterministic and uses no model call.",
+  "quizzes.attempt.start": "Start quiz",
   "quizzes.attempt.answerAll": "Answer every question before submitting.",
   "quizzes.attempt.answered": "Answered {{answered}} of {{total}}",
   "quizzes.attempt.elapsed": "Elapsed {{duration}}",

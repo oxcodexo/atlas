@@ -19,7 +19,6 @@ import math
 import re
 import uuid
 from dataclasses import dataclass
-from datetime import timedelta
 from typing import Any
 
 import httpx
@@ -319,6 +318,8 @@ def _parse_numeric_answer(value: str) -> float | None:
     clean = value.strip()
     if not clean:
         return None
+    # A comma is always a decimal separator here; thousands separators are
+    # ambiguous across locales, so students should type the digits only.
     if "," in clean and "." not in clean:
         clean = clean.replace(",", ".")
     try:
@@ -601,11 +602,11 @@ class QuizService:
         rows = (await session.execute(statement)).all()
         return [self._summary(quiz, int(count)) for quiz, count in rows]
 
-    async def get_quiz(
+    async def _quiz_or_raise(
         self,
         session: AsyncSession,
         quiz_id: uuid.UUID,
-    ) -> dict[str, Any]:
+    ) -> Quiz:
         quiz = await session.get(Quiz, quiz_id)
         if quiz is None:
             raise QuizError(
@@ -614,7 +615,19 @@ class QuizService:
                 status_code=404,
                 details={"quiz_id": str(quiz_id)},
             )
-        return await self._detail(session, quiz)
+        return quiz
+
+    async def get_quiz(
+        self,
+        session: AsyncSession,
+        quiz_id: uuid.UUID,
+    ) -> dict[str, Any]:
+        quiz = await self._quiz_or_raise(session, quiz_id)
+        return await self._detail(
+            session,
+            quiz,
+            include_answers=quiz.status != "approved",
+        )
 
     async def submit_attempt(
         self,
@@ -626,14 +639,7 @@ class QuizService:
         answers: list[SubmittedAnswer],
         duration_seconds: int,
     ) -> dict[str, Any]:
-        quiz = await session.get(Quiz, quiz_id)
-        if quiz is None:
-            raise QuizError(
-                "quiz.not_found",
-                "The quiz was not found.",
-                status_code=404,
-                details={"quiz_id": str(quiz_id)},
-            )
+        quiz = await self._quiz_or_raise(session, quiz_id)
         rows = list(
             await session.scalars(
                 select(QuizItem)
@@ -715,7 +721,6 @@ class QuizService:
             ),
             ai_generated=quiz.ai_generated,
             origin=quiz.origin,
-            started_at=now - timedelta(seconds=duration_seconds),
             submitted_at=now,
         )
         session.add(attempt)
@@ -749,14 +754,7 @@ class QuizService:
         user_id: int,
         limit: int = 50,
     ) -> list[dict[str, Any]]:
-        quiz = await session.get(Quiz, quiz_id)
-        if quiz is None:
-            raise QuizError(
-                "quiz.not_found",
-                "The quiz was not found.",
-                status_code=404,
-                details={"quiz_id": str(quiz_id)},
-            )
+        quiz = await self._quiz_or_raise(session, quiz_id)
         rows = list(
             await session.scalars(
                 select(QuizAttempt)
@@ -916,7 +914,6 @@ class QuizService:
             "difficulty": quiz.difficulty,
             "quiz_provenance": json_safe(quiz.provenance or {}),
             "created_by": attempt.created_by,
-            "started_at": isoformat(attempt.started_at),
             "submitted_at": isoformat(attempt.submitted_at),
             "created_at": isoformat(attempt.created_at),
         }
@@ -1036,7 +1033,7 @@ class QuizService:
             )
         )
         await session.commit()
-        detail = await self._detail(session, quiz)
+        detail = await self._detail(session, quiz, include_answers=True)
         return GeneratedQuiz(
             quiz=detail,
             review_items=review_items,
@@ -1856,7 +1853,13 @@ class QuizService:
             "attempts": error.get("attempts"),
         }
 
-    async def _detail(self, session: AsyncSession, quiz: Quiz) -> dict[str, Any]:
+    async def _detail(
+        self,
+        session: AsyncSession,
+        quiz: Quiz,
+        *,
+        include_answers: bool = False,
+    ) -> dict[str, Any]:
         rows = list(
             await session.scalars(
                 select(QuizItem)
@@ -1875,8 +1878,8 @@ class QuizService:
                     "mode": row.mode,
                     "prompt": row.prompt,
                     "choices": json_safe(row.choices or []),
-                    "answer_key": json_safe(row.answer_key or {}),
-                    "rationale": row.rationale,
+                    "answer_key": json_safe(row.answer_key or {}) if include_answers else {},
+                    "rationale": row.rationale if include_answers else "",
                     "difficulty": row.difficulty,
                     "concept_ids": list(row.concept_ids or []),
                     "status": row.status,

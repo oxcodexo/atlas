@@ -171,8 +171,8 @@ manual evaluation harness for model or prompt changes, not a pass/fail CI test.
 
 ## Assessment and learning
 
-**Attempt** — One student submission to a quiz item, with answer, score,
-feedback, duration, item, and concept IDs.
+**Attempt** — One student submission to a generated quiz, with per-item
+answers, scores, feedback, citations, duration, and item/concept IDs.
 
 **Mastery** — A Beta posterior per concept derived from quiz evidence, with
 confidence and a `weak` (< 0.4), `developing` (0.4–0.7), or `strong` (> 0.7)

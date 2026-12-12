@@ -1145,7 +1145,6 @@ export interface QuizAttempt {
   difficulty: QuizDifficulty | "mixed";
   quiz_provenance: QuizProvenance;
   created_by: string;
-  started_at: string;
   submitted_at: string;
   created_at: string;
 }

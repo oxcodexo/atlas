@@ -104,14 +104,12 @@ async def test_multiple_choice_attempt_is_graded_with_feedback_and_citations(
     assert stored[0]["answers"][0]["item_id"] == item["id"]
 
 
-@pytest.mark.parametrize("choice_id", ["B"])
 async def test_incorrect_multiple_choice_is_scored_zero_with_the_correct_answer(
     client: httpx.AsyncClient,
     login,
     app,
     database: Database,
     fake_upstream,
-    choice_id: str,
 ) -> None:
     headers, quiz = await create_quiz(client, login, app, database, fake_upstream)
     item = quiz["items"][0]
@@ -119,7 +117,7 @@ async def test_incorrect_multiple_choice_is_scored_zero_with_the_correct_answer(
     response = await client.post(
         f"/api/quizzes/{quiz['id']}/attempts",
         json={
-            "answers": [{"item_id": item["id"], "choice_id": choice_id}],
+            "answers": [{"item_id": item["id"], "choice_id": "B"}],
             "duration_seconds": 9,
         },
         headers=headers,
@@ -190,6 +188,91 @@ async def test_numeric_answers_are_graded_deterministically_within_tolerance(
     assert outside.status_code == 201, outside.text
     assert outside.json()["attempt"]["score"] == 0.0
     assert outside.json()["attempt"]["answers"][0]["is_correct"] is False
+
+
+async def test_approved_quiz_detail_hides_answers_until_an_attempt_is_graded(
+    client: httpx.AsyncClient,
+    login,
+    app,
+    database: Database,
+    fake_upstream,
+) -> None:
+    headers, quiz = await create_quiz(client, login, app, database, fake_upstream)
+    item = quiz["items"][0]
+
+    detail = await client.get(f"/api/quizzes/{quiz['id']}", headers=headers)
+    assert detail.status_code == 200, detail.text
+    hidden = detail.json()["quiz"]["items"][0]
+    assert hidden["answer_key"] == {}
+    assert hidden["rationale"] == ""
+
+    response = await client.post(
+        f"/api/quizzes/{quiz['id']}/attempts",
+        json={
+            "answers": [{"item_id": item["id"], "choice_id": "A"}],
+            "duration_seconds": 5,
+        },
+        headers=headers,
+    )
+    assert response.status_code == 201, response.text
+    feedback = response.json()["attempt"]["answers"][0]
+    assert feedback["answer_key"]["choice_id"] == "A"
+    assert feedback["rationale"]
+
+
+async def test_pending_review_quiz_keeps_answers_for_reviewers(
+    client: httpx.AsyncClient,
+    login,
+    app,
+    database: Database,
+    fake_upstream,
+) -> None:
+    headers, quiz = await create_quiz(
+        client,
+        login,
+        app,
+        database,
+        fake_upstream,
+        exam_critical=True,
+    )
+    assert quiz["status"] == "pending_review"
+
+    detail = await client.get(f"/api/quizzes/{quiz['id']}", headers=headers)
+    assert detail.status_code == 200, detail.text
+    saved = detail.json()["quiz"]
+    assert saved["items"][0]["answer_key"] == {"choice_id": "A"}
+    assert saved["items"][0]["rationale"]
+
+
+async def test_numeric_answers_accept_a_decimal_comma(
+    client: httpx.AsyncClient,
+    login,
+    app,
+    database: Database,
+    fake_upstream,
+) -> None:
+    headers, quiz = await create_quiz(
+        client,
+        login,
+        app,
+        database,
+        fake_upstream,
+        mode="numeric",
+    )
+    item = quiz["items"][0]
+
+    response = await client.post(
+        f"/api/quizzes/{quiz['id']}/attempts",
+        json={
+            "answers": [{"item_id": item["id"], "value": "3,14"}],
+            "duration_seconds": 7,
+        },
+        headers=headers,
+    )
+    assert response.status_code == 201, response.text
+    attempt = response.json()["attempt"]
+    assert attempt["score"] == 1.0
+    assert attempt["answers"][0]["response"] == {"value": 3.14, "raw": "3,14"}
 
 
 @pytest.mark.parametrize(

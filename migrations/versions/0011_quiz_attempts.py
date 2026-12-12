@@ -51,7 +51,6 @@ def upgrade() -> None:
         ),
         sa.Column("ai_generated", sa.Boolean(), nullable=False),
         sa.Column("origin", sa.String(length=16), nullable=False),
-        sa.Column("started_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("submitted_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column(
             "created_at",

@@ -152,7 +152,7 @@ The spec uses the following terms consistently. They seed `GLOSSARY.md` in Phase
 | **Review item** | A queued human decision on a wiki page, quiz item, or exam simulation, with tier `normal` or `exam-critical`. |
 | **Scope** | One of seven authorization boundaries (`atlas` plus six course slugs), each with its own MCP token and write rules. |
 | **Mastery** | A Beta posterior per concept derived from quiz evidence, with confidence and a weak/developing/strong band. |
-| **Attempt** | One student submission to a quiz item, with score, feedback, duration, and concept IDs. |
+| **Attempt** | One student submission to a generated quiz, with per-item answers, scores, feedback, citations, duration, and item/concept IDs. |
 | **Golden set** | Twenty ADA questions with reference answers and citations, used as an evaluation harness, not a CI test. |
 | **Sensitivity** | `course` content may go to cloud providers; `personal` and `restricted` content stays local. |
 
@@ -338,7 +338,8 @@ Grading:
 - Multiple-choice and numeric: deterministic.
 - Code: sandboxed pytest with hidden tests, no network, read-only root, non-root user, tmpfs, and CPU/memory/time/pids limits. Only registered exercises can run.
 - Short answer: rubric plus judge model, with low-confidence results sent to human review.
-- Every attempt stores answer, score, feedback, duration, item, and concept IDs.
+- Every attempt stores each item's answer, score, feedback, duration, item,
+  and concept IDs.
 
 Mastery:
 

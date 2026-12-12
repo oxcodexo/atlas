@@ -709,6 +709,7 @@
   "quiz.attempt_unusable_answer_key": "Cette question n'a pas de clé de réponse numérique utilisable.",
   "quizzes.attempt.takeTitle": "Passer le quiz",
   "quizzes.attempt.takeLead": "Répondez à toutes les questions, puis soumettez une seule fois. La correction est déterministe et n'appelle aucun modèle.",
+  "quizzes.attempt.start": "Commencer le quiz",
   "quizzes.attempt.answerAll": "Répondez à toutes les questions avant de soumettre.",
   "quizzes.attempt.answered": "{{answered}} sur {{total}} répondues",
   "quizzes.attempt.elapsed": "Temps écoulé {{duration}}",

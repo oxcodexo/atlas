@@ -37,7 +37,7 @@ test("seeded draft shows a diff and can be approved end to end", async ({
   await page.getByTestId("review-approve").click();
   await expect(page.getByTestId("review-notice")).toContainText("Approved");
 
-  await page.goto("/wiki/ada.concept.review-queue-demo");
+  await page.goto("/wiki/ada.note.review-queue-demo");
   await expect(page.getByTestId("wiki-page-title")).toHaveText(
     "Review queue demo",
   );

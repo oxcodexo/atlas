@@ -424,7 +424,7 @@ compose.yaml        loopback-only local stack
 
 ## Out of scope for this ticket
 
-Quizzes, mastery, backups, and Tailscale arrive in later tickets. The schema and
-service boundaries here are deliberately small so those features can land
-without reshaping auth, the worker, the source pipeline, the wiki write path, or
-the MCP read surface.
+Mastery, progress dashboards, backups, and Tailscale arrive in later tickets.
+The schema and service boundaries here are deliberately small so those features
+can land without reshaping auth, the worker, the source pipeline, the wiki write
+path, or the MCP read surface.

@@ -542,7 +542,6 @@ class QuizAttempt(Base):
     concept_ids: Mapped[list[str]] = mapped_column(JSONB, default=list)
     ai_generated: Mapped[bool] = mapped_column(Boolean, default=True)
     origin: Mapped[str] = mapped_column(String(16), default="official")
-    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     submitted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, server_default=func.now()
