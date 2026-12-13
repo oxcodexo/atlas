@@ -32,3 +32,24 @@ Verification:
 - Real Docker smoke against `atlas-sandbox:0.1.0` returned pass, test-failure,
   syntax-error, network-violation, process-violation, and timeout responses;
   the smoke container was removed afterward.
+
+Review follow-up in `4e7235f` (fix: address code sandbox review findings):
+added French rationales and localized sandbox feedback codes, fixed the
+`os._exit(0)` grading bypass, introduced
+`quiz.attempt_unusable_code_answer_key`, advertised only concepts covered by
+the selected exercises, bounded the runner service itself with CPU, memory, and
+PID limits, corrected the dev docs, renumbered the ADR, and recorded the deferred
+MCP `sandbox_run` tool as ticket 29.
+
+Verification after the review fixes:
+
+- `uv run pytest -q` — 356 passed.
+- `uv run ruff check src tests migrations scripts`,
+  `uv run ruff format --check src tests migrations scripts`,
+  `uv run mypy src` — clean.
+- `npm --prefix frontend run build` — locales (864 keys), `tsc --noEmit`,
+  Vite build.
+- `npm --prefix frontend run e2e` — 14 passed.
+- `docker compose config --quiet` — valid.
+- Real runner smoke confirmed `feedback_code` on pass/fail/network/timeout and
+  returned `error`/`tests_not_run` for an `os._exit(0)` solution.
