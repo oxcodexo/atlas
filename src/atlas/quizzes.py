@@ -30,6 +30,7 @@ import httpx
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from atlas.code_exercises import get_code_exercise, select_code_exercises
 from atlas.config import Settings
 from atlas.drafting import LANGUAGE_NAMES, resolve_request_language
 from atlas.evidence import EvidenceRecord, EvidenceResolver, ResolvedEvidence
@@ -38,6 +39,7 @@ from atlas.models import AuditLog, Quiz, QuizAttempt, QuizItem, WikiEvidence, Wi
 from atlas.progress import GradedAnswer
 from atlas.progress import record_attempt as record_mastery_attempt
 from atlas.review import ReviewService
+from atlas.sandbox import SandboxClient, SandboxError
 from atlas.sensitivity import may_leave_machine
 from atlas.wiki import (
     OFFICIAL_SOURCE_KINDS,
@@ -50,13 +52,14 @@ from atlas.wiki import (
 
 logger = logging.getLogger("atlas.quizzes")
 
-QuizMode = Literal["multiple_choice", "numeric", "short_answer"]
+QuizMode = Literal["multiple_choice", "numeric", "short_answer", "code"]
 QuizDifficulty = Literal["easy", "medium", "hard"]
-QUIZ_MODES = ("multiple_choice", "numeric", "short_answer")
+QUIZ_MODES = ("multiple_choice", "numeric", "short_answer", "code")
 QUIZ_DIFFICULTIES = ("easy", "medium", "hard")
 QUIZ_MAX_ATTEMPTS = 3
 QUIZ_SCHEMA_NAME = "atlas_quiz_generation"
 SHORT_ANSWER = "short_answer"
+CODE = "code"
 JUDGE_SCHEMA_NAME = "atlas_short_answer_judge"
 JUDGE_MAX_ATTEMPTS = 2
 JUDGE_CONFIDENCE_THRESHOLD = 0.7
@@ -518,10 +521,12 @@ class QuizService:
         review: ReviewService,
         *,
         http_transport: httpx.AsyncBaseTransport | None = None,
+        sandbox_transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self.settings = settings
         self.review = review
         self.http_transport = http_transport
+        self.sandbox = SandboxClient(settings, transport=sandbox_transport)
 
     async def generate(
         self,
@@ -595,6 +600,20 @@ class QuizService:
         )
         session.add(quiz)
         await session.commit()
+
+        if mode == CODE:
+            return await self._generate_code_quiz(
+                session,
+                quiz,
+                actor=actor,
+                course=course,
+                concepts=concepts,
+                count=count,
+                difficulty=difficulty,
+                language=language,
+                language_source=language_source,
+                exam_critical=exam_critical,
+            )
 
         evidence = await self._retrieve_evidence(
             session,
@@ -1043,6 +1062,8 @@ class QuizService:
                 citations=citations,
                 language=language,
             )
+        elif item.mode == CODE:
+            return await self._grade_code(item, submitted, citations=citations)
         else:
             raise QuizError(
                 "quiz.attempt_invalid_answer",
@@ -1064,6 +1085,85 @@ class QuizService:
             "score": 1.0 if is_correct else 0.0,
             "rationale": item.rationale,
             "citations": citations,
+        }
+
+    async def _grade_code(
+        self,
+        item: QuizItem,
+        submitted: SubmittedAnswer,
+        *,
+        citations: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        if submitted.value is None or submitted.choice_id is not None:
+            raise QuizError(
+                "quiz.attempt_invalid_answer",
+                "A code answer must provide exactly one source submission.",
+                status_code=422,
+                details={"item_id": str(item.id), "mode": item.mode},
+            )
+        code = submitted.value
+        if not code.strip():
+            raise QuizError(
+                "quiz.attempt_invalid_answer",
+                "A code answer must not be empty.",
+                status_code=422,
+                details={"item_id": str(item.id), "mode": item.mode},
+            )
+        if len(code.encode("utf-8")) > self.settings.sandbox_max_code_bytes:
+            raise QuizError(
+                "quiz.attempt_code_too_long",
+                "The code submission is too large for the sandbox.",
+                status_code=422,
+                details={
+                    "item_id": str(item.id),
+                    "max_bytes": self.settings.sandbox_max_code_bytes,
+                },
+            )
+
+        key = item.answer_key if isinstance(item.answer_key, dict) else {}
+        exercise_id = key.get("exercise_id")
+        if not isinstance(exercise_id, str) or not exercise_id.strip():
+            raise QuizError(
+                "quiz.attempt_unusable_answer_key",
+                "This code item has no registered exercise.",
+                status_code=409,
+                details={"item_id": str(item.id)},
+            )
+        exercise = get_code_exercise(exercise_id)
+        if exercise is None:
+            raise QuizError(
+                "quiz.exercise_unavailable",
+                "This code exercise is no longer registered in the sandbox.",
+                status_code=409,
+                details={"item_id": str(item.id), "exercise_id": exercise_id},
+            )
+
+        try:
+            result = await self.sandbox.run(exercise_id=exercise.id, code=code)
+        except SandboxError as exc:
+            raise QuizError(
+                exc.code,
+                exc.message,
+                status_code=exc.status_code,
+            ) from exc
+
+        return {
+            "item_id": str(item.id),
+            "position": item.position,
+            "mode": item.mode,
+            "prompt": item.prompt,
+            "difficulty": item.difficulty,
+            "concept_ids": list(item.concept_ids or []),
+            "response": {"value": code},
+            "answer_key": {
+                "exercise_id": exercise.id,
+                "function_name": exercise.function_name,
+            },
+            "is_correct": result.passed,
+            "score": 1.0 if result.passed else 0.0,
+            "rationale": item.rationale,
+            "citations": citations,
+            "sandbox": result.as_dict(),
         }
 
     async def _grade_short_answer(
@@ -1779,6 +1879,165 @@ class QuizService:
                         "tier": quiz.tier,
                         "attempts": attempts,
                         "evidence_count": len(used),
+                        "review_items": len(review_items),
+                    }
+                ),
+            )
+        )
+        await session.commit()
+        detail = await self._detail(session, quiz, include_answers=True)
+        return GeneratedQuiz(
+            quiz=detail,
+            review_items=review_items,
+            language=language,
+            language_source=language_source,
+        )
+
+    async def _generate_code_quiz(
+        self,
+        session: AsyncSession,
+        quiz: Quiz,
+        *,
+        actor: str,
+        course: str,
+        concepts: list[str],
+        count: int,
+        difficulty: str | None,
+        language: UserLanguage,
+        language_source: LanguageSource,
+        exam_critical: bool,
+    ) -> GeneratedQuiz:
+        exercises = select_code_exercises(
+            course=course,
+            concept_ids=concepts,
+            limit=count,
+            difficulty=difficulty,
+        )
+        if not exercises:
+            error = QuizError(
+                "quiz.code_exercises_unavailable",
+                "No registered code exercise is available for that course.",
+                status_code=409,
+                details={"course": course, "concept_ids": concepts},
+            )
+            await self._save_failure(
+                session,
+                quiz,
+                actor=actor,
+                code=error.code,
+                message=error.message,
+                attempts=0,
+                validation_issues=[],
+                raw_attempts=[],
+            )
+            error.details = {
+                **error.details,
+                "quiz_id": str(quiz.id),
+                "draft_saved": True,
+                "retryable": True,
+            }
+            raise error
+
+        status = "pending_review" if exam_critical else "approved"
+        now = utcnow()
+        exercise_difficulties = {exercise.difficulty for exercise in exercises}
+        quiz.difficulty = (
+            next(iter(exercise_difficulties)) if len(exercise_difficulties) == 1 else "mixed"
+        )
+        title = (
+            f"{course.upper()} — exercices de code"
+            if language == "fr"
+            else f"{course.upper()} code practice"
+        )
+        quiz.title = title
+        quiz.status = status
+        quiz.ai_generated = False
+        quiz.origin = "official"
+        quiz.error = None
+        quiz.updated_at = now
+        quiz.provenance = json_safe(
+            {
+                **dict(quiz.provenance or {}),
+                "model": None,
+                "status": status,
+                "generated_at": isoformat(now),
+                "attempts": 0,
+                "evidence_count": 0,
+                "citation_count": 0,
+                "exercise_ids": [exercise.id for exercise in exercises],
+                "language": language,
+                "language_source": language_source,
+            }
+        )
+
+        rows: list[QuizItem] = []
+        for position, exercise in enumerate(exercises, start=1):
+            row = QuizItem(
+                quiz_id=quiz.id,
+                position=position,
+                mode=CODE,
+                prompt=exercise.prompt_fr if language == "fr" else exercise.prompt,
+                choices=[],
+                answer_key={
+                    "exercise_id": exercise.id,
+                    "function_name": exercise.function_name,
+                    "starter_code": exercise.starter_code,
+                },
+                rationale=exercise.rationale,
+                difficulty=exercise.difficulty,
+                concept_ids=list(exercise.concept_ids),
+                citations=[],
+                status=status,
+                ai_generated=False,
+            )
+            session.add(row)
+            rows.append(row)
+        await session.flush()
+
+        review_items: list[dict[str, Any]] = []
+        if exam_critical:
+            for row in rows:
+                review_items.append(
+                    await self.review.submit(
+                        session,
+                        actor=actor,
+                        kind="quiz_item",
+                        target_id=str(row.id),
+                        tier="exam-critical",
+                        title=f"{title} — {row.position}"[:QUIZ_TITLE_MAX],
+                        course=quiz.course,
+                        reason=(
+                            "Exam-critical code exercise requires human review "
+                            "before it can be used."
+                        ),
+                        proposal={
+                            "quiz_id": str(quiz.id),
+                            "prompt": row.prompt,
+                            "choices": [],
+                            "answer_key": row.answer_key,
+                            "rationale": row.rationale,
+                            "difficulty": row.difficulty,
+                            "concept_ids": row.concept_ids,
+                            "citations": [],
+                        },
+                    )
+                )
+
+        session.add(
+            AuditLog(
+                actor=actor,
+                action="quiz.generate",
+                target_type="quiz",
+                target_id=str(quiz.id),
+                details=json_safe(
+                    {
+                        "course": quiz.course,
+                        "mode": CODE,
+                        "status": status,
+                        "tier": quiz.tier,
+                        "attempts": 0,
+                        "evidence_count": 0,
+                        "exercise_ids": [exercise.id for exercise in exercises],
                         "review_items": len(review_items),
                     }
                 ),
@@ -2748,6 +3007,8 @@ class QuizService:
         resolver = EvidenceResolver(session, public_base_url=self.settings.public_base_url)
         items: list[dict[str, Any]] = []
         for row in rows:
+            answer_key = row.answer_key if isinstance(row.answer_key, dict) else {}
+            starter_code = answer_key.get("starter_code")
             items.append(
                 {
                     "id": str(row.id),
@@ -2755,7 +3016,8 @@ class QuizService:
                     "mode": row.mode,
                     "prompt": row.prompt,
                     "choices": json_safe(row.choices or []),
-                    "answer_key": json_safe(row.answer_key or {}) if include_answers else {},
+                    "answer_key": json_safe(answer_key) if include_answers else {},
+                    "starter_code": starter_code if isinstance(starter_code, str) else "",
                     "rationale": row.rationale if include_answers else "",
                     "difficulty": row.difficulty,
                     "concept_ids": list(row.concept_ids or []),
@@ -2789,6 +3051,7 @@ class QuizService:
 
 
 __all__ = [
+    "CODE",
     "JUDGE_CONFIDENCE_THRESHOLD",
     "JUDGE_SCHEMA",
     "JUDGE_SCHEMA_NAME",

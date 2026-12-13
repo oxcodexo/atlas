@@ -981,7 +981,11 @@ export async function seedReviewItem(): Promise<ReviewItemResponse> {
   });
 }
 
-export type QuizMode = "multiple_choice" | "numeric" | "short_answer";
+export type QuizMode =
+  | "multiple_choice"
+  | "numeric"
+  | "short_answer"
+  | "code";
 export type QuizStatus =
   | "generating"
   | "approved"
@@ -1042,6 +1046,25 @@ export interface QuizAnswerKey {
   tolerance?: number;
   reference_answer?: string;
   rubric?: QuizRubricCriterion[];
+  exercise_id?: string;
+  function_name?: string;
+  starter_code?: string;
+}
+
+export type QuizSandboxStatus =
+  | "passed"
+  | "failed"
+  | "timeout"
+  | "violation"
+  | "syntax_error"
+  | "error";
+
+export interface QuizSandboxResult {
+  status: QuizSandboxStatus;
+  feedback: string;
+  tests_passed: number;
+  tests_failed: number;
+  duration_ms: number;
 }
 
 export interface QuizValidationIssue {
@@ -1113,6 +1136,7 @@ export interface QuizItem {
   prompt: string;
   choices: QuizChoice[];
   answer_key: QuizAnswerKey;
+  starter_code: string;
   rationale: string;
   difficulty: QuizDifficulty;
   concept_ids: string[];
@@ -1196,6 +1220,7 @@ export interface QuizAttemptFeedback {
   rationale: string;
   citations: WikiResolvedEvidence[];
   judge?: QuizJudgeAssessment;
+  sandbox?: QuizSandboxResult;
 }
 
 export interface QuizAttempt {

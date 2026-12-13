@@ -18,7 +18,13 @@ export function QuizRunner({
   onSubmitted: (attempt: QuizAttempt) => void;
 }) {
   const { t, i18n } = useTranslation();
-  const [answers, setAnswers] = useState<Record<string, string>>({});
+  const [answers, setAnswers] = useState<Record<string, string>>(() =>
+    Object.fromEntries(
+      quiz.items
+        .filter((item) => item.mode === "code")
+        .map((item) => [item.id, item.starter_code ?? ""]),
+    ),
+  );
   const [startedAt, setStartedAt] = useState<number | null>(null);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [submitting, setSubmitting] = useState(false);
@@ -60,7 +66,12 @@ export function QuizRunner({
     const payload = quiz.items.map((item) =>
       item.mode === "multiple_choice"
         ? { item_id: item.id, choice_id: answers[item.id] }
-        : { item_id: item.id, value: answers[item.id].trim() },
+        : item.mode === "code"
+          ? {
+              item_id: item.id,
+              value: answers[item.id] ?? item.starter_code ?? "",
+            }
+          : { item_id: item.id, value: answers[item.id].trim() },
     );
     setSubmitting(true);
     setError(null);
@@ -168,6 +179,25 @@ export function QuizRunner({
                         setAnswer(item.id, event.target.value)
                       }
                     />
+                  </label>
+                ) : item.mode === "code" ? (
+                  <label className="quiz-code-input">
+                    <span>{t("quizzes.attempt.codeLabel")}</span>
+                    <textarea
+                      rows={14}
+                      spellCheck={false}
+                      autoCapitalize="off"
+                      autoCorrect="off"
+                      data-testid={`quiz-code-${item.id}`}
+                      value={answers[item.id] ?? item.starter_code ?? ""}
+                      placeholder={t("quizzes.attempt.codePlaceholder")}
+                      onChange={(event) =>
+                        setAnswer(item.id, event.target.value)
+                      }
+                    />
+                    <span className="muted quiz-field-hint">
+                      {t("quizzes.attempt.codeHint")}
+                    </span>
                   </label>
                 ) : (
                   <label className="quiz-short-answer-input">

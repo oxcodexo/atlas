@@ -105,6 +105,57 @@ function AttemptFeedbackItem({
             ) : null}
           </ul>
         )
+      ) : answer.mode === "code" ? (
+        <div
+          className="quiz-code-answer"
+          data-testid={`quiz-code-feedback-${answer.item_id}`}
+        >
+          <div className="quiz-code-response">
+            <h3>{t("quizzes.attempt.yourCode")}</h3>
+            <pre>
+              <code>
+                {typeof answer.response.value === "string"
+                  ? answer.response.value
+                  : ""}
+              </code>
+            </pre>
+          </div>
+          {answer.sandbox ? (
+            <div className="quiz-sandbox">
+              <div className="wiki-result-heading">
+                <h3>{t("quizzes.attempt.sandboxFeedback")}</h3>
+                <div className="badges">
+                  <span
+                    className={`badge ${
+                      answer.sandbox.status === "passed"
+                        ? "ok"
+                        : answer.sandbox.status === "failed"
+                          ? "down"
+                          : "pending"
+                    }`}
+                  >
+                    {t(
+                      `quizzes.attempt.sandboxStatus.${answer.sandbox.status}`,
+                    )}
+                  </span>
+                  <span className="badge neutral">
+                    {t("quizzes.attempt.sandboxTests", {
+                      passed: formatNumber(
+                        answer.sandbox.tests_passed,
+                        i18n.language,
+                      ),
+                      failed: formatNumber(
+                        answer.sandbox.tests_failed,
+                        i18n.language,
+                      ),
+                    })}
+                  </span>
+                </div>
+              </div>
+              <p>{answer.sandbox.feedback}</p>
+            </div>
+          ) : null}
+        </div>
       ) : answer.mode === "short_answer" ? (
         <div className="quiz-short-answer">
           <div className="quiz-short-answer-response">

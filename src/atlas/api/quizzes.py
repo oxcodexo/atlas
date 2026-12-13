@@ -57,6 +57,7 @@ def _service(request: Request) -> QuizService:
         settings,
         ReviewService(settings, wiki),
         http_transport=request.app.state.router_transport,
+        sandbox_transport=request.app.state.sandbox_transport,
     )
 
 

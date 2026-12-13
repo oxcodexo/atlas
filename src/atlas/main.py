@@ -37,6 +37,7 @@ def create_app(
     settings: Settings | None = None,
     *,
     http_transport: httpx.AsyncBaseTransport | None = None,
+    sandbox_transport: httpx.AsyncBaseTransport | None = None,
 ) -> FastAPI:
     app_settings = settings or get_settings()
 
@@ -48,6 +49,7 @@ def create_app(
         app.state.db = db
         app.state.security = security
         app.state.router_transport = http_transport
+        app.state.sandbox_transport = sandbox_transport
         app.state.health_checker = HealthChecker(app_settings, db, http_transport=http_transport)
         app.state.wiki = WikiService(app_settings)
         app.state.embedding = EmbeddingService(app_settings, http_transport=http_transport)

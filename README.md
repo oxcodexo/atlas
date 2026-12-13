@@ -21,11 +21,15 @@ recorded in [`docs/adr/`](docs/adr/), and the shared vocabulary is in
 | `router` | `http://127.0.0.1:20128` | 9Router dashboard and OpenAI-compatible API |
 | `db` | internal `data` network only | PostgreSQL 17 + pgvector |
 | `worker` | internal networks only | Postgres-backed job consumer and Docling ingestion |
+| `sandbox` | internal `sandbox` network only | Isolated runner for registered pytest code exercises |
 
 Only the three loopback ports above are published. `db` and `worker` are never
 reachable from the host network. The worker joins the `edge` network without a
 published port so Docling can download its OCR models and LlamaParse can be
-reached when a key is configured.
+reached when a key is configured. The `sandbox` runner has no internet access
+and is the only service with the Docker socket; it starts code-exercise
+containers with no network, a read-only root, tmpfs workspaces, and a non-root
+user.
 
 ## Requirements
 
@@ -370,9 +374,10 @@ disposable PostgreSQL container and the real FastAPI app, then verifies login
 and language persistence, the protected shell and `/system` health cards,
 ingestion-settings save/reload/reset, sensitivity badges, wiki
 create/edit/approve/search, review approve and request-changes flows, taking a
-quiz with deterministic feedback and attempt history, source citation fidelity
-across a language switch, separate source kind/format badges and filtering,
-hybrid search filters and citation deep links, and logout.
+quiz with deterministic feedback and attempt history, editing starter code and
+reading sanitized sandbox feedback, source citation fidelity across a language
+switch, separate source kind/format badges and filtering, hybrid search filters
+and citation deep links, and logout.
 
 ## API and security
 
@@ -409,9 +414,9 @@ hybrid search filters and citation deep links, and logout.
 - `POST /api/review/items` — submit a page, quiz item, or exam simulation for review (CSRF required).
 - `POST /api/review/items/{id}/decide` — approve, reject, or request changes; decisions are audited and page approvals commit to Git (CSRF required).
 - `POST /api/review/seed` — create or reuse the seeded demo draft for the review queue (CSRF required).
-- `POST /api/quizzes/generate` — generate an evidence-grounded practice quiz from approved wiki pages (CSRF required).
-- `GET /api/quizzes` and `GET /api/quizzes/{id}` — list generated quizzes and read items, provenance, status, and resolved citations. Approved quiz detail hides answer keys and rationales until an attempt is graded; pending-review detail keeps them.
-- `POST /api/quizzes/{id}/attempts` — deterministically grade a multiple-choice or numeric attempt, with per-item feedback and stored item/concept evidence (CSRF required). Attempts on a quiz that is not approved return `409 quiz.not_ready`.
+- `POST /api/quizzes/generate` — generate an evidence-grounded practice quiz from approved wiki pages, or a code quiz from the registered exercise catalog (CSRF required).
+- `GET /api/quizzes` and `GET /api/quizzes/{id}` — list generated quizzes and read items, provenance, status, resolved citations, and code starter code. Approved quiz detail hides answer keys and rationales until an attempt is graded; pending-review detail keeps them.
+- `POST /api/quizzes/{id}/attempts` — grade multiple-choice, numeric, short-answer, and code attempts with per-item feedback. Code attempts run hidden pytest tests in the isolated sandbox and store only sanitized status, counts, and feedback (CSRF required). Attempts on a quiz that is not approved return `409 quiz.not_ready`.
 - `GET /api/quizzes/{id}/attempts` — timestamped attempt history with answers, scores, durations, item IDs, and concept IDs.
 - `GET /api/progress` — mastery heatmap, weak concepts, recent attempts, and suggested next concept, filterable by `course`.
 - `GET /api/progress/concepts/{id}` — one concept's Beta estimate, confidence, band, prerequisites, dependants, and supporting attempts.

@@ -509,6 +509,7 @@ class QuizItemDetail(_Output):
     prompt: str
     choices: list[dict[str, Any]]
     answer_key: dict[str, Any]
+    starter_code: str = ""
     rationale: str
     difficulty: str
     concept_ids: list[str]
@@ -584,6 +585,7 @@ class QuizGradedAnswer(_Output):
     rationale: str
     citations: list[QuizCitation]
     judge: dict[str, Any] | None = None
+    sandbox: dict[str, Any] | None = None
 
 
 class QuizAttemptDetail(_Output):
@@ -2317,6 +2319,7 @@ class MCPTools:
             self.settings,
             self._review(),
             http_transport=getattr(self.app.state, "router_transport", None),
+            sandbox_transport=getattr(self.app.state, "sandbox_transport", None),
         )
 
     async def _local_user(self, session: AsyncSession) -> User:

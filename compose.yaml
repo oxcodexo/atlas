@@ -81,6 +81,9 @@ services:
       ATLAS_DRAFTING_MAX_EVIDENCE: ${ATLAS_DRAFTING_MAX_EVIDENCE:-8}
       ATLAS_QUIZ_GENERATION_TIMEOUT_SECONDS: ${ATLAS_QUIZ_GENERATION_TIMEOUT_SECONDS:-60}
       ATLAS_QUIZ_MAX_EVIDENCE: ${ATLAS_QUIZ_MAX_EVIDENCE:-8}
+      ATLAS_SANDBOX_URL: http://sandbox:8090
+      ATLAS_SANDBOX_TIMEOUT_SECONDS: ${ATLAS_SANDBOX_TIMEOUT_SECONDS:-30}
+      ATLAS_SANDBOX_MAX_CODE_BYTES: ${ATLAS_SANDBOX_MAX_CODE_BYTES:-8000}
       ATLAS_EMBEDDING_TIMEOUT_SECONDS: ${ATLAS_EMBEDDING_TIMEOUT_SECONDS:-30}
       ATLAS_EMBEDDING_BATCH_SIZE: ${ATLAS_EMBEDDING_BATCH_SIZE:-32}
       ATLAS_EMBEDDING_MAX_CHARS: ${ATLAS_EMBEDDING_MAX_CHARS:-6000}
@@ -107,12 +110,15 @@ services:
     networks:
       - edge
       - data
+      - sandbox
     depends_on:
       migrate:
         condition: service_completed_successfully
       gateway:
         condition: service_started
       router:
+        condition: service_started
+      sandbox:
         condition: service_started
     healthcheck:
       test:
@@ -169,6 +175,49 @@ services:
       timeout: 5s
       retries: 5
       start_period: 15s
+    security_opt:
+      - no-new-privileges:true
+
+  sandbox:
+    image: atlas-sandbox:0.1.0
+    build:
+      context: .
+      dockerfile: docker/sandbox/Dockerfile
+    restart: unless-stopped
+    init: true
+    environment:
+      ATLAS_SANDBOX_IMAGE: atlas-sandbox:0.1.0
+      ATLAS_SANDBOX_EXERCISES_DIR: /opt/atlas/exercises
+      ATLAS_SANDBOX_DOCKER_SOCKET: /var/run/docker.sock
+      ATLAS_SANDBOX_RUN_TIMEOUT_SECONDS: ${ATLAS_SANDBOX_RUN_TIMEOUT_SECONDS:-15}
+      ATLAS_SANDBOX_MEMORY_BYTES: ${ATLAS_SANDBOX_MEMORY_BYTES:-268435456}
+      ATLAS_SANDBOX_CPUS: ${ATLAS_SANDBOX_CPUS:-0.5}
+      ATLAS_SANDBOX_PIDS_LIMIT: ${ATLAS_SANDBOX_PIDS_LIMIT:-64}
+      ATLAS_SANDBOX_MAX_CODE_BYTES: ${ATLAS_SANDBOX_MAX_CODE_BYTES:-8000}
+      ATLAS_SANDBOX_TMPFS_BYTES: ${ATLAS_SANDBOX_TMPFS_BYTES:-16777216}
+    volumes:
+      # The runner is the only service that may start sandbox containers.
+      # The study API and the gateway never receive this socket.
+      - /var/run/docker.sock:/var/run/docker.sock
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+    cap_drop:
+      - ALL
+    networks:
+      - sandbox
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/health', timeout=2)",
+        ]
+      interval: 10s
+      timeout: 4s
+      retries: 10
+      start_period: 10s
     security_opt:
       - no-new-privileges:true
 
@@ -278,6 +327,8 @@ services:
 networks:
   edge:
   data:
+    internal: true
+  sandbox:
     internal: true
 
 volumes:

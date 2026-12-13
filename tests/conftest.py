@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import shutil
@@ -40,6 +41,53 @@ def run_migrations(database_url: str) -> None:
         capture_output=True,
         text=True,
     )
+
+
+class FakeSandbox:
+    """Fakes the internal code runner at its HTTP boundary."""
+
+    def __init__(self) -> None:
+        self.status = "passed"
+        self.feedback = "All 3 hidden tests passed."
+        self.tests_passed = 3
+        self.tests_failed = 0
+        self.duration_ms = 12
+        self.http_status = 200
+        self.forbidden_ids: set[str] = set()
+        self.raise_connection = False
+        self.raise_timeout = False
+        self.payload: dict[str, Any] | None = None
+        self.requests: list[dict[str, Any]] = []
+
+    @property
+    def transport(self) -> httpx.MockTransport:
+        return httpx.MockTransport(self._handle)
+
+    def _handle(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(json.loads(request.content or b"{}"))
+        if self.raise_connection:
+            raise httpx.ConnectError("connection refused", request=request)
+        if self.raise_timeout:
+            raise httpx.ReadTimeout("timed out", request=request)
+        if self.http_status >= 400:
+            return httpx.Response(self.http_status, json={"detail": "sandbox failed"})
+        if self.payload is not None:
+            return httpx.Response(200, json=self.payload)
+        exercise_id = ""
+        with contextlib.suppress(ValueError, AttributeError):
+            exercise_id = str(json.loads(request.content or b"{}").get("exercise_id") or "")
+        if exercise_id in self.forbidden_ids:
+            return httpx.Response(404, json={"detail": "not registered"})
+        return httpx.Response(
+            200,
+            json={
+                "status": self.status,
+                "feedback": self.feedback,
+                "tests_passed": self.tests_passed,
+                "tests_failed": self.tests_failed,
+                "duration_ms": self.duration_ms,
+            },
+        )
 
 
 class FakeUpstream:
@@ -556,6 +604,8 @@ def settings(postgres_url: str, tmp_path_factory: pytest.TempPathFactory) -> Set
         gateway_token="gateway-test-token",
         router_url="http://router:20128/v1",
         router_api_key="router-test-key",
+        sandbox_url="http://sandbox:8090",
+        sandbox_timeout_seconds=5,
         llamaparse_base_url="http://llamaparse",
         llamaparse_poll_seconds=0,
         llamaparse_timeout_seconds=5,
@@ -591,12 +641,22 @@ def fake_upstream() -> FakeUpstream:
 
 
 @pytest.fixture
+def fake_sandbox() -> FakeSandbox:
+    return FakeSandbox()
+
+
+@pytest.fixture
 async def app(
     settings: Settings,
     clean_database: None,
     fake_upstream: FakeUpstream,
+    fake_sandbox: FakeSandbox,
 ):
-    application = create_app(settings, http_transport=fake_upstream.transport)
+    application = create_app(
+        settings,
+        http_transport=fake_upstream.transport,
+        sandbox_transport=fake_sandbox.transport,
+    )
     async with LifespanManager(application):
         yield application
 

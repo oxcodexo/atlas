@@ -2,7 +2,7 @@ SHELL := /bin/bash
 COMPOSE := docker compose
 COMPOSE_DEV := $(COMPOSE) -f compose.yaml -f compose.dev.yaml
 
-.PHONY: init up down logs ps dev dev-migrate migrate test e2e lint typecheck fmt compose-config smoke-ada smoke-atlas
+.PHONY: init up down logs ps dev dev-migrate migrate test e2e lint typecheck fmt compose-config smoke-ada smoke-atlas sandbox-build
 
 init:
 	./scripts/init-secrets.sh
@@ -22,7 +22,10 @@ logs:
 ps:
 	$(COMPOSE) ps
 
-dev: init
+sandbox-build:
+	$(COMPOSE) build sandbox
+
+dev: init sandbox-build
 	npm --prefix frontend run build
 	$(COMPOSE_DEV) up -d --no-build
 	@echo

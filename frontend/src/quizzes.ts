@@ -11,6 +11,7 @@ export const QUIZ_MODES: QuizMode[] = [
   "multiple_choice",
   "numeric",
   "short_answer",
+  "code",
 ];
 export const QUIZ_STATUSES: QuizStatus[] = [
   "approved",

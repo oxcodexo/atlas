@@ -304,6 +304,26 @@ export function QuizDetailPage() {
                 </div>
               ) : null}
 
+              {revealAnswers && item.mode === "code" ? (
+                <div className="quiz-rationale">
+                  <h3>{t("quizzes.detail.exercise")}</h3>
+                  <p>
+                    <code>{item.answer_key.exercise_id}</code>
+                    {item.answer_key.function_name
+                      ? ` · ${item.answer_key.function_name}`
+                      : ""}
+                  </p>
+                  {item.starter_code ? (
+                    <>
+                      <h3>{t("quizzes.detail.starterCode")}</h3>
+                      <pre>
+                        <code>{item.starter_code}</code>
+                      </pre>
+                    </>
+                  ) : null}
+                </div>
+              ) : null}
+
               {revealAnswers ? (
                 <div className="quiz-rationale">
                   <h3>{t("quizzes.detail.rationale")}</h3>

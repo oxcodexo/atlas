@@ -104,26 +104,72 @@ worker after worker code changes:
 docker compose -f compose.yaml -f compose.dev.yaml restart worker
 ```
 
-Rebuild with `make up` after changing Python dependencies, the Dockerfile, or
-other image contents. The Dockerfile installs dependencies before copying
-`src/`, so later source-only rebuilds reuse the dependency layer.
+`make dev` also rebuilds the small `sandbox` image. Changes under `exercises/`
+or `docker/sandbox/` require that rebuild, then
+`docker compose up -d sandbox` to recreate the runner.
+
+Rebuild the study image with `make up` after changing Python dependencies, the
+study Dockerfile, or other image contents. The Dockerfile installs dependencies
+before copying `src/`, so later source-only rebuilds reuse the dependency layer.
 
 ## Ports and networks
 
 | Service | Address | Network |
 |---|---|---|
-| `study` | `http://127.0.0.1:8000` | `edge`, `data` |
+| `study` | `http://127.0.0.1:8000` | `edge`, `data`, `sandbox` |
 | `gateway` | `http://127.0.0.1:18789` | `edge` |
 | `router` | `http://127.0.0.1:20128` | `edge` |
 | `db` | no host port | `data` (internal) |
 | `worker` | no host port | `data` (internal), `edge` (egress only) |
+| `sandbox` | no host port | `sandbox` (internal, no internet) |
 | `migrate` | one-shot, no port | `data` (internal) |
 
 `data` is marked `internal: true`, so it has no route to the host or the
 internet. The worker also joins `edge` without publishing a port: Docling must
 download OCR models on first use, and the optional LlamaParse fallback needs
-outbound HTTPS. Only loopback ports are published. Do not change these mappings
-to `0.0.0.0` for convenience; remote access will use Tailscale Serve later.
+outbound HTTPS. `sandbox` is also internal and holds only the runner and the
+study service; the runner starts exercise containers with no network at all.
+Only the runner mounts `/var/run/docker.sock`; the study API, worker, gateway,
+and router never do. Only loopback ports are published. Do not change these
+mappings to `0.0.0.0` for convenience; remote access will use Tailscale Serve
+later.
+
+## Code sandbox
+
+`make dev` and `make up` build `atlas-sandbox:0.1.0` from
+`docker/sandbox/Dockerfile`. The image contains the runner process, pytest, the
+hidden exercise tests, and the runtime guard. It is separate from the large
+`atlas-study` image, so code changes do not rebuild Docling or PyTorch.
+
+The runner accepts only `POST /v1/run` with `exercise_id` and `code`. An unknown
+exercise is rejected before Docker is called. A run creates a fresh container
+with no network, a read-only root, non-executable tmpfs workspaces, uid/gid
+65534, all capabilities dropped, `no-new-privileges`, and CPU, memory, PID, and
+wall-clock limits. The defaults are 15 s of execution, 256 MB of memory, 0.5
+CPU, 64 PIDs, and 8 KB of source code; Compose exposes them as
+`ATLAS_SANDBOX_*` settings.
+
+Check the runner from inside the sandbox network:
+
+```bash
+docker compose exec sandbox python -c \
+  "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8090/health').read().decode())"
+```
+
+Health reports the number of registered exercises and whether the Docker socket
+is reachable. Runner logs include the exercise ID, status, test counts, and
+duration, but never hidden test source or raw pytest output. After adding or
+changing an exercise, rebuild and recreate the sandbox:
+
+```bash
+docker compose build sandbox
+docker compose up -d sandbox
+```
+
+The runner needs the Docker socket, which is root-equivalent on the host. Treat
+that service as part of the trusted computing base, keep it unpublished, and do
+not add secrets or mounts to it. Exercise containers are the untrusted boundary
+and always run as the `nobody` user with no host mounts.
 
 ## Source storage and ingestion
 
@@ -336,7 +382,9 @@ secrets/*.txt               mode 600
 Compose mounts secrets as root-owned files outside Swarm. The study image starts
 as root only long enough for `/usr/local/bin/atlas-entrypoint` to read the
 `*_FILE` variables, then drops to the unprivileged `atlas` user with `gosu`.
-Application code never runs as root.
+Study application code never runs as root. The sandbox runner is the exception:
+it starts as root because the Docker socket is root-equivalent, while every
+exercise container runs as uid/gid 65534 with all capabilities dropped.
 
 Rules:
 
@@ -637,9 +685,9 @@ non-loopback address.
 
 ## Out of scope for this slice
 
-Backups and restore drills, Tailscale, the sandbox runner, the quiz runner and
-grading UI, and the mastery UI arrive in later tickets. The health page, model
-doctor, source storage, ingestion pipeline, full-text and hybrid source and
-wiki search, wiki notes and Git history, review queue, quiz generation, scoped
-MCP read and write surface, and worker heartbeat are the operational hooks
-those features will extend.
+Backups and restore drills, Tailscale, and the mastery UI arrive in later
+tickets. The health page, model doctor, source storage, ingestion pipeline,
+full-text and hybrid source and wiki search, wiki notes and Git history, review
+queue, quiz generation, code sandbox, quiz runner and grading UI, scoped MCP
+read and write surface, and worker heartbeat are the operational hooks those
+features will extend.

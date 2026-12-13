@@ -394,3 +394,152 @@ test("student writes a short answer and sees rubric feedback pending review", as
   );
   expect(submittedValue).toBe("It calls itself until a base case.");
 });
+
+test("student edits starter code and sees sanitized sandbox feedback", async ({
+  page,
+}) => {
+  await page.goto("/login");
+  await page.getByLabel("Username").fill("student");
+  await page.getByLabel("Password").fill(password);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page).toHaveURL("http://127.0.0.1:8010/");
+
+  await page.goto("/settings");
+  const english = page.locator('input[name="language"][value="en"]');
+  if (!(await english.isChecked())) {
+    await english.click();
+    await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
+  }
+
+  const starter =
+    "def recursive_sum(n: int) -> int:\n" +
+    '    """Return 1 + 2 + ... + n using recursion."""\n' +
+    "    raise NotImplementedError\n";
+  const solution =
+    "def recursive_sum(n: int) -> int:\n" +
+    "    if n == 0:\n" +
+    "        return 0\n" +
+    "    return n + recursive_sum(n - 1)\n";
+  const codeItem = {
+    id: "code-item-1",
+    position: 1,
+    mode: "code",
+    prompt: "Implement recursive_sum(n) to return 1 + 2 + ... + n.",
+    choices: [],
+    answer_key: {},
+    starter_code: starter,
+    rationale: "The base case returns zero.",
+    difficulty: "easy",
+    concept_ids: ["ada.concept.recursion"],
+    status: "approved",
+    ai_generated: false,
+    citations: [],
+    created_at: "2026-12-13T10:00:00Z",
+    updated_at: "2026-12-13T10:00:00Z",
+  };
+  const codeQuiz = {
+    ...quiz,
+    id: "quiz-e2e-code",
+    title: "ADA code practice",
+    mode: "code",
+    item_count: 1,
+    citation_count: 0,
+    ai_generated: false,
+    provenance: {
+      model: null,
+      generated_at: "2026-12-13T10:00:00Z",
+      evidence_count: 0,
+      exercise_ids: ["ada.recursive-sum"],
+    },
+    items: [codeItem],
+  };
+  const codeAttempt = {
+    id: "attempt-e2e-code",
+    quiz_id: codeQuiz.id,
+    course: "ada",
+    quiz_title: codeQuiz.title,
+    mode: "code",
+    score: 1,
+    correct_count: 1,
+    item_count: 1,
+    duration_seconds: 15,
+    item_ids: [codeItem.id],
+    concept_ids: ["ada.concept.recursion"],
+    answers: [
+      {
+        item_id: codeItem.id,
+        position: 1,
+        mode: "code",
+        prompt: codeItem.prompt,
+        difficulty: "easy",
+        concept_ids: ["ada.concept.recursion"],
+        response: { value: solution },
+        answer_key: {
+          exercise_id: "ada.recursive-sum",
+          function_name: "recursive_sum",
+        },
+        is_correct: true,
+        score: 1,
+        rationale: codeItem.rationale,
+        citations: [],
+        sandbox: {
+          status: "passed",
+          feedback: "All 3 hidden tests passed.",
+          tests_passed: 3,
+          tests_failed: 0,
+          duration_ms: 40,
+        },
+      },
+    ],
+    ai_generated: false,
+    origin: "official",
+    tier: "normal",
+    difficulty: "easy",
+    quiz_provenance: codeQuiz.provenance,
+    created_by: "student",
+    submitted_at: "2026-12-13T10:05:00Z",
+    created_at: "2026-12-13T10:05:00Z",
+  };
+  let submittedCode: string | null = null;
+
+  await page.route(/\/api\/quizzes\/quiz-e2e-code$/, async (route) => {
+    await route.fulfill({ json: { quiz: codeQuiz } });
+  });
+  await page.route(
+    /\/api\/quizzes\/quiz-e2e-code\/attempts$/,
+    async (route) => {
+      if (route.request().method() === "GET") {
+        await route.fulfill({ json: { items: [] } });
+        return;
+      }
+      const body = route.request().postDataJSON() as {
+        answers: { item_id: string; value?: string }[];
+      };
+      submittedCode = body.answers[0]?.value ?? null;
+      await route.fulfill({ status: 201, json: { attempt: codeAttempt } });
+    },
+  );
+
+  await page.goto("/quizzes/quiz-e2e-code");
+  await expect(
+    page.getByRole("heading", { name: "ADA code practice" }),
+  ).toBeVisible();
+  await page.getByTestId("quiz-start").click();
+
+  const editor = page.getByTestId("quiz-code-code-item-1");
+  await expect(editor).toHaveValue(starter);
+  await editor.fill(solution);
+  await page.getByTestId("quiz-submit-attempt").click();
+
+  await expect(page.getByTestId("quiz-attempt-result")).toBeVisible();
+  await expect(
+    page.getByTestId("quiz-code-feedback-code-item-1"),
+  ).toContainText("Passed");
+  await expect(
+    page.getByTestId("quiz-code-feedback-code-item-1"),
+  ).toContainText("All 3 hidden tests passed.");
+  await expect(
+    page.getByTestId("quiz-code-feedback-code-item-1"),
+  ).toContainText(solution);
+  expect(submittedCode).toBe(solution);
+});

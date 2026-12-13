@@ -426,12 +426,12 @@ class ReviewItem(Base):
 
 
 class Quiz(Base):
-    """One generated quiz grounded in approved wiki pages and evidence."""
+    """One generated quiz grounded in approved wiki pages or registered exercises."""
 
     __tablename__ = "quizzes"
     __table_args__ = (
         CheckConstraint(
-            "mode IN ('multiple_choice', 'numeric', 'short_answer')",
+            "mode IN ('multiple_choice', 'numeric', 'short_answer', 'code')",
             name="ck_quizzes_mode",
         ),
         CheckConstraint(
@@ -475,13 +475,17 @@ class Quiz(Base):
 
 
 class QuizItem(Base):
-    """One validated multiple-choice, numeric, or short-answer quiz item."""
+    """One validated multiple-choice, numeric, short-answer, or code item."""
 
     __tablename__ = "quiz_items"
     __table_args__ = (
         CheckConstraint(
-            "mode IN ('multiple_choice', 'numeric', 'short_answer')",
+            "mode IN ('multiple_choice', 'numeric', 'short_answer', 'code')",
             name="ck_quiz_items_mode",
+        ),
+        CheckConstraint(
+            "mode <> 'code' OR (length(btrim(coalesce(answer_key ->> 'exercise_id', ''))) > 0)",
+            name="ck_quiz_items_code_exercise",
         ),
         CheckConstraint(
             "mode <> 'short_answer' OR ("

@@ -78,6 +78,13 @@ class Settings(BaseSettings):
     quiz_generation_timeout_seconds: float = 60.0
     quiz_max_evidence: int = 8
 
+    # Code exercises run in a separate container through the sandbox runner.
+    # The HTTP timeout must stay above the runner's own execution limit so a
+    # timed-out exercise still returns structured feedback instead of a 502.
+    sandbox_url: str = "http://sandbox:8090"
+    sandbox_timeout_seconds: float = 30.0
+    sandbox_max_code_bytes: int = 8000
+
     embedding_timeout_seconds: float = 30.0
     embedding_batch_size: int = 32
     embedding_max_chars: int = 6000
@@ -187,6 +194,7 @@ class Settings(BaseSettings):
         self.public_base_url = self.public_base_url.rstrip("/")
         self.gateway_url = self.gateway_url.rstrip("/")
         self.router_url = self.router_url.rstrip("/")
+        self.sandbox_url = self.sandbox_url.rstrip("/")
         self.llamaparse_base_url = self.llamaparse_base_url.rstrip("/")
         if self.wiki_stale_draft_days < 1:
             raise ValueError("ATLAS_WIKI_STALE_DRAFT_DAYS must be at least 1")
@@ -212,6 +220,12 @@ class Settings(BaseSettings):
             raise ValueError("ATLAS_QUIZ_GENERATION_TIMEOUT_SECONDS must be positive")
         if self.quiz_max_evidence < 1:
             raise ValueError("ATLAS_QUIZ_MAX_EVIDENCE must be at least 1")
+        if not self.sandbox_url:
+            raise ValueError("ATLAS_SANDBOX_URL must not be empty")
+        if self.sandbox_timeout_seconds <= 0:
+            raise ValueError("ATLAS_SANDBOX_TIMEOUT_SECONDS must be positive")
+        if self.sandbox_max_code_bytes < 100:
+            raise ValueError("ATLAS_SANDBOX_MAX_CODE_BYTES must be at least 100")
         if self.embedding_batch_size < 1:
             raise ValueError("ATLAS_EMBEDDING_BATCH_SIZE must be at least 1")
         if self.embedding_max_chars < 100:

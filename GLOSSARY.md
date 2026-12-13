@@ -185,6 +185,25 @@ and returns criterion-level feedback, citations, and a confidence value.
 Grades below the confidence threshold enter human review instead of updating
 mastery.
 
+**Code exercise** — A registered Python exercise with a stable exercise ID, a
+public prompt and starter code, and hidden pytest tests baked into the sandbox
+image. Students submit source code; the hidden tests decide pass or fail.
+
+**Exercise registry** — The study-side allowlist of code exercises
+(`src/atlas/code_exercises.py`). A quiz item stores only an exercise ID and
+starter code; the runner independently checks the same ID against the exercise
+directories in the sandbox image. Removing an exercise fails closed.
+
+**Sandbox runner** — The dedicated `sandbox` service. It is the only Atlas
+process with the Docker socket and the only caller allowed to start an exercise
+container. It accepts one registered exercise ID plus student code and returns
+only a status, short feedback, test counts, and a duration.
+
+**Sandbox result** — The sanitized outcome of a code submission: `passed`,
+`failed`, `timeout`, `violation`, `syntax_error`, or `error`, with test counts
+and non-leaking feedback. Raw pytest output and hidden test source never leave
+the runner.
+
 **Mastery** — A Beta posterior per concept derived from quiz evidence, with
 confidence and a `weak` (< 0.4), `developing` (0.4–0.7), or `strong` (> 0.7)
 band. Decays toward the prior with a 30-day half-life.
@@ -246,5 +265,7 @@ Cloud models receive `course` content only through 9Router; personal and
 restricted content never leaves the machine.
 
 **Compose stack** — The single-host Docker Compose project in `compose.yaml`:
-`db`, `migrate`, `study`, `worker`, `gateway`, and `router`. Only loopback ports
-are published; `db` and `worker` stay on the internal `data` network.
+`db`, `migrate`, `study`, `worker`, `sandbox`, `gateway`, and `router`. Only
+loopback ports are published; `db` and `worker` stay on the internal `data`
+network, and the sandbox runner stays on the internal `sandbox` network with no
+internet access.
