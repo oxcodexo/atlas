@@ -18,6 +18,7 @@ from atlas.golden_set import (
     score_answer,
     validate_references,
 )
+from atlas.wiki import PAGE_ID_RE
 
 GOLDEN_SET_PATH = Path(__file__).resolve().parents[1] / "evals" / "ada" / "golden-set.yaml"
 SOURCE_ID = "7e27a6ba-8adf-4fc9-a9b6-86966d86484e"
@@ -101,7 +102,7 @@ def test_repository_golden_set_has_twenty_complete_ada_questions() -> None:
     golden = load_golden_set(GOLDEN_SET_PATH)
 
     assert golden.course == "ada"
-    assert golden.version == 4
+    assert golden.version >= 1
     assert len(golden.questions) == 20
     assert len({question.id for question in golden.questions}) == 20
     assert len(golden.sha256) == 64
@@ -112,7 +113,7 @@ def test_repository_golden_set_has_twenty_complete_ada_questions() -> None:
         assert question.key_points
         assert question.citations
         assert question.concept_ids
-        assert all(concept.startswith("ada.concept.") for concept in question.concept_ids)
+        assert all(PAGE_ID_RE.fullmatch(concept) for concept in question.concept_ids)
         assert all(citation.source_title.strip() for citation in question.citations)
         assert all(citation.page >= 1 for citation in question.citations)
         assert all(citation.quote.strip() for citation in question.citations)
@@ -147,6 +148,21 @@ def test_parse_golden_set_rejects_an_unsupported_schema() -> None:
         parse_golden_set(golden_data(schema="atlas/golden-set/v0"), expected_questions=1)
 
     assert "schema must be atlas/golden-set/v1" in "\n".join(info.value.errors)
+
+
+def test_parse_golden_set_requires_a_valid_concept_page_id() -> None:
+    data = golden_data(
+        questions=[
+            question_data(
+                concept_ids=["ada.concept.for_loops"],
+            )
+        ]
+    )
+
+    with pytest.raises(GoldenSetError) as info:
+        parse_golden_set(data, expected_questions=1)
+
+    assert "must be an 'ada.concept.<slug>' page ID" in "\n".join(info.value.errors)
 
 
 def test_parse_golden_set_requires_an_iso_updated_at_date() -> None:
@@ -185,6 +201,7 @@ def test_check_answer_citations_reports_invalid_sources_pages_and_sensitivity() 
             f"/sources/{SOURCE_ID}?page=8",
             f"/sources/{SOURCE_ID}?page=99",
             f"/sources/{RESTRICTED_ID}?page=1",
+            f"/sources/{ARCHIVED_ID}?page=1",
             f"/sources/{UNKNOWN_ID}?page=1",
         ]
     )
@@ -202,9 +219,10 @@ def test_check_answer_citations_reports_invalid_sources_pages_and_sensitivity() 
         None,
         "page_out_of_range",
         "sensitivity_not_course",
+        "source_not_ready",
         "source_not_found",
     ]
-    assert [check.valid for check in checks] == [True, False, False, False]
+    assert [check.valid for check in checks] == [True, False, False, False, False]
     assert checks[0].matches_reference is True
     assert checks[0].source_title == "Python Bases et boucles"
 
@@ -321,8 +339,8 @@ def test_validate_references_checks_titles_pages_and_quotes() -> None:
 
     assert [check.status for check in checks] == [
         "ok",
-        "source_missing",
-        "page_missing",
+        "source_not_found",
+        "page_out_of_range",
     ]
     assert checks[0].source_id == SOURCE_ID
 

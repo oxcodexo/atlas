@@ -171,6 +171,18 @@ match the calling agent. The MCP token remains the second scope boundary.
 **Golden set** — Twenty ADA questions with reference answers and citations. A
 manual evaluation harness for model or prompt changes, not a pass/fail CI test.
 
+**Golden run** — One saved execution of the golden set with answers, citations,
+tool calls, latency, scores, and run metadata. Runs live under
+`evals/ada/runs/` and are compared by hand.
+
+**Reference answer** — The reviewed ideal answer shown to the student and
+reported alongside each golden-run answer. Scoring uses the question's key
+points, not the reference answer text.
+
+**Key point** — One fact that a golden-set answer must contain to count as
+correct. A key point matches when any listed literal phrase appears after
+folding accents, case, punctuation, and whitespace.
+
 ## Assessment and learning
 
 **Attempt** — One student submission to a generated quiz, with per-item

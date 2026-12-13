@@ -19,6 +19,9 @@ from urllib.parse import parse_qs, urlparse
 
 import yaml
 
+from atlas.sensitivity import COURSE_SENSITIVITY, may_leave_machine
+from atlas.wiki import PAGE_ID_RE
+
 GOLDEN_SET_SCHEMA = "atlas/golden-set/v1"
 GOLDEN_SET_COURSE = "ada"
 DIFFICULTIES = ("easy", "medium", "hard")
@@ -204,9 +207,10 @@ def _parse_question(raw: object, index: int, errors: list[str]) -> GoldenQuestio
     if not concept_ids:
         errors.append(f"{context}.concept_ids must contain at least one concept")
     for concept_id in concept_ids:
-        if not concept_id.startswith("ada.concept."):
+        if not concept_id.startswith("ada.concept.") or PAGE_ID_RE.fullmatch(concept_id) is None:
             errors.append(
-                f"{context}.concept_ids entry {concept_id!r} must start with 'ada.concept.'"
+                f"{context}.concept_ids entry {concept_id!r} must be an "
+                "'ada.concept.<slug>' page ID"
             )
 
     tags = _string_list(body.get("tags"), f"{context}.tags", errors, allow_missing=True)
@@ -335,8 +339,9 @@ def normalize_for_matching(text: str) -> str:
 
     decomposed = unicodedata.normalize("NFKD", text.casefold())
     plain = "".join(character for character in decomposed if not unicodedata.combining(character))
-    words = ["".join(character if character.isalnum() else " " for character in plain)]
-    return " ".join(words[0].split())
+    return " ".join(
+        "".join(character if character.isalnum() else " " for character in plain).split()
+    )
 
 
 @dataclass(frozen=True)
@@ -391,10 +396,6 @@ class SourceCatalog:
     def by_id(self, source_id: str) -> SourceRecord | None:
         return self._by_id.get(source_id)
 
-    def by_title(self, title: str) -> SourceRecord | None:
-        matches = self.by_title_matches(title)
-        return matches[0] if len(matches) == 1 else None
-
     def by_title_matches(self, title: str) -> list[SourceRecord]:
         return list(self._by_title.get(normalize_for_matching(title), []))
 
@@ -427,7 +428,9 @@ def check_answer_citations(
         problem: str | None = None
         if source is None:
             problem = "source_not_found"
-        elif source.sensitivity != "course":
+        elif source.status != "ready":
+            problem = "source_not_ready"
+        elif not may_leave_machine(source.sensitivity):
             problem = "sensitivity_not_course"
         elif citation.page is None:
             problem = "missing_page"
@@ -524,22 +527,20 @@ def validate_references(
             matches = catalog.by_title_matches(citation.source_title)
             if not matches:
                 checks.append(
-                    ReferenceCheck(
-                        question_id=question.id,
-                        source_title=citation.source_title,
-                        page=citation.page,
-                        status="source_missing",
+                    _reference_check(
+                        question,
+                        citation,
+                        "source_not_found",
                         detail="no ingested source has this title",
                     )
                 )
                 continue
             if len(matches) > 1:
                 checks.append(
-                    ReferenceCheck(
-                        question_id=question.id,
-                        source_title=citation.source_title,
-                        page=citation.page,
-                        status="source_ambiguous",
+                    _reference_check(
+                        question,
+                        citation,
+                        "source_ambiguous",
                         detail=f"{len(matches)} sources have this title",
                     )
                 )
@@ -548,35 +549,32 @@ def validate_references(
             source = matches[0]
             if source.status != "ready":
                 checks.append(
-                    ReferenceCheck(
-                        question_id=question.id,
-                        source_title=citation.source_title,
-                        page=citation.page,
-                        status="source_not_ready",
+                    _reference_check(
+                        question,
+                        citation,
+                        "source_not_ready",
                         source_id=source.id,
                         detail=f"the source is {source.status}",
                     )
                 )
                 continue
-            if source.sensitivity != "course":
+            if not may_leave_machine(source.sensitivity):
                 checks.append(
-                    ReferenceCheck(
-                        question_id=question.id,
-                        source_title=citation.source_title,
-                        page=citation.page,
-                        status="sensitivity_not_course",
+                    _reference_check(
+                        question,
+                        citation,
+                        "sensitivity_not_course",
                         source_id=source.id,
-                        detail=f"the source is {source.sensitivity}, not course",
+                        detail=f"the source is {source.sensitivity}, not {COURSE_SENSITIVITY}",
                     )
                 )
                 continue
             if citation.page > source.page_count:
                 checks.append(
-                    ReferenceCheck(
-                        question_id=question.id,
-                        source_title=citation.source_title,
-                        page=citation.page,
-                        status="page_missing",
+                    _reference_check(
+                        question,
+                        citation,
+                        "page_out_of_range",
                         source_id=source.id,
                         detail=f"the source has {source.page_count} pages",
                     )
@@ -586,11 +584,10 @@ def validate_references(
             text = page_texts.get((source.id, citation.page))
             if text is None:
                 checks.append(
-                    ReferenceCheck(
-                        question_id=question.id,
-                        source_title=citation.source_title,
-                        page=citation.page,
-                        status="page_unavailable",
+                    _reference_check(
+                        question,
+                        citation,
+                        "page_unavailable",
                         source_id=source.id,
                         detail="the page text could not be read",
                     )
@@ -598,11 +595,10 @@ def validate_references(
                 continue
             if normalize_for_matching(citation.quote) not in normalize_for_matching(text):
                 checks.append(
-                    ReferenceCheck(
-                        question_id=question.id,
-                        source_title=citation.source_title,
-                        page=citation.page,
-                        status="quote_missing",
+                    _reference_check(
+                        question,
+                        citation,
+                        "quote_missing",
                         source_id=source.id,
                         detail="the quote no longer appears on this page",
                     )
@@ -610,12 +606,29 @@ def validate_references(
                 continue
 
             checks.append(
-                ReferenceCheck(
-                    question_id=question.id,
-                    source_title=citation.source_title,
-                    page=citation.page,
-                    status="ok",
+                _reference_check(
+                    question,
+                    citation,
+                    "ok",
                     source_id=source.id,
                 )
             )
     return checks
+
+
+def _reference_check(
+    question: GoldenQuestion,
+    citation: GoldenCitation,
+    status: str,
+    *,
+    source_id: str | None = None,
+    detail: str | None = None,
+) -> ReferenceCheck:
+    return ReferenceCheck(
+        question_id=question.id,
+        source_title=citation.source_title,
+        page=citation.page,
+        status=status,
+        source_id=source_id,
+        detail=detail,
+    )

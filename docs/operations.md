@@ -571,9 +571,15 @@ The report shows answer accuracy (all key points matched), mean key-point
 coverage, source-page citation validity, the reference-citation hit rate, tool
 use from the study `audit_log`, gateway errors, failures, and latency
 mean/p50/p95. Saved metadata pins the golden-set version and SHA-256, Gateway
-selector and provider model, ADA prompt SHA-256, gateway-config SHA-256, harness
-version, Git commit, and the per-question model reported by the gateway session
-audit.
+selector and provider model, the combined ADA prompt-bundle SHA-256
+(`AGENTS.md`, `SOUL.md`, and `IDENTITY.md`, in load order), gateway-config
+SHA-256, harness version, Git commit, and the per-question model reported by the
+gateway session audit.
+
+Tool calls come from the study `audit_log`, whose rows do not carry the
+per-question Gateway session key; the harness assigns them by question time
+window. Run the harness while nobody else is using the ADA tutor so concurrent
+calls cannot be attributed to the wrong question.
 
 Compare saved runs:
 
@@ -607,13 +613,14 @@ Review and revise labels by editing the YAML directly:
 
 - `reference_answer` is shown to the reviewer; scoring uses `key_points`.
 - `key_points[].any_of` controls scoring. A question is correct only when every
-  key point matches at least one phrase, after folding accents, case,
+  key point matches at least one literal phrase, after folding accents, case,
   punctuation, and whitespace. List the French and English phrasings a correct
-  answer may use.
+  answer may use; do not use wildcards or bare single words.
 - `citations[]` is the reference evidence. `source_title` must uniquely match a
   live source, `page` must exist, and `quote` must occur on that page.
 - `difficulty`, `concept_ids`, and `tags` are labels for slicing and review;
-  `concept_ids` must start with `ada.concept.`.
+  `concept_ids` must be valid `ada.concept.<slug>` page IDs, with hyphens rather
+  than underscores in the slug.
 
 After editing, bump `version` and `updated_at`, run `make golden-set-check`, then
 commit the YAML. A version bump changes the metadata of later runs, so a

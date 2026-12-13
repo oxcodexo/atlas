@@ -45,6 +45,7 @@ from atlas.golden_run import (
     render_markdown,
 )
 from atlas.golden_set import (
+    DIFFICULTIES,
     GoldenCitation,
     GoldenQuestion,
     GoldenSet,
@@ -61,7 +62,8 @@ from atlas.golden_set import (
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_GOLDEN_SET = ROOT / "evals" / "ada" / "golden-set.yaml"
 DEFAULT_RUNS_DIR = ROOT / "evals" / "ada" / "runs"
-ADA_PROMPT = ROOT / "docker" / "openclaw" / "workspace-ada" / "AGENTS.md"
+ADA_WORKSPACE = ROOT / "docker" / "openclaw" / "workspace-ada"
+ADA_PROMPT_FILES = ("AGENTS.md", "SOUL.md", "IDENTITY.md")
 GATEWAY_CONFIG = ROOT / "docker" / "openclaw.json"
 HARNESS_VERSION = 1
 GATEWAY_AGENT_MODEL = "openclaw/ada"
@@ -101,6 +103,32 @@ def sha256_file(path: Path) -> str | None:
     if not path.is_file():
         return None
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def prompt_metadata() -> dict[str, Any]:
+    """Hash every file OpenClaw loads as the ADA prompt, in load order."""
+
+    digest = hashlib.sha256()
+    files: list[dict[str, Any]] = []
+    for name in ADA_PROMPT_FILES:
+        path = ADA_WORKSPACE / name
+        data = path.read_bytes()
+        digest.update(name.encode("utf-8"))
+        digest.update(b"\0")
+        digest.update(data)
+        digest.update(b"\0")
+        files.append(
+            {
+                "name": name,
+                "sha256": hashlib.sha256(data).hexdigest(),
+            }
+        )
+    return {
+        "agent": "ada",
+        "path": relative_to_root(ADA_WORKSPACE),
+        "sha256": digest.hexdigest(),
+        "files": files,
+    }
 
 
 def relative_to_root(path: Path) -> str:
@@ -183,22 +211,24 @@ def fetch_catalog(client: httpx.Client) -> SourceCatalog:
     return SourceCatalog(records)
 
 
-def fetch_page_text(
-    client: httpx.Client,
+def resolve_citation_source(
     catalog: SourceCatalog,
     citation: GoldenCitation,
-) -> tuple[tuple[str, int], str | None]:
+) -> SourceRecord | None:
     matches = catalog.by_title_matches(citation.source_title)
-    if len(matches) != 1:
-        return (citation.source_title, citation.page), None
-    source = matches[0]
-    key = (source.id, citation.page)
-    response = client.get(f"/api/sources/{source.id}/pages/{citation.page}")
+    return matches[0] if len(matches) == 1 else None
+
+
+def fetch_page_text(
+    client: httpx.Client,
+    source: SourceRecord,
+    page: int,
+) -> str | None:
+    response = client.get(f"/api/sources/{source.id}/pages/{page}")
     if response.status_code != 200:
-        return key, None
+        return None
     body = response.json()
-    text = body.get("text") or body.get("markdown") or ""
-    return key, str(text)
+    return str(body.get("text") or body.get("markdown") or "")
 
 
 def fetch_reference_texts(
@@ -209,13 +239,12 @@ def fetch_reference_texts(
     texts: dict[tuple[str, int], str | None] = {}
     for question in golden.questions:
         for citation in question.citations:
-            matches = catalog.by_title_matches(citation.source_title)
-            if len(matches) != 1:
+            source = resolve_citation_source(catalog, citation)
+            if source is None:
                 continue
-            key = (matches[0].id, citation.page)
+            key = (source.id, citation.page)
             if key not in texts:
-                key, text = fetch_page_text(client, catalog, citation)
-                texts[key] = text
+                texts[key] = fetch_page_text(client, source, citation.page)
     return texts
 
 
@@ -519,11 +548,7 @@ def run_evaluation(args: argparse.Namespace, golden: GoldenSet, catalog: SourceC
             "observed": observed_models,
             "observed_error": observed_error,
         },
-        "prompt": {
-            "agent": "ada",
-            "path": relative_to_root(ADA_PROMPT),
-            "sha256": sha256_file(ADA_PROMPT),
-        },
+        "prompt": prompt_metadata(),
         "gateway_config": {
             "path": relative_to_root(GATEWAY_CONFIG),
             "sha256": sha256_file(GATEWAY_CONFIG),
@@ -654,7 +679,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--difficulty",
         action="append",
         default=[],
-        choices=["easy", "medium", "hard"],
+        choices=DIFFICULTIES,
     )
     run_parser.add_argument(
         "--skip-reference-check",

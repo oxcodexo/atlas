@@ -1,6 +1,6 @@
 schema: atlas/golden-set/v1
 course: ada
-version: 4
+version: 5
 updated_at: "2026-12-13"
 notes: |
   Starter ADA golden set grounded in the ingested course sources
@@ -58,7 +58,7 @@ questions:
       int("abc") ?
     language: fr
     difficulty: easy
-    concept_ids: [ada.concept.type_conversion]
+    concept_ids: [ada.concept.type-conversion]
     tags: [conversion, int]
     reference_answer: >
       int(3.9) vaut 3 : la conversion tronque la partie décimale, elle
@@ -93,7 +93,7 @@ questions:
       must you do before calculating with the value the user typed?
     language: en
     difficulty: easy
-    concept_ids: [ada.concept.input_output]
+    concept_ids: [ada.concept.input-output]
     tags: [input, conversion]
     reference_answer: >
       input() always returns a string, even when the user types a number.
@@ -198,7 +198,7 @@ questions:
       Python ?
     language: fr
     difficulty: easy
-    concept_ids: [ada.concept.loop_control]
+    concept_ids: [ada.concept.loop-control]
     tags: [break, continue, pass]
     reference_answer: >
       break sort complètement de la boucle ; continue passe directement à
@@ -267,7 +267,7 @@ questions:
       peut-on vérifier ce type ?
     language: fr
     difficulty: medium
-    concept_ids: [ada.concept.dynamic_typing]
+    concept_ids: [ada.concept.dynamic-typing]
     tags: [types, dynamic-typing]
     reference_answer: >
       Python est à typage dynamique : on ne déclare pas le type,
@@ -304,7 +304,7 @@ questions:
       Python ? Illustre avec 10 et 3, puis donne le reste de la division.
     language: fr
     difficulty: medium
-    concept_ids: [ada.concept.arithmetic_operators]
+    concept_ids: [ada.concept.arithmetic-operators]
     tags: [division, modulo]
     reference_answer: >
       10 / 3 donne 3.3333333333333335 : / fait une division réelle. 10 // 3
@@ -345,7 +345,7 @@ questions:
       division par zéro lorsque b vaut 0 ?
     language: fr
     difficulty: medium
-    concept_ids: [ada.concept.logical_operators]
+    concept_ids: [ada.concept.logical-operators]
     tags: [and, lazy-evaluation]
     reference_answer: >
       Python utilise l'évaluation paresseuse : si la première condition suffit
@@ -389,7 +389,7 @@ questions:
       the ADA slides?
     language: en
     difficulty: medium
-    concept_ids: [ada.concept.for_loops, ada.concept.while_loops]
+    concept_ids: [ada.concept.for-loops, ada.concept.while-loops]
     tags: [for, while]
     reference_answer: >
       Use a for loop when you know what you are traversing, such as the
@@ -423,7 +423,7 @@ questions:
       la boucle intérieure ?
     language: fr
     difficulty: medium
-    concept_ids: [ada.concept.nested_loops]
+    concept_ids: [ada.concept.nested-loops]
     tags: [nested-loops]
     reference_answer: >
       La boucle intérieure fait tous ses tours à chaque tour de la boucle
@@ -455,7 +455,7 @@ questions:
       l'exemple du test de primalité de 17.
     language: fr
     difficulty: medium
-    concept_ids: [ada.concept.loop_else]
+    concept_ids: [ada.concept.loop-else]
     tags: [loops, else, primes]
     reference_answer: >
       La clause else d'une boucle s'exécute si la boucle s'est terminée sans
@@ -491,7 +491,7 @@ questions:
       convertir(10) et convertir(10, 1000) ?
     language: fr
     difficulty: medium
-    concept_ids: [ada.concept.functions, ada.concept.default_arguments]
+    concept_ids: [ada.concept.functions, ada.concept.default-arguments]
     tags: [functions, default-arguments]
     reference_answer: >
       convertir(10) renvoie 6.21371 et convertir(10, 1000) renvoie 10000.
@@ -630,7 +630,7 @@ questions:
       l'affectation conditionnelle du statut selon note >= 10 ?
     language: fr
     difficulty: hard
-    concept_ids: [ada.concept.conditionals, ada.concept.chained_comparisons]
+    concept_ids: [ada.concept.conditionals, ada.concept.chained-comparisons]
     tags: [conditionals, ternary]
     reference_answer: >
       On peut écrire if 0 < x < 10: grâce aux comparaisons chaînées. Pour le
@@ -674,7 +674,6 @@ questions:
         any_of:
           - "nombre quelconque de valeurs"
           - "any number of values"
-          - "*valeurs"
           - "arguments variables"
           - "variadic"
       - id: K2
@@ -683,8 +682,11 @@ questions:
           - "None si aucune valeur"
           - "None when no values"
           - "aucune valeur"
+          - "aucun argument"
           - "returns None"
           - "retourne None"
+          - "renvoie None"
+          - "renvoyer None"
       - id: K3
         text: The exercise asks for a docstring.
         any_of:

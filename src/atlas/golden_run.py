@@ -96,7 +96,10 @@ def assign_tools(
     """Assign audit events to sequential question windows.
 
     Windows are expected to be non-overlapping; an event belongs to the first
-    window whose half-open ``[start, end]`` range contains its timestamp.
+    window whose closed ``[start, end]`` range contains its timestamp. The
+    study audit log does not carry the per-question gateway session key, so
+    concurrent ADA use can be misattributed. Run the harness when nobody else
+    is using the tutor.
     """
 
     assigned: dict[str, list[ToolCall]] = {question_id: [] for question_id, _, _ in windows}
@@ -423,7 +426,7 @@ def render_markdown(record: RunRecord) -> str:
         f"- Gateway model: {model.get('gateway', '?')}",
         f"- Provider model: {model.get('provider', '?')}/{model.get('configured', '?')}",
         f"- Observed models: {_observed_models(model)}",
-        f"- Prompt: `{prompt.get('path', '?')}` sha256 `{prompt.get('sha256', '?')}`",
+        f"- Prompt bundle: `{prompt.get('path', '?')}` sha256 `{prompt.get('sha256', '?')}`",
         f"- Git: `{atlas.get('git_commit', '?')}` "
         f"({'dirty' if atlas.get('git_dirty') else 'clean'})",
         f"- Audit log: {audit_status}",
