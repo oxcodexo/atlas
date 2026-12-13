@@ -769,7 +769,7 @@
   "quizzes.attempt.sandboxFeedbackCode.network": "Network access is disabled in the code sandbox.",
   "quizzes.attempt.sandboxFeedbackCode.process": "Starting processes or shell commands is disabled in the code sandbox.",
   "quizzes.attempt.sandboxFeedbackCode.forbidden": "The code sandbox stopped a forbidden operation.",
-  "quizzes.attempt.sandboxFeedbackCode.tests_not_run": "The hidden tests did not run. Make sure your solution defines the requested function and does not exit the interpreter.",
+  "quizzes.attempt.sandboxFeedbackCode.tests_not_run": "The hidden tests did not finish. Make sure your solution defines the requested function and does not exit the interpreter.",
   "quizzes.attempt.sandboxFeedbackCode.no_tests": "The exercise has no runnable hidden tests.",
   "quizzes.attempt.sandboxFeedbackCode.test_setup": "The hidden tests could not run. Check that your solution defines the requested function, then try again.",
   "quizzes.attempt.sandboxFeedbackCode.failed": "The hidden tests did not pass. Review the requirements and try again.",

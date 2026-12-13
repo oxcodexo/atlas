@@ -769,7 +769,7 @@
   "quizzes.attempt.sandboxFeedbackCode.network": "L'accès réseau est désactivé dans le bac à sable de code.",
   "quizzes.attempt.sandboxFeedbackCode.process": "Le lancement de processus ou de commandes shell est désactivé dans le bac à sable de code.",
   "quizzes.attempt.sandboxFeedbackCode.forbidden": "Le bac à sable de code a bloqué une opération interdite.",
-  "quizzes.attempt.sandboxFeedbackCode.tests_not_run": "Les tests cachés ne se sont pas exécutés. Vérifiez que votre solution définit la fonction demandée et ne quitte pas l'interpréteur.",
+  "quizzes.attempt.sandboxFeedbackCode.tests_not_run": "Les tests cachés ne se sont pas terminés. Vérifiez que votre solution définit la fonction demandée et ne quitte pas l'interpréteur.",
   "quizzes.attempt.sandboxFeedbackCode.no_tests": "Cet exercice n'a aucun test caché exécutable.",
   "quizzes.attempt.sandboxFeedbackCode.test_setup": "Les tests cachés n'ont pas pu s'exécuter. Vérifiez que votre solution définit la fonction demandée, puis réessayez.",
   "quizzes.attempt.sandboxFeedbackCode.failed": "Les tests cachés n'ont pas réussi. Relisez les consignes et réessayez.",

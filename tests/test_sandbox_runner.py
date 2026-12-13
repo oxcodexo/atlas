@@ -164,7 +164,7 @@ def test_classification_reports_pass_fail_timeout_and_violations() -> None:
     assert "256 MB" in out_of_memory.feedback
 
 
-def test_exit_zero_without_a_passing_test_is_not_a_pass() -> None:
+def test_exit_zero_without_every_test_passing_is_not_a_pass() -> None:
     bypass = classify_outcome(
         ContainerOutcome(0, "no tests ran in 0.00s", False, False, 5),
         test_count=3,
@@ -176,7 +176,19 @@ def test_exit_zero_without_a_passing_test_is_not_a_pass() -> None:
     assert bypass.feedback_code == "tests_not_run"
     assert bypass.tests_passed == 0
     assert bypass.tests_failed == 3
-    assert "did not run" in bypass.feedback
+    assert "did not finish" in bypass.feedback
+
+    partial = classify_outcome(
+        ContainerOutcome(0, "1 passed in 0.01s", False, False, 5),
+        test_count=3,
+        timeout_seconds=5,
+        memory_bytes=256 * 1024 * 1024,
+    )
+
+    assert partial.status == "error"
+    assert partial.feedback_code == "tests_not_run"
+    assert partial.tests_passed == 1
+    assert partial.tests_failed == 2
 
 
 async def test_runner_rejects_unregistered_and_malformed_submissions(

@@ -408,15 +408,16 @@ def classify_outcome(
             feedback_code=feedback_code,
         )
     if outcome.exit_code == 0:
-        # A solution can call os._exit(0) during collection, before pytest runs
-        # any test. Exit zero without a passing test is not a pass.
-        if passed == 0:
+        # A solution can call os._exit(0) during collection or between tests,
+        # before pytest reports a complete run. Exit zero without every hidden
+        # test passing is not a pass.
+        if passed != total:
             return RunResult(
                 "error",
-                "The hidden tests did not run. Make sure your solution defines the "
-                "requested function and does not exit the interpreter.",
-                0,
-                total or 1,
+                "The hidden tests did not finish. Make sure your solution defines "
+                "the requested function and does not exit the interpreter.",
+                passed,
+                failed_count,
                 duration,
                 feedback_code="tests_not_run",
             )
