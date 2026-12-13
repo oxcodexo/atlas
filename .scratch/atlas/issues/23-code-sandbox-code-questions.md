@@ -39,7 +39,9 @@ added French rationales and localized sandbox feedback codes, fixed the
 `quiz.attempt_unusable_code_answer_key`, advertised only concepts covered by
 the selected exercises, bounded the runner service itself with CPU, memory, and
 PID limits, corrected the dev docs, renumbered the ADR, and recorded the deferred
-MCP `sandbox_run` tool as ticket 29.
+MCP `sandbox_run` tool as ticket 29. `54e5fb5` tightened the exit-zero check
+so a run that reports fewer passing tests than the exercise contains is an
+error, not a pass.
 
 Verification after the review fixes:
 
