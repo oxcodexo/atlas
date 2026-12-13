@@ -527,6 +527,98 @@ Common tutor failures:
 | Wrong reply language | A clear latest message always wins. For a formula or other language-neutral message, check the account language in study settings and confirm the agent called its own `user_profile`. |
 | Control UI cannot connect | Paste `OPENCLAW_GATEWAY_TOKEN`; the allowed origins are `http://127.0.0.1:18789` and `http://localhost:18789`. |
 
+### ADA golden-set evaluation
+
+`make golden-set` is a manual, on-demand quality check for the ADA tutor. It is
+not part of CI and has no pass/fail threshold: provider answers vary between
+runs, so the harness records evidence for a human comparison after a model or
+prompt change.
+
+The twenty questions, reference answers, citations, difficulty labels, key
+points, and concept IDs live in `evals/ada/golden-set.yaml`. The starter set is
+grounded in the ingested ADA sources `Python Bases et boucles` and
+`TP2 Python Fonctions Modules`.
+
+Validate the set against the live stack without calling a model:
+
+```bash
+make golden-set-check
+```
+
+The check resolves each citation by source title, reads the page through the
+study API, and verifies that the quote still appears on that page. It rejects
+missing or ambiguous titles, sources that are not ready, sources that are not
+`course` sensitivity, missing or unavailable pages, and stale quotes. Fix the
+YAML before running.
+
+Run the full set:
+
+```bash
+make golden-set
+```
+
+Each question goes through the same Gateway path as the Control UI
+(`openclaw/ada`), with a per-question user key so answers cannot leak state into
+the next question. The run saves:
+
+- `evals/ada/runs/<run_id>.json` — machine-readable answers, citations, scores,
+  tools, latency, metadata, and failures.
+- `evals/ada/runs/<run_id>.md` — human-readable report.
+
+Generated runs are gitignored; keep them locally as comparison baselines.
+
+The report shows answer accuracy (all key points matched), mean key-point
+coverage, source-page citation validity, the reference-citation hit rate, tool
+use from the study `audit_log`, gateway errors, failures, and latency
+mean/p50/p95. Saved metadata pins the golden-set version and SHA-256, Gateway
+selector and provider model, ADA prompt SHA-256, gateway-config SHA-256, harness
+version, Git commit, and the per-question model reported by the gateway session
+audit.
+
+Compare saved runs:
+
+```bash
+uv run python scripts/evaluate_ada_golden_set.py compare \
+  evals/ada/runs/<older>.json evals/ada/runs/<newer>.json
+```
+
+Re-render one run's Markdown, for example after editing the report renderer:
+
+```bash
+uv run python scripts/evaluate_ada_golden_set.py report \
+  evals/ada/runs/<run_id>.json --write
+```
+
+Useful options:
+
+- `--only ada-gs-01 --only ada-gs-14` runs a subset.
+- `--difficulty hard` runs one difficulty band.
+- `--no-audit` skips the study audit and gateway-session lookups, leaving tool
+  use empty.
+- `--skip-reference-check` runs even when a reference no longer matches.
+
+Exit codes describe the harness, not model quality. `0` means the run was saved
+even if answers were wrong; `1` means the harness could not check references,
+recorded no answer, or could not read the audit log; `130` means interrupted
+after saving completed questions. Do not wire this target into CI as a pass/fail
+gate.
+
+Review and revise labels by editing the YAML directly:
+
+- `reference_answer` is shown to the reviewer; scoring uses `key_points`.
+- `key_points[].any_of` controls scoring. A question is correct only when every
+  key point matches at least one phrase, after folding accents, case,
+  punctuation, and whitespace. List the French and English phrasings a correct
+  answer may use.
+- `citations[]` is the reference evidence. `source_title` must uniquely match a
+  live source, `page` must exist, and `quote` must occur on that page.
+- `difficulty`, `concept_ids`, and `tags` are labels for slicing and review;
+  `concept_ids` must start with `ada.concept.`.
+
+After editing, bump `version` and `updated_at`, run `make golden-set-check`, then
+commit the YAML. A version bump changes the metadata of later runs, so a
+comparison makes the reference change visible.
+
 ## Model doctor
 
 Run the doctor after configuring a provider and `ATLAS_ROUTER_API_KEY` in

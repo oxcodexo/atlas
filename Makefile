@@ -2,7 +2,7 @@ SHELL := /bin/bash
 COMPOSE := docker compose
 COMPOSE_DEV := $(COMPOSE) -f compose.yaml -f compose.dev.yaml
 
-.PHONY: init up down logs ps dev dev-migrate migrate test e2e lint typecheck fmt compose-config smoke-ada smoke-atlas sandbox-build
+.PHONY: init up down logs ps dev dev-migrate migrate test e2e lint typecheck fmt compose-config smoke-ada smoke-atlas sandbox-build golden-set golden-set-check
 
 init:
 	./scripts/init-secrets.sh
@@ -65,6 +65,12 @@ smoke-ada:
 
 smoke-atlas:
 	uv run python scripts/smoke_atlas_delegation.py
+
+golden-set-check:
+	uv run python scripts/evaluate_ada_golden_set.py check
+
+golden-set:
+	uv run python scripts/evaluate_ada_golden_set.py run
 
 compose-config: init
 	$(COMPOSE) config --quiet

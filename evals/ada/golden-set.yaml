@@ -1,0 +1,742 @@
+schema: atlas/golden-set/v1
+course: ada
+version: 4
+updated_at: "2026-12-13"
+notes: |
+  Starter ADA golden set grounded in the ingested course sources
+  "Python Bases et boucles" and "TP2 Python Fonctions Modules".
+
+  Review every reference answer, key point, citation, difficulty, and concept
+  ID before treating a run as a baseline. Source titles must match the titles
+  shown in the study app; if a source is re-ingested under a new title, update
+  the citations here. `make golden-set-check` verifies titles, pages, and
+  quotes against the live stack without calling a model.
+
+  `any_of` entries are matched accent-insensitively and case-insensitively.
+  List the phrasings a correct answer may use in French or English.
+  Version 2 adds phrasing variants found in the first baseline run for
+  ada-gs-10, ada-gs-13, and ada-gs-17. Version 3 adds short-circuit variants
+  for ada-gs-10 after the targeted verification run. Version 4 adds equivalent
+  wording for ada-gs-04, ada-gs-08, ada-gs-15, and ada-gs-20 from the v3
+  baseline. Review the new variants before treating later runs as comparable:
+  a changed key point changes the score.
+questions:
+  - id: ada-gs-01
+    question: >
+      Selon la source « Python Bases et boucles », qu'est-ce qu'une variable
+      en Python et quand est-elle créée ?
+    language: fr
+    difficulty: easy
+    concept_ids: [ada.concept.variables]
+    tags: [variables, assignment]
+    reference_answer: >
+      Une variable est un nom qui référence une valeur stockée en mémoire.
+      Elle est créée lors de sa première affectation.
+    key_points:
+      - id: K1
+        text: A variable is a name that references a value stored in memory.
+        any_of:
+          - "nom qui référence une valeur stockée en mémoire"
+          - "nom qui reference une valeur stockee en memoire"
+          - "name that references a value"
+          - "references a value in memory"
+      - id: K2
+        text: It is created at its first assignment.
+        any_of:
+          - "créée lors de sa première affectation"
+          - "creee lors de sa premiere affectation"
+          - "created at its first assignment"
+          - "first assignment"
+    citations:
+      - source_title: "Python Bases et boucles"
+        page: 8
+        quote: "Une variable est un nom qui référence une valeur stockée en mémoire."
+
+  - id: ada-gs-02
+    question: >
+      Que vaut int(3.9) en Python, et que se passe-t-il si l'on écrit
+      int("abc") ?
+    language: fr
+    difficulty: easy
+    concept_ids: [ada.concept.type_conversion]
+    tags: [conversion, int]
+    reference_answer: >
+      int(3.9) vaut 3 : la conversion tronque la partie décimale, elle
+      n'arrondit pas. int("abc") lève une ValueError, car la chaîne ne
+      représente pas un entier.
+    key_points:
+      - id: K1
+        text: int(3.9) gives 3 because it truncates instead of rounding.
+        any_of:
+          - "int(3.9) vaut 3"
+          - "int(3.9) renvoie 3"
+          - "int de 3.9 vaut 3"
+          - "int of 3.9 is 3"
+          - "tronque la partie décimale"
+          - "truncates the decimal part"
+      - id: K2
+        text: int("abc") raises a ValueError.
+        any_of:
+          - "valueerror"
+          - "value error"
+          - "erreur de conversion"
+          - "conversion error"
+          - "int(\"abc\") lève une erreur"
+    citations:
+      - source_title: "Python Bases et boucles"
+        page: 13
+        quote: "int(3.9) tronque : le résultat est 3, pas 4."
+
+  - id: ada-gs-03
+    question: >
+      According to the ADA slides, what does input() always return, and what
+      must you do before calculating with the value the user typed?
+    language: en
+    difficulty: easy
+    concept_ids: [ada.concept.input_output]
+    tags: [input, conversion]
+    reference_answer: >
+      input() always returns a string, even when the user types a number.
+      Convert that string with int() or float() before doing any calculation.
+    key_points:
+      - id: K1
+        text: input() always returns a string.
+        any_of:
+          - "always returns a string"
+          - "returns a string"
+          - "renvoie toujours une chaîne"
+          - "renvoie du texte"
+      - id: K2
+        text: Convert the value with int() or float() before calculating.
+        any_of:
+          - "convert it with int"
+          - "convert with int"
+          - "convertir avec int"
+          - "convertir la chaîne"
+          - "int() or float()"
+          - "int ou float"
+    citations:
+      - source_title: "Python Bases et boucles"
+        page: 26
+        quote: "input() renvoie toujours une chaîne de caractères, même si l'utilisateur tape un nombre."
+
+  - id: ada-gs-04
+    question: >
+      Pourquoi l'indentation est-elle importante en Python, et combien
+      d'espaces utilise-t-on par niveau ?
+    language: fr
+    difficulty: easy
+    concept_ids: [ada.concept.indentation]
+    tags: [syntax, indentation]
+    reference_answer: >
+      L'indentation fait partie de la syntaxe : elle délimite les blocs. On
+      indente de 4 espaces par niveau, et mélanger espaces et tabulations
+      provoque une IndentationError.
+    key_points:
+      - id: K1
+        text: Indentation is part of the syntax and delimits blocks.
+        any_of:
+          - "fait partie de la syntaxe"
+          - "partie intégrante de la syntaxe"
+          - "délimite les blocs"
+          - "délimiter les blocs"
+          - "part of the syntax"
+          - "delimits blocks"
+      - id: K2
+        text: One level is four spaces.
+        any_of:
+          - "4 espaces"
+          - "quatre espaces"
+          - "4 spaces"
+          - "four spaces"
+      - id: K3
+        text: Mixing spaces and tabs causes an IndentationError.
+        any_of:
+          - "indentationerror"
+          - "indentation error"
+          - "ne jamais mélanger espaces et tabulations"
+          - "never mix spaces and tabs"
+    citations:
+      - source_title: "Python Bases et boucles"
+        page: 33
+        quote: "On indente de 4 espaces par niveau."
+
+  - id: ada-gs-05
+    question: >
+      Que produit range(5), et pourquoi le nombre 5 n'apparaît-il pas ?
+    language: fr
+    difficulty: easy
+    concept_ids: [ada.concept.range]
+    tags: [range, loops]
+    reference_answer: >
+      range(5) produit 0, 1, 2, 3, 4. La borne stop est exclue, donc 5 n'est
+      jamais produit.
+    key_points:
+      - id: K1
+        text: range(5) produces 0, 1, 2, 3, 4.
+        any_of:
+          - "0, 1, 2, 3, 4"
+          - "0 1 2 3 4"
+          - "de 0 à 4"
+          - "from 0 to 4"
+          - "0 through 4"
+      - id: K2
+        text: The stop bound is excluded.
+        any_of:
+          - "borne stop est exclue"
+          - "stop est exclu"
+          - "stop is excluded"
+          - "exclut stop"
+    citations:
+      - source_title: "Python Bases et boucles"
+        page: 53
+        quote: "la borne stop est exclue : range(5) donne 0, 1, 2, 3, 4."
+
+  - id: ada-gs-06
+    question: >
+      Quelle est la différence entre break, continue et pass dans une boucle
+      Python ?
+    language: fr
+    difficulty: easy
+    concept_ids: [ada.concept.loop_control]
+    tags: [break, continue, pass]
+    reference_answer: >
+      break sort complètement de la boucle ; continue passe directement à
+      l'itération suivante ; pass ne fait rien et sert d'espace réservé pour
+      du code à ajouter plus tard.
+    key_points:
+      - id: K1
+        text: break exits the loop completely.
+        any_of:
+          - "sort complètement de la boucle"
+          - "quitte complètement la boucle"
+          - "exits the loop"
+          - "sort de la boucle"
+      - id: K2
+        text: continue skips to the next iteration.
+        any_of:
+          - "passe directement à l'itération suivante"
+          - "passe à l'itération suivante"
+          - "skips to the next iteration"
+          - "next iteration"
+      - id: K3
+        text: pass does nothing and is a placeholder.
+        any_of:
+          - "ne fait rien"
+          - "does nothing"
+          - "espace réservé"
+          - "placeholder"
+    citations:
+      - source_title: "Python Bases et boucles"
+        page: 58
+        quote: "sort complètement de la boucle"
+
+  - id: ada-gs-07
+    question: >
+      Dans une structure if ... elif ... else, combien de blocs sont exécutés
+      et lequel ?
+    language: fr
+    difficulty: easy
+    concept_ids: [ada.concept.conditionals]
+    tags: [if, elif, else]
+    reference_answer: >
+      Un seul bloc est exécuté : celui de la première condition vraie. Si
+      aucune condition n'est vraie, le bloc else est exécuté.
+    key_points:
+      - id: K1
+        text: Exactly one block is executed.
+        any_of:
+          - "une seule partie est exécutée"
+          - "un seul bloc"
+          - "only one block"
+          - "one block is executed"
+      - id: K2
+        text: It is the block of the first true condition.
+        any_of:
+          - "première condition vraie"
+          - "first true condition"
+          - "first condition that is true"
+    citations:
+      - source_title: "Python Bases et boucles"
+        page: 37
+        quote: "Une seule partie est exécutée : celle de la première condition vraie."
+
+  - id: ada-gs-08
+    question: >
+      Comment Python détermine-t-il le type d'une variable, et comment
+      peut-on vérifier ce type ?
+    language: fr
+    difficulty: medium
+    concept_ids: [ada.concept.dynamic_typing]
+    tags: [types, dynamic-typing]
+    reference_answer: >
+      Python est à typage dynamique : on ne déclare pas le type,
+      l'interpréteur le déduit de la valeur. La fonction type() permet de
+      vérifier le type d'une variable.
+    key_points:
+      - id: K1
+        text: Python is dynamically typed and infers the type from the value.
+        any_of:
+          - "typage dynamique"
+          - "typage est dynamique"
+          - "dynamically typed"
+          - "type est déduit"
+          - "type is inferred"
+          - "interpréteur le déduit"
+          - "déduit automatiquement le type"
+          - "déduit le type"
+      - id: K2
+        text: The type() function checks the type.
+        any_of:
+          - "la fonction type"
+          - "function type"
+          - "type() permet"
+          - "vérifier le type"
+          - "check the type"
+    citations:
+      - source_title: "Python Bases et boucles"
+        page: 11
+        quote: "Python est à typage dynamique : on ne déclare pas le type, l'interpréteur le déduit de la valeur."
+
+  - id: ada-gs-09
+    question: >
+      Quelle est la différence entre l'opérateur / et l'opérateur // en
+      Python ? Illustre avec 10 et 3, puis donne le reste de la division.
+    language: fr
+    difficulty: medium
+    concept_ids: [ada.concept.arithmetic_operators]
+    tags: [division, modulo]
+    reference_answer: >
+      10 / 3 donne 3.3333333333333335 : / fait une division réelle. 10 // 3
+      donne 3 : // fait une division entière. Le reste est donné par 10 % 3,
+      qui vaut 1.
+    key_points:
+      - id: K1
+        text: / performs true division, so 10 / 3 is about 3.333.
+        any_of:
+          - "10 / 3"
+          - "3.333"
+          - "division réelle"
+          - "floating"
+          - "float division"
+      - id: K2
+        text: // performs integer division, so 10 // 3 is 3.
+        any_of:
+          - "10 // 3"
+          - "division entière"
+          - "integer division"
+          - "floor division"
+      - id: K3
+        text: The remainder of 10 divided by 3 is 1.
+        any_of:
+          - "10 % 3"
+          - "modulo"
+          - "reste"
+          - "remainder"
+          - "vaut 1"
+    citations:
+      - source_title: "Python Bases et boucles"
+        page: 19
+        quote: "3.3333333333333335"
+
+  - id: ada-gs-10
+    question: >
+      Pourquoi l'expression if b != 0 and a / b > 2 ne provoque-t-elle pas de
+      division par zéro lorsque b vaut 0 ?
+    language: fr
+    difficulty: medium
+    concept_ids: [ada.concept.logical_operators]
+    tags: [and, lazy-evaluation]
+    reference_answer: >
+      Python utilise l'évaluation paresseuse : si la première condition suffit
+      à décider, la seconde n'est pas évaluée. Ici, b != 0 est faux, donc
+      a / b n'est jamais calculé.
+    key_points:
+      - id: K1
+        text: Python uses lazy evaluation or short-circuit evaluation.
+        any_of:
+          - "évaluation paresseuse"
+          - "evaluation paresseuse"
+          - "lazy evaluation"
+          - "court-circuit"
+          - "short-circuit"
+      - id: K2
+        text: The second condition is not evaluated when the first is false.
+        any_of:
+          - "seconde condition n'est pas évaluée"
+          - "deuxième condition n'est pas évaluée"
+          - "seconde n'est pas évaluée"
+          - "second condition is not evaluated"
+          - "jamais calculé"
+          - "jamais évaluée"
+          - "n'est jamais évaluée"
+          - "ne calcule pas"
+          - "jamais exécutée"
+          - "arrêt immédiat"
+          - "not evaluated"
+          - "not calculated"
+          - "never evaluated"
+          - "never executed"
+          - "stops immediately"
+    citations:
+      - source_title: "Python Bases et boucles"
+        page: 25
+        quote: "si la première condition suffit à décider, la seconde n'est pas évaluée."
+
+  - id: ada-gs-11
+    question: >
+      When should you use a for loop instead of a while loop, according to
+      the ADA slides?
+    language: en
+    difficulty: medium
+    concept_ids: [ada.concept.for_loops, ada.concept.while_loops]
+    tags: [for, while]
+    reference_answer: >
+      Use a for loop when you know what you are traversing, such as the
+      elements of a sequence. Use a while loop when you repeat without knowing
+      the number of iterations in advance.
+    key_points:
+      - id: K1
+        text: Use for when you know what you are traversing.
+        any_of:
+          - "know what you are traversing"
+          - "on sait ce que l'on parcourt"
+          - "sait ce que l'on parcourt"
+          - "known sequence"
+          - "parcourt une séquence"
+      - id: K2
+        text: Use while when the number of iterations is unknown.
+        any_of:
+          - "without knowing the number of iterations"
+          - "sans connaître le nombre de tours"
+          - "unknown number of iterations"
+          - "nombre de tours inconnu"
+    citations:
+      - source_title: "Python Bases et boucles"
+        page: 44
+        quote: "on sait ce que l'on parcourt"
+
+  - id: ada-gs-12
+    question: >
+      Dans le programme à deux boucles for i in range(1, 4) et for j in
+      range(1, 4), combien de valeurs sont affichées et quel est le rôle de
+      la boucle intérieure ?
+    language: fr
+    difficulty: medium
+    concept_ids: [ada.concept.nested_loops]
+    tags: [nested-loops]
+    reference_answer: >
+      La boucle intérieure fait tous ses tours à chaque tour de la boucle
+      extérieure. Le programme affiche donc 9 valeurs : 1 2 3 2 4 6 3 6 9.
+    key_points:
+      - id: K1
+        text: Nine values are printed.
+        any_of:
+          - "9 valeurs"
+          - "neuf valeurs"
+          - "nine values"
+          - "1 2 3 2 4 6 3 6 9"
+      - id: K2
+        text: The inner loop completes all its iterations for each outer iteration.
+        any_of:
+          - "boucle intérieure fait tous ses tours"
+          - "inner loop completes"
+          - "inner loop runs all"
+          - "chaque tour de la boucle extérieure"
+          - "each outer iteration"
+    citations:
+      - source_title: "Python Bases et boucles"
+        page: 57
+        quote: "La boucle intérieure fait tous ses tours à chaque tour de la boucle extérieure."
+
+  - id: ada-gs-13
+    question: >
+      Quand la clause else d'une boucle s'exécute-t-elle ? Explique avec
+      l'exemple du test de primalité de 17.
+    language: fr
+    difficulty: medium
+    concept_ids: [ada.concept.loop_else]
+    tags: [loops, else, primes]
+    reference_answer: >
+      La clause else d'une boucle s'exécute si la boucle s'est terminée sans
+      break. Pour n = 17, aucun diviseur n'est trouvé, donc la boucle se
+      termine normalement et la clause else affiche que 17 est premier.
+    key_points:
+      - id: K1
+        text: The else clause runs when the loop finishes without a break.
+        any_of:
+          - "s'est terminée sans break"
+          - "se termine sans break"
+          - "finishes without break"
+          - "no break"
+          - "sans avoir été interrompue"
+          - "terminée normalement"
+          - "sans interruption"
+      - id: K2
+        text: For 17 no divisor is found, so it is prime.
+        any_of:
+          - "17 est premier"
+          - "17 est un nombre premier"
+          - "17 is prime"
+          - "aucun diviseur"
+          - "no divisor"
+    citations:
+      - source_title: "Python Bases et boucles"
+        page: 66
+        quote: "Le else d'une boucle s'exécute si elle s'est terminée sans break."
+
+  - id: ada-gs-14
+    question: >
+      Avec la fonction convertir(distance, facteur=0.621371), que renvoient
+      convertir(10) et convertir(10, 1000) ?
+    language: fr
+    difficulty: medium
+    concept_ids: [ada.concept.functions, ada.concept.default_arguments]
+    tags: [functions, default-arguments]
+    reference_answer: >
+      convertir(10) renvoie 6.21371 et convertir(10, 1000) renvoie 10000.
+    key_points:
+      - id: K1
+        text: convertir(10) returns 6.21371.
+        any_of:
+          - "6.21371"
+          - "6,21371"
+      - id: K2
+        text: convertir(10, 1000) returns 10000.
+        any_of:
+          - "10000"
+          - "10 000"
+          - "10,000"
+    citations:
+      - source_title: "TP2 Python Fonctions Modules"
+        page: 1
+        quote: "convertir(10) donne 6.21371 ; convertir(10, 1000) donne 10000"
+
+  - id: ada-gs-15
+    question: >
+      Décris l'algorithme d'Euclide demandé pour la fonction pgcd(a, b), puis
+      donne pgcd(48, 18).
+    language: fr
+    difficulty: medium
+    concept_ids: [ada.concept.functions, ada.concept.euclid]
+    tags: [functions, euclid, gcd]
+    reference_answer: >
+      Tant que b n'est pas nul, on remplace (a, b) par (b, a mod b), puis on
+      renvoie a. pgcd(48, 18) vaut 6.
+    key_points:
+      - id: K1
+        text: While b is not zero, continue the loop.
+        any_of:
+          - "tant que b n'est pas nul"
+          - "while b is not zero"
+          - "b n'est pas nul"
+          - "tant que b != 0"
+      - id: K2
+        text: Replace (a, b) with (b, a mod b).
+        any_of:
+          - "remplace (a, b) par (b, a mod b)"
+          - "a mod b"
+          - "b, a modulo b"
+          - "b and a mod b"
+          - "a bmod b"
+          - "b a bmod b"
+      - id: K3
+        text: pgcd(48, 18) is 6.
+        any_of:
+          - "pgcd(48, 18) vaut 6"
+          - "pgcd(48, 18) donne 6"
+          - "pgcd de 48 et 18 est 6"
+          - "gcd 48 and 18 is 6"
+          - "48 et 18 donne 6"
+    citations:
+      - source_title: "TP2 Python Fonctions Modules"
+        page: 1
+        quote: "tant que b n'est pas nul, on remplace (a, b) par (b, a mod b)"
+
+  - id: ada-gs-16
+    question: >
+      Pourquoi le programme B lève-t-il une erreur ?
+      compteur = 0 ; def incrementer(): compteur = compteur + 1 ; incrementer()
+    language: fr
+    difficulty: medium
+    concept_ids: [ada.concept.scope, ada.concept.functions]
+    tags: [scope, global, unbound-local]
+    reference_answer: >
+      L'affectation compteur = compteur + 1 fait de compteur une variable
+      locale à incrementer. Comme elle est lue avant d'être affectée, Python
+      lève une UnboundLocalError. On corrige avec global compteur, ou mieux en
+      passant la valeur en paramètre et en renvoyant le résultat.
+    key_points:
+      - id: K1
+        text: The assignment makes compteur local, so it is read before assignment.
+        any_of:
+          - "unboundlocalerror"
+          - "unbound local"
+          - "variable locale"
+          - "local variable"
+          - "compteur est local"
+      - id: K2
+        text: Fix it with global (or nonlocal), or better pass and return the value.
+        any_of:
+          - "global"
+          - "déclarer global"
+          - "declare global"
+          - "nonlocal"
+    citations:
+      - source_title: "TP2 Python Fonctions Modules"
+        page: 2
+        quote: "compteur = compteur + 1"
+
+  - id: ada-gs-17
+    question: >
+      Pourquoi les tests placés sous if __name__ == "__main__": dans
+      utilitaires.py ne s'exécutent-ils pas quand main.py importe le module ?
+    language: fr
+    difficulty: medium
+    concept_ids: [ada.concept.modules, ada.concept.docstrings]
+    tags: [modules, main-guard]
+    reference_answer: >
+      Quand utilitaires.py est importé, sa variable __name__ vaut
+      "utilitaires" et non "__main__", donc le bloc est ignoré. Il ne
+      s'exécute que lorsque le fichier est lancé directement.
+    key_points:
+      - id: K1
+        text: When imported, __name__ is the module name, not "__main__".
+        any_of:
+          - "__name__ vaut utilitaires"
+          - "name vaut utilitaires"
+          - "pas __main__"
+          - "not __main__"
+          - "nom du module"
+          - "module name"
+          - "nom de fichier sans extension"
+          - "nom du module importé"
+      - id: K2
+        text: The block runs only when the file is executed directly.
+        any_of:
+          - "lancé directement"
+          - "exécuté directement"
+          - "run directly"
+          - "executed directly"
+          - "seulement en exécution directe"
+    citations:
+      - source_title: "TP2 Python Fonctions Modules"
+        page: 3
+        quote: 'Ajouter des tests à la fin, sous if __name__ == "__main__":.'
+
+  - id: ada-gs-18
+    question: >
+      Comment simplifier if x > 0 and x < 10 en Python, et comment écrire
+      l'affectation conditionnelle du statut selon note >= 10 ?
+    language: fr
+    difficulty: hard
+    concept_ids: [ada.concept.conditionals, ada.concept.chained_comparisons]
+    tags: [conditionals, ternary]
+    reference_answer: >
+      On peut écrire if 0 < x < 10: grâce aux comparaisons chaînées. Pour le
+      statut, on utilise l'expression conditionnelle
+      statut = "Admis" if note >= 10 else "Non admis".
+    key_points:
+      - id: K1
+        text: Use the chained comparison 0 < x < 10.
+        any_of:
+          - "0 < x < 10"
+          - "comparaison chaînée"
+          - "chained comparison"
+      - id: K2
+        text: Use the conditional expression with if/else.
+        any_of:
+          - "expression conditionnelle"
+          - "conditional expression"
+          - "ternaire"
+          - "ternary"
+          - "if note >= 10 else"
+    citations:
+      - source_title: "Python Bases et boucles"
+        page: 43
+        quote: 'statut = "Admis" if note >= 10 else "Non admis"'
+
+  - id: ada-gs-19
+    question: >
+      Que demande l'exercice sur moyenne(*valeurs), et que renvoie-t-elle
+      lorsqu'aucune valeur n'est fournie ?
+    language: fr
+    difficulty: hard
+    concept_ids: [ada.concept.functions, ada.concept.docstrings]
+    tags: [functions, variadic, docstring]
+    reference_answer: >
+      moyenne(*valeurs) doit renvoyer la moyenne d'un nombre quelconque de
+      valeurs, ou None si aucune valeur n'est fournie. L'exercice demande
+      aussi une docstring et un exemple : moyenne(12, 15, 9) vaut 12.0.
+    key_points:
+      - id: K1
+        text: It averages any number of values.
+        any_of:
+          - "nombre quelconque de valeurs"
+          - "any number of values"
+          - "*valeurs"
+          - "arguments variables"
+          - "variadic"
+      - id: K2
+        text: It returns None when no value is provided.
+        any_of:
+          - "None si aucune valeur"
+          - "None when no values"
+          - "aucune valeur"
+          - "returns None"
+          - "retourne None"
+      - id: K3
+        text: The exercise asks for a docstring.
+        any_of:
+          - "docstring"
+          - "help(moyenne)"
+          - "documentation"
+    citations:
+      - source_title: "TP2 Python Fonctions Modules"
+        page: 1
+        quote: "Définir moyenne(*valeurs), qui renvoie la moyenne d'un nombre quelconque de valeurs, ou None si aucune valeur n'est fournie."
+
+  - id: ada-gs-20
+    question: >
+      Réécris le programme C sans global, en passant total en paramètre et en
+      renvoyant le nouveau total. Pourquoi cette version est-elle préférable ?
+    language: fr
+    difficulty: hard
+    concept_ids: [ada.concept.scope, ada.concept.functions]
+    tags: [scope, global, side-effects]
+    reference_answer: >
+      On écrit def ajouter(total, n): return total + n, puis
+      total = ajouter(total, 3) et total = ajouter(total, 4). Cette version
+      évite l'état global caché, rend le flux des données explicite et réduit
+      les effets de bord.
+    key_points:
+      - id: K1
+        text: The function returns total + n.
+        any_of:
+          - "return total + n"
+          - "retourne total + n"
+          - "renvoie total + n"
+          - "return the new total"
+          - "renvoyer le nouveau total"
+      - id: K2
+        text: total is passed as a parameter.
+        any_of:
+          - "total en paramètre"
+          - "passer total en paramètre"
+          - "total actuel en paramètre"
+          - "pass total as a parameter"
+          - "parameter"
+      - id: K3
+        text: This avoids hidden global state and side effects.
+        any_of:
+          - "évite l'état global"
+          - "sans global"
+          - "no global state"
+          - "effets de bord"
+          - "side effects"
+          - "plus clair"
+          - "clearer"
+    citations:
+      - source_title: "TP2 Python Fonctions Modules"
+        page: 2
+        quote: "Réécrire ensuite le programme C sans global, en passant total en paramètre et en renvoyant le nouveau total."

@@ -172,6 +172,13 @@ answer, then verifies the gateway delegation audit and the per-scope study audit
 [operations guide](docs/operations.md#atlas-delegation-smoke-tests-and-audits)
 for audit commands and failure troubleshooting.
 
+For ADA answer quality, `make golden-set-check` validates the twenty reference
+questions and citations against the live sources without calling a model.
+`make golden-set` sends every question through the tutor and saves an accuracy,
+citation, tool-use, and latency report under `evals/ada/runs/`. This is a manual,
+on-demand evaluation, not a pass/fail CI test; see the
+[operations guide](docs/operations.md#ada-golden-set-evaluation).
+
 ### Model doctor
 
 Run the doctor after configuring a provider and `ATLAS_ROUTER_API_KEY` in
