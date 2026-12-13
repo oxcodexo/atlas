@@ -23,3 +23,11 @@ Verification:
 - `uv run ruff check src tests migrations`, `uv run ruff format --check src tests migrations`, `uv run mypy src` — clean.
 - `npm --prefix frontend run build` — locales (835 keys), `tsc --noEmit`, and Vite build succeeded.
 - `cd frontend && npx playwright test quiz.spec.ts review.spec.ts` — 5 passed, including writing a short answer and approving a low-confidence grade.
+
+Review follow-up in `a11f0c4` (fix: address short-answer grading review findings):
+
+- Low-confidence grades on exam-critical quizzes now queue at the `exam-critical` review tier; added a regression test.
+- Updated `GLOSSARY.md` for `short_answer_grade`, `Rubric`, `Judge`, and tiered review.
+- Extracted shared rubric normalization and a shared `QuizRubricFeedback` component.
+
+Verification after the follow-up: `uv run pytest -q` — 323 passed; `ruff check`, `ruff format --check`, `mypy` — clean; `npm --prefix frontend run build` — succeeded; short-answer Playwright specs — 2 passed.
