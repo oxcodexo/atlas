@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import type { ReviewStatus, ShortAnswerReviewProposal } from "../api";
 import { formatNumber } from "../format";
 import { QuizCitationList } from "./QuizCitations";
+import { QuizRubricFeedback } from "./QuizRubricFeedback";
 
 export function ShortAnswerReview({
   proposal,
@@ -87,25 +88,7 @@ export function ShortAnswerReview({
       {criteria.length > 0 ? (
         <div className="review-short-answer-block">
           <h4>{t("review.shortAnswer.criteria")}</h4>
-          <ol className="quiz-rubric-feedback">
-            {criteria.map((criterion) => (
-              <li key={criterion.criterion_id} className="quiz-rubric-criterion">
-                <div className="wiki-result-heading">
-                  <strong>{criterion.criterion}</strong>
-                  <span className="badge neutral">
-                    {t("review.shortAnswer.points", {
-                      points: formatNumber(
-                        criterion.points * 100,
-                        i18n.language,
-                      ),
-                    })}
-                  </span>
-                </div>
-                <p>{criterion.feedback}</p>
-                <QuizCitationList citations={criterion.citations ?? []} />
-              </li>
-            ))}
-          </ol>
+          <QuizRubricFeedback criteria={criteria} />
         </div>
       ) : null}
 

@@ -441,6 +441,29 @@ def _finite_number(value: Any) -> float | None:
     return number if math.isfinite(number) else None
 
 
+def _rubric_criterion(entry: object) -> dict[str, Any] | None:
+    if not isinstance(entry, dict):
+        return None
+    criterion_id = _clean_text(entry.get("id"), 16)
+    criterion = _clean_text(entry.get("criterion"), 300)
+    description = _clean_text(entry.get("description"), 2000)
+    weight = _finite_number(entry.get("weight"))
+    if (
+        criterion_id is None
+        or criterion is None
+        or description is None
+        or weight is None
+        or weight <= 0
+    ):
+        return None
+    return {
+        "id": criterion_id,
+        "criterion": criterion,
+        "description": description,
+        "weight": weight,
+    }
+
+
 def _parse_numeric_answer(value: str) -> float | None:
     clean = value.strip()
     if not clean:
@@ -1548,28 +1571,9 @@ class QuizService:
         if not isinstance(raw, list):
             return rubric
         for entry in raw:
-            if not isinstance(entry, dict):
-                continue
-            criterion_id = _clean_text(entry.get("id"), 16)
-            criterion = _clean_text(entry.get("criterion"), 300)
-            description = _clean_text(entry.get("description"), 2000)
-            weight = _finite_number(entry.get("weight"))
-            if (
-                criterion_id is None
-                or criterion is None
-                or description is None
-                or weight is None
-                or weight <= 0
-            ):
-                continue
-            rubric.append(
-                {
-                    "id": criterion_id,
-                    "criterion": criterion,
-                    "description": description,
-                    "weight": weight,
-                }
-            )
+            criterion = _rubric_criterion(entry)
+            if criterion is not None:
+                rubric.append(criterion)
         return rubric
 
     async def _queue_short_answer_review(
@@ -1590,7 +1594,7 @@ class QuizService:
             actor=actor,
             kind="short_answer_grade",
             target_id=f"{attempt_id}:{item.id}",
-            tier="normal",
+            tier="exam-critical" if quiz.tier == "exam-critical" else "normal",
             title=title[:QUIZ_TITLE_MAX],
             course=quiz.course,
             reason=("The judge was not confident enough to update mastery automatically."),
@@ -2474,17 +2478,8 @@ class QuizService:
                     )
                 )
                 continue
-            criterion_id = _clean_text(entry.get("id"), 16)
-            criterion = _clean_text(entry.get("criterion"), 300)
-            description = _clean_text(entry.get("description"), 2000)
-            weight = _finite_number(entry.get("weight"))
-            if (
-                criterion_id is None
-                or criterion is None
-                or description is None
-                or weight is None
-                or weight <= 0
-            ):
+            criterion = _rubric_criterion(entry)
+            if criterion is None:
                 issues.append(
                     _issue(
                         "quiz.validation.invalid_rubric",
@@ -2494,15 +2489,8 @@ class QuizService:
                     )
                 )
                 continue
-            rubric.append(
-                {
-                    "id": criterion_id,
-                    "criterion": criterion,
-                    "description": description,
-                    "weight": weight,
-                }
-            )
-            ids.append(criterion_id)
+            rubric.append(criterion)
+            ids.append(criterion["id"])
         if len(set(ids)) != len(ids):
             issues.append(
                 _issue(

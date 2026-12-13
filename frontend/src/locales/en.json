@@ -391,7 +391,6 @@
   "review.shortAnswer.confidence": "Judge confidence",
   "review.shortAnswer.difficulty": "Difficulty",
   "review.shortAnswer.model": "Judge model",
-  "review.shortAnswer.points": "{{points}}%",
   "review.shortAnswer.citations": "Evidence",
   "review.tier.normal": "Normal",
   "review.tier.exam-critical": "Exam-critical",

@@ -1,0 +1,35 @@
+import { useTranslation } from "react-i18next";
+
+import type { QuizJudgeCriterion } from "../api";
+import { formatNumber } from "../format";
+import { QuizCitationList } from "./QuizCitations";
+
+export function QuizRubricFeedback({
+  criteria,
+}: {
+  criteria: QuizJudgeCriterion[];
+}) {
+  const { t, i18n } = useTranslation();
+
+  return (
+    <ol className="quiz-rubric-feedback">
+      {criteria.map((criterion) => (
+        <li key={criterion.criterion_id} className="quiz-rubric-criterion">
+          <div className="wiki-result-heading">
+            <h4>{criterion.criterion}</h4>
+            <span className="badge neutral">
+              {t("quizzes.attempt.criterionPoints", {
+                points: formatNumber(
+                  criterion.points * 100,
+                  i18n.language,
+                ),
+              })}
+            </span>
+          </div>
+          <p>{criterion.feedback}</p>
+          <QuizCitationList citations={criterion.citations ?? []} />
+        </li>
+      ))}
+    </ol>
+  );
+}

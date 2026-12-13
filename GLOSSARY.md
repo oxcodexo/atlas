@@ -98,15 +98,17 @@ origin and status.
 **Provenance** — The combination of origin, AI-generated flag, status, evidence,
 and review history shown on every knowledge artifact.
 
-**Review item** — A queued human decision on a wiki page, quiz item, or exam
-simulation, with tier `normal` or `exam-critical`. Its status moves through
-`pending`, `approved`, `rejected`, or `changes_requested`; the reviewer,
-decision, timestamp, and reason are recorded.
+**Review item** — A queued human decision on a wiki page, quiz item, short
+answer grade, or exam simulation, with tier `normal` or `exam-critical`. Its
+status moves through `pending`, `approved`, `rejected`, or
+`changes_requested`; the reviewer, decision, timestamp, and reason are
+recorded.
 
 **Tiered review** — Auto-approved source pages and validated practice quizzes;
-normal review for AI-written concept and synthesis pages; exam-critical review
-for exam simulations, pages marked `exam_critical` in frontmatter, and
-exam-critical claims. AI-written knowledge pages require at least one valid
+normal review for AI-written concept and synthesis pages, plus low-confidence
+short-answer grades; exam-critical review for exam simulations, pages marked
+`exam_critical` in frontmatter, exam-critical claims, and low-confidence grades
+on exam-critical quizzes. AI-written knowledge pages require at least one valid
 evidence record; exam-critical approval requires at least one official or
 external evidence record.
 
@@ -173,6 +175,15 @@ manual evaluation harness for model or prompt changes, not a pass/fail CI test.
 
 **Attempt** — One student submission to a generated quiz, with per-item
 answers, scores, feedback, citations, duration, and item/concept IDs.
+
+**Rubric** — The ordered criteria attached to a short-answer item. Each
+criterion has an ID, a label, a description, and a weight used to compute the
+item score.
+
+**Judge** — The model that scores a short-answer response against its rubric
+and returns criterion-level feedback, citations, and a confidence value.
+Grades below the confidence threshold enter human review instead of updating
+mastery.
 
 **Mastery** — A Beta posterior per concept derived from quiz evidence, with
 confidence and a `weak` (< 0.4), `developing` (0.4–0.7), or `strong` (> 0.7)

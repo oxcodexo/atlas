@@ -8,6 +8,7 @@ import type {
 } from "../api";
 import { formatDate, formatDuration, formatNumber } from "../format";
 import { QuizCitationList, QuizItemBadges } from "./QuizCitations";
+import { QuizRubricFeedback } from "./QuizRubricFeedback";
 
 function AttemptFeedbackItem({
   answer,
@@ -157,28 +158,7 @@ function AttemptFeedbackItem({
                 </div>
               </div>
               <p>{answer.judge.feedback}</p>
-              <ol className="quiz-rubric-feedback">
-                {answer.judge.criteria.map((criterion) => (
-                  <li
-                    key={criterion.criterion_id}
-                    className="quiz-rubric-criterion"
-                  >
-                    <div className="wiki-result-heading">
-                      <h4>{criterion.criterion}</h4>
-                      <span className="badge neutral">
-                        {t("quizzes.attempt.criterionPoints", {
-                          points: formatNumber(
-                            criterion.points * 100,
-                            i18n.language,
-                          ),
-                        })}
-                      </span>
-                    </div>
-                    <p>{criterion.feedback}</p>
-                    <QuizCitationList citations={criterion.citations} />
-                  </li>
-                ))}
-              </ol>
+              <QuizRubricFeedback criteria={answer.judge.criteria} />
               {answer.judge.review_status === "pending" ? (
                 <p
                   className="muted"

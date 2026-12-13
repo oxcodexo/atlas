@@ -168,6 +168,7 @@ async def test_low_confidence_short_answer_waits_for_review_and_does_not_update_
     review = queue[0]
     assert review["id"] == feedback["judge"]["review_item_id"]
     assert review["course"] == "ada"
+    assert review["tier"] == "normal"
     assert review["target_id"] == f"{attempt['id']}:{item['id']}"
 
     detail = (await client.get(f"/api/review/items/{review['id']}", headers=headers)).json()["item"]
@@ -203,6 +204,62 @@ async def test_low_confidence_short_answer_waits_for_review_and_does_not_update_
     assert concept is not None
     assert concept["attempt_count"] == 1
     assert concept["mastery"] < 0.5
+
+
+async def test_low_confidence_grade_on_an_exam_critical_quiz_uses_exam_critical_review(
+    client: httpx.AsyncClient,
+    login,
+    app,
+    database: Database,
+    fake_upstream,
+) -> None:
+    headers = await authenticate(client, login)
+    await publish_source(app, database, kind="exam", title="ADA exam")
+    fake_upstream.quiz_content = quiz_body(mode="short_answer")
+
+    created = await client.post(
+        "/api/quizzes/generate",
+        json={
+            "course": "ada",
+            "concept_ids": ["ada.concept.recursion"],
+            "mode": "short_answer",
+            "count": 1,
+            "exam_critical": True,
+        },
+        headers=headers,
+    )
+    assert created.status_code == 201, created.text
+    body = created.json()
+    assert body["quiz"]["tier"] == "exam-critical"
+    item_review = body["review_items"][0]
+    assert item_review["tier"] == "exam-critical"
+
+    decided = await client.post(
+        f"/api/review/items/{item_review['id']}/decide",
+        json={"decision": "approved"},
+        headers=headers,
+    )
+    assert decided.status_code == 200, decided.text
+
+    fake_upstream.judge_mode = "low"
+    response = await client.post(
+        f"/api/quizzes/{body['quiz']['id']}/attempts",
+        json=answer_payload(body["quiz"]["items"][0], "It calls itself."),
+        headers=headers,
+    )
+    assert response.status_code == 201, response.text
+    feedback = response.json()["attempt"]["answers"][0]
+    assert feedback["judge"]["review_status"] == "pending"
+
+    queue = (
+        await client.get(
+            "/api/review/items",
+            params={"kind": "short_answer_grade", "status": "pending"},
+        )
+    ).json()["items"]
+    assert len(queue) == 1
+    assert queue[0]["tier"] == "exam-critical"
+    assert queue[0]["id"] == feedback["judge"]["review_item_id"]
 
 
 async def test_rejecting_a_low_confidence_grade_keeps_mastery_untouched(
