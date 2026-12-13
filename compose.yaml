@@ -204,6 +204,11 @@ services:
       - /tmp:rw,noexec,nosuid,size=16m
     cap_drop:
       - ALL
+    # Keep the trusted runner itself bounded too. Child exercise containers get
+    # their own smaller limits from the runner process.
+    mem_limit: 512m
+    pids_limit: 128
+    cpus: 1.0
     networks:
       - sandbox
     healthcheck:

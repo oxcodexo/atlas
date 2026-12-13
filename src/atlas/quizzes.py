@@ -1124,7 +1124,7 @@ class QuizService:
         exercise_id = key.get("exercise_id")
         if not isinstance(exercise_id, str) or not exercise_id.strip():
             raise QuizError(
-                "quiz.attempt_unusable_answer_key",
+                "quiz.attempt_unusable_code_answer_key",
                 "This code item has no registered exercise.",
                 status_code=409,
                 details={"item_id": str(item.id)},
@@ -1940,6 +1940,18 @@ class QuizService:
 
         status = "pending_review" if exam_critical else "approved"
         now = utcnow()
+        # The fallback selection can return exercises that do not match every
+        # requested concept. Advertise only concepts the chosen items exercise.
+        covered = [
+            concept
+            for concept in concepts
+            if any(concept in exercise.concept_ids for exercise in exercises)
+        ]
+        quiz.concept_ids = covered or list(
+            dict.fromkeys(
+                concept_id for exercise in exercises for concept_id in exercise.concept_ids
+            )
+        )
         exercise_difficulties = {exercise.difficulty for exercise in exercises}
         quiz.difficulty = (
             next(iter(exercise_difficulties)) if len(exercise_difficulties) == 1 else "mixed"
@@ -1983,7 +1995,7 @@ class QuizService:
                     "function_name": exercise.function_name,
                     "starter_code": exercise.starter_code,
                 },
-                rationale=exercise.rationale,
+                rationale=exercise.rationale_fr if language == "fr" else exercise.rationale,
                 difficulty=exercise.difficulty,
                 concept_ids=list(exercise.concept_ids),
                 citations=[],

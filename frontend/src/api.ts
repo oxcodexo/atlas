@@ -1062,6 +1062,7 @@ export type QuizSandboxStatus =
 export interface QuizSandboxResult {
   status: QuizSandboxStatus;
   feedback: string;
+  feedback_code?: string;
   tests_passed: number;
   tests_failed: number;
   duration_ms: number;

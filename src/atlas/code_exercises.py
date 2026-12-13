@@ -24,6 +24,7 @@ class CodeExercise:
     prompt_fr: str
     starter_code: str
     rationale: str
+    rationale_fr: str
     concept_ids: tuple[str, ...]
     function_name: str
     difficulty: CodeExerciseDifficulty = "medium"
@@ -52,6 +53,10 @@ CODE_EXERCISES: tuple[CodeExercise, ...] = (
             "A recursive sum multiplies the work into a smaller call and stops at "
             "the base case n == 0."
         ),
+        rationale_fr=(
+            "Une somme récursive réduit le travail à un appel plus petit et "
+            "s'arrête au cas de base n == 0."
+        ),
         concept_ids=("ada.concept.recursion", "ada.concept.base-case"),
         function_name="recursive_sum",
         difficulty="easy",
@@ -78,6 +83,10 @@ CODE_EXERCISES: tuple[CodeExercise, ...] = (
             "Each Fibonacci value is the sum of the two previous values, with two "
             "base cases for 0 and 1."
         ),
+        rationale_fr=(
+            "Chaque valeur de Fibonacci est la somme des deux valeurs précédentes, "
+            "avec deux cas de base pour 0 et 1."
+        ),
         concept_ids=("ada.concept.recursion", "ada.concept.base-case"),
         function_name="fibonacci",
         difficulty="medium",
@@ -103,6 +112,10 @@ CODE_EXERCISES: tuple[CodeExercise, ...] = (
         rationale=(
             "Binary search discards half of the remaining range on each comparison, "
             "which requires the input to stay sorted."
+        ),
+        rationale_fr=(
+            "La recherche dichotomique écarte la moitié de l'intervalle restant à "
+            "chaque comparaison, ce qui exige que l'entrée reste triée."
         ),
         concept_ids=("ada.concept.binary-search", "ada.concept.search"),
         function_name="binary_search",

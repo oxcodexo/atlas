@@ -594,7 +594,7 @@ keeps volumes; `docker compose down -v` deletes them.
 ```bash
 curl -fsS http://127.0.0.1:8000/health
 docker compose ps
-docker compose logs -f --tail=200 study worker gateway router db
+docker compose logs -f --tail=200 study worker gateway router db sandbox
 ```
 
 `/health` is an unauthenticated liveness probe. The detailed health snapshot is

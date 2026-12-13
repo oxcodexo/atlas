@@ -96,6 +96,7 @@ def test_classification_reports_pass_fail_timeout_and_violations() -> None:
     assert passed.status == "passed"
     assert passed.tests_passed == 3
     assert passed.feedback == "All 3 hidden tests passed."
+    assert passed.feedback_code == "passed"
 
     failed = classify_outcome(
         ContainerOutcome(1, "1 passed, 2 failed in 0.2s", False, False, 200),
@@ -104,6 +105,7 @@ def test_classification_reports_pass_fail_timeout_and_violations() -> None:
         memory_bytes=256 * 1024 * 1024,
     )
     assert failed.status == "failed"
+    assert failed.feedback_code == "tests_failed"
     assert failed.tests_passed == 1
     assert failed.tests_failed == 2
     assert "2 of 3 hidden tests failed" in failed.feedback
@@ -118,6 +120,7 @@ def test_classification_reports_pass_fail_timeout_and_violations() -> None:
     )
     assert timed_out.status == "timeout"
     assert "5 s sandbox time limit" in timed_out.feedback
+    assert timed_out.feedback_code == "timeout"
 
     network = classify_outcome(
         ContainerOutcome(
@@ -133,6 +136,7 @@ def test_classification_reports_pass_fail_timeout_and_violations() -> None:
     )
     assert network.status == "violation"
     assert network.feedback == "Network access is disabled in the code sandbox."
+    assert network.feedback_code == "network"
     assert "ATLAS_SANDBOX_VIOLATION" not in network.feedback
 
     process = classify_outcome(
@@ -158,6 +162,21 @@ def test_classification_reports_pass_fail_timeout_and_violations() -> None:
     )
     assert out_of_memory.status == "violation"
     assert "256 MB" in out_of_memory.feedback
+
+
+def test_exit_zero_without_a_passing_test_is_not_a_pass() -> None:
+    bypass = classify_outcome(
+        ContainerOutcome(0, "no tests ran in 0.00s", False, False, 5),
+        test_count=3,
+        timeout_seconds=5,
+        memory_bytes=256 * 1024 * 1024,
+    )
+
+    assert bypass.status == "error"
+    assert bypass.feedback_code == "tests_not_run"
+    assert bypass.tests_passed == 0
+    assert bypass.tests_failed == 3
+    assert "did not run" in bypass.feedback
 
 
 async def test_runner_rejects_unregistered_and_malformed_submissions(
@@ -209,6 +228,7 @@ async def test_runner_rejects_unregistered_and_malformed_submissions(
         )
         assert syntax.status_code == 200
         assert syntax.json()["status"] == "syntax_error"
+        assert syntax.json()["feedback_code"] == "syntax_error"
         assert syntax.json()["feedback"].startswith("Line 1:")
 
         rejected = await client.post(
@@ -255,6 +275,7 @@ async def test_runner_runs_a_registered_exercise_and_sanitizes_output(
     assert response.json() == {
         "status": "failed",
         "feedback": "1 of 2 hidden tests failed. Review the requirements and try again.",
+        "feedback_code": "tests_failed",
         "tests_passed": 1,
         "tests_failed": 1,
         "duration_ms": 52,

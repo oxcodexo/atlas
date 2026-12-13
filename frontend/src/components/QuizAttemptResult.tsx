@@ -20,6 +20,21 @@ function AttemptFeedbackItem({
   const { t, i18n } = useTranslation();
   const selectedChoice = answer.response.choice_id;
   const correctChoice = answer.answer_key.choice_id;
+  const sandboxCode = answer.sandbox?.feedback_code;
+  const sandboxFeedbackKey =
+    sandboxCode && sandboxCode !== "syntax_error"
+      ? `quizzes.attempt.sandboxFeedbackCode.${sandboxCode}`
+      : null;
+  const sandboxFeedback =
+    answer.sandbox === undefined
+      ? ""
+      : sandboxFeedbackKey !== null && i18n.exists(sandboxFeedbackKey)
+        ? t(sandboxFeedbackKey, {
+            count: answer.sandbox.tests_passed,
+            failed: answer.sandbox.tests_failed,
+            total: answer.sandbox.tests_passed + answer.sandbox.tests_failed,
+          })
+        : answer.sandbox.feedback;
 
   return (
     <li
@@ -152,7 +167,7 @@ function AttemptFeedbackItem({
                   </span>
                 </div>
               </div>
-              <p>{answer.sandbox.feedback}</p>
+              <p>{sandboxFeedback}</p>
             </div>
           ) : null}
         </div>

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import uuid
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
@@ -8,6 +9,7 @@ import pytest
 
 from atlas.db import Database
 from atlas.models import QuizItem
+from atlas.quizzes import QuizError, QuizService, SubmittedAnswer
 from tests.test_sources import authenticate
 
 
@@ -19,6 +21,7 @@ async def create_code_quiz(
     count: int = 2,
     difficulty: str | None = None,
     exam_critical: bool = False,
+    language: str | None = None,
 ) -> tuple[dict[str, str], dict[str, Any]]:
     headers = await authenticate(client, login)
     response = await client.post(
@@ -30,6 +33,7 @@ async def create_code_quiz(
             "count": count,
             "difficulty": difficulty,
             "exam_critical": exam_critical,
+            "language": language,
         },
         headers=headers,
     )
@@ -64,6 +68,39 @@ async def test_code_quiz_generation_uses_registered_exercises_without_a_model_ca
     assert saved["items"][0]["answer_key"] == {}
     assert saved["items"][0]["starter_code"] == first["starter_code"]
     assert saved["items"][0]["citations"] == []
+
+
+async def test_code_quiz_uses_the_requested_language_for_prompts_and_rationale(
+    client: httpx.AsyncClient,
+    login,
+) -> None:
+    _headers, quiz = await create_code_quiz(
+        client,
+        login,
+        count=1,
+        language="fr",
+    )
+
+    item = quiz["items"][0]
+    assert quiz["language"] == "fr"
+    assert item["prompt"].startswith("Implémentez")
+    assert item["rationale"].startswith("Une somme récursive")
+
+
+async def test_code_quiz_reports_only_concepts_the_selected_exercises_cover(
+    client: httpx.AsyncClient,
+    login,
+) -> None:
+    _headers, quiz = await create_code_quiz(
+        client,
+        login,
+        concepts=["ada.concept.trees"],
+        count=1,
+    )
+
+    assert "ada.concept.trees" not in quiz["concept_ids"]
+    assert quiz["concept_ids"]
+    assert set(quiz["concept_ids"]).issubset({"ada.concept.recursion", "ada.concept.base-case"})
 
 
 async def test_pending_code_quiz_keeps_the_exercise_reference_for_reviewers(
@@ -347,6 +384,31 @@ async def test_exercise_removed_from_the_registry_fails_closed(
     assert response.status_code == 409, response.text
     assert response.json()["error"]["code"] == "quiz.exercise_unavailable"
     assert fake_sandbox.requests == []
+
+
+async def test_code_item_without_a_reference_returns_a_code_specific_error(
+    settings,
+) -> None:
+    service = QuizService(settings, review=None)  # type: ignore[arg-type]
+    item = SimpleNamespace(
+        id=uuid.uuid4(),
+        position=1,
+        mode="code",
+        prompt="Implement recursive_sum(n).",
+        difficulty="easy",
+        concept_ids=[],
+        answer_key={},
+        rationale="",
+    )
+
+    with pytest.raises(QuizError) as raised:
+        await service._grade_code(
+            item,
+            SubmittedAnswer(item_id=str(item.id), value="def recursive_sum(n):\n    return 0\n"),
+            citations=[],
+        )
+
+    assert raised.value.code == "quiz.attempt_unusable_code_answer_key"
 
 
 async def test_unreachable_runner_is_a_clear_service_error(

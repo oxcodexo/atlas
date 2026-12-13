@@ -44,8 +44,10 @@ Add a dedicated `sandbox` service built from `docker/sandbox/Dockerfile`:
 The runner process starts as root because the Docker socket is root-equivalent
 and Docker needs an owner or group match; exercise containers are the untrusted
 boundary and always run as uid/gid 65534. The runner itself runs with a read-only
-root filesystem, a small `/tmp` tmpfs, all capabilities dropped, and
-`no-new-privileges`.
+root filesystem, a small `/tmp` tmpfs, all capabilities dropped,
+`no-new-privileges`, and its own CPU, memory, and PID limits. The MCP
+`sandbox_run` tool from the product spec is deferred to ticket 29 so this
+change can keep the quiz flow as its boundary.
 
 ## Consequences
 

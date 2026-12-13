@@ -190,9 +190,10 @@ public prompt and starter code, and hidden pytest tests baked into the sandbox
 image. Students submit source code; the hidden tests decide pass or fail.
 
 **Exercise registry** — The study-side allowlist of code exercises
-(`src/atlas/code_exercises.py`). A quiz item stores only an exercise ID and
-starter code; the runner independently checks the same ID against the exercise
-directories in the sandbox image. Removing an exercise fails closed.
+(`src/atlas/code_exercises.py`). A quiz item stores only the exercise ID,
+function name, and starter code; the runner independently checks the same ID
+against the exercise directories in the sandbox image. Removing an exercise
+fails closed.
 
 **Sandbox runner** — The dedicated `sandbox` service. It is the only Atlas
 process with the Docker socket and the only caller allowed to start an exercise

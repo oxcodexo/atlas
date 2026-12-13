@@ -11,7 +11,7 @@ quiz API.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Literal, cast
+from typing import Any, Literal, cast, get_args
 
 import httpx
 
@@ -25,14 +25,7 @@ SandboxStatus = Literal[
     "syntax_error",
     "error",
 ]
-SANDBOX_STATUSES = (
-    "passed",
-    "failed",
-    "timeout",
-    "violation",
-    "syntax_error",
-    "error",
-)
+SANDBOX_STATUSES = get_args(SandboxStatus)
 SANDBOX_FEEDBACK_MAX = 500
 
 
@@ -53,19 +46,23 @@ class SandboxResult:
     tests_passed: int
     tests_failed: int
     duration_ms: int
+    feedback_code: str = ""
 
     @property
     def passed(self) -> bool:
         return self.status == "passed"
 
     def as_dict(self) -> dict[str, Any]:
-        return {
+        payload: dict[str, Any] = {
             "status": self.status,
             "feedback": self.feedback,
             "tests_passed": self.tests_passed,
             "tests_failed": self.tests_failed,
             "duration_ms": self.duration_ms,
         }
+        if self.feedback_code:
+            payload["feedback_code"] = self.feedback_code
+        return payload
 
 
 def _integer(value: Any) -> int | None:
@@ -84,6 +81,7 @@ def parse_sandbox_result(payload: Any) -> SandboxResult:
         )
     status = payload.get("status")
     feedback = payload.get("feedback")
+    feedback_code = payload.get("feedback_code", "")
     tests_passed = _integer(payload.get("tests_passed"))
     tests_failed = _integer(payload.get("tests_failed"))
     duration_ms = _integer(payload.get("duration_ms"))
@@ -92,6 +90,8 @@ def parse_sandbox_result(payload: Any) -> SandboxResult:
         or not isinstance(feedback, str)
         or not feedback.strip()
         or len(feedback) > SANDBOX_FEEDBACK_MAX
+        or not isinstance(feedback_code, str)
+        or len(feedback_code) > 64
         or tests_passed is None
         or tests_failed is None
         or duration_ms is None
@@ -103,6 +103,7 @@ def parse_sandbox_result(payload: Any) -> SandboxResult:
     return SandboxResult(
         status=cast(SandboxStatus, status),
         feedback=" ".join(feedback.split()),
+        feedback_code=feedback_code,
         tests_passed=tests_passed,
         tests_failed=tests_failed,
         duration_ms=duration_ms,

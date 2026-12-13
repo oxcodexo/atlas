@@ -26,7 +26,7 @@ existing `atlas-study:0.1.0` image. Run `cd frontend && npm ci` once on a fresh
 checkout:
 
 ```bash
-make dev                         # build SPA + recreate study/worker with src mounted
+make dev                         # build SPA + sandbox runner image, recreate study/worker
 npm --prefix frontend run build  # frontend-only change; refresh the browser
 make dev-migrate                 # after adding or changing a migration
 ```
@@ -44,3 +44,6 @@ Rebuild the image with `make up` only when Python dependencies, the Dockerfile,
 or other image contents change. The Dockerfile installs Python dependencies
 before copying `src/` and uses BuildKit cache mounts, so source-only image
 rebuilds reuse the large dependency layer.
+
+`make dev` also builds the small `atlas-sandbox:0.1.0` runner image from
+`docker/sandbox/Dockerfile`; that build does not rebuild the study image.

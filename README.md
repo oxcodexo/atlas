@@ -316,9 +316,10 @@ cd ..
 make dev
 ```
 
-`make dev` builds the SPA and recreates `study` and `worker` with `src/`
-bind-mounted at `/app/src`. Source edits reload the API automatically; no image
-rebuild is needed. Run `make dev-migrate` after adding or changing a migration.
+`make dev` builds the SPA, rebuilds the small `atlas-sandbox:0.1.0` runner
+image, and recreates `study` and `worker` with `src/` bind-mounted at
+`/app/src`. Source edits reload the API automatically; the study image is not
+rebuilt. Run `make dev-migrate` after adding or changing a migration.
 The overlay also mounts `frontend/dist/` read-only, so frontend changes need
 only:
 

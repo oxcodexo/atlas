@@ -346,11 +346,13 @@ class RunResult:
     tests_passed: int
     tests_failed: int
     duration_ms: int
+    feedback_code: str = ""
 
     def as_dict(self) -> dict[str, Any]:
         return {
             "status": self.status,
             "feedback": self.feedback[:FEEDBACK_MAX],
+            "feedback_code": self.feedback_code,
             "tests_passed": self.tests_passed,
             "tests_failed": self.tests_failed,
             "duration_ms": self.duration_ms,
@@ -366,6 +368,7 @@ def classify_outcome(
 ) -> RunResult:
     passed, failed = _pytest_counts(outcome.output)
     total = max(test_count, passed + failed)
+    failed_count = max(0, total - passed)
     duration = outcome.duration_ms
 
     if outcome.timed_out:
@@ -373,33 +376,57 @@ def classify_outcome(
             "timeout",
             f"Your code exceeded the {timeout_seconds:g} s sandbox time limit.",
             passed,
-            max(0, total - passed),
+            failed_count,
             duration,
+            feedback_code="timeout",
         )
     if outcome.oom_killed:
         return RunResult(
             "violation",
             f"Your code exceeded the {memory_bytes // (1024 * 1024)} MB memory limit.",
             passed,
-            max(0, total - passed),
+            failed_count,
             duration,
+            feedback_code="memory",
         )
     if outcome.exit_code == 97:
         if f"{SANDBOX_VIOLATION_MARKER}:network" in outcome.output:
             feedback = "Network access is disabled in the code sandbox."
+            feedback_code = "network"
         elif f"{SANDBOX_VIOLATION_MARKER}:process" in outcome.output:
             feedback = "Starting processes or shell commands is disabled in the code sandbox."
+            feedback_code = "process"
         else:
             feedback = "The code sandbox stopped a forbidden operation."
-        return RunResult("violation", feedback, passed, max(0, total - passed), duration)
+            feedback_code = "forbidden"
+        return RunResult(
+            "violation",
+            feedback,
+            passed,
+            failed_count,
+            duration,
+            feedback_code=feedback_code,
+        )
     if outcome.exit_code == 0:
-        count = passed or total
+        # A solution can call os._exit(0) during collection, before pytest runs
+        # any test. Exit zero without a passing test is not a pass.
+        if passed == 0:
+            return RunResult(
+                "error",
+                "The hidden tests did not run. Make sure your solution defines the "
+                "requested function and does not exit the interpreter.",
+                0,
+                total or 1,
+                duration,
+                feedback_code="tests_not_run",
+            )
         return RunResult(
             "passed",
-            f"All {count} hidden tests passed.",
-            count,
+            f"All {passed} hidden tests passed.",
+            passed,
             0,
             duration,
+            feedback_code="passed",
         )
     if failed:
         return RunResult(
@@ -409,6 +436,7 @@ def classify_outcome(
             passed,
             failed,
             duration,
+            feedback_code="tests_failed",
         )
     if outcome.exit_code == 5:
         return RunResult(
@@ -417,6 +445,7 @@ def classify_outcome(
             passed,
             0,
             duration,
+            feedback_code="no_tests",
         )
     if outcome.exit_code in (2, 3, 4):
         return RunResult(
@@ -426,13 +455,15 @@ def classify_outcome(
             passed,
             0,
             duration,
+            feedback_code="test_setup",
         )
     return RunResult(
         "failed",
         "The hidden tests did not pass. Review the requirements and try again.",
         passed,
-        max(1, total - passed),
+        max(1, failed_count),
         duration,
+        feedback_code="failed",
     )
 
 
@@ -456,12 +487,15 @@ class RunRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     exercise_id: str = Field(min_length=1, max_length=81)
+    # Hard transport guard. The configured byte limit is enforced below because
+    # UTF-8 characters can occupy more than one byte.
     code: str = Field(min_length=1, max_length=20000)
 
 
 class RunResponse(BaseModel):
     status: str
     feedback: str
+    feedback_code: str = ""
     tests_passed: int
     tests_failed: int
     duration_ms: int
@@ -542,6 +576,7 @@ def create_runner_app(
             return RunResponse(
                 status="syntax_error",
                 feedback=f"Line {line}: {message}",
+                feedback_code="syntax_error",
                 tests_passed=0,
                 tests_failed=entry.test_count,
                 duration_ms=0,
@@ -550,6 +585,7 @@ def create_runner_app(
             return RunResponse(
                 status="syntax_error",
                 feedback="The submitted code cannot be read.",
+                feedback_code="syntax_error",
                 tests_passed=0,
                 tests_failed=entry.test_count,
                 duration_ms=0,
@@ -558,6 +594,7 @@ def create_runner_app(
             return RunResponse(
                 status="syntax_error",
                 feedback="The submitted code is too complex for the sandbox.",
+                feedback_code="syntax_error",
                 tests_passed=0,
                 tests_failed=entry.test_count,
                 duration_ms=0,
