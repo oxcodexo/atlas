@@ -1,4 +1,4 @@
-# ADR-0002: Isolated code sandbox with a dedicated runner
+# ADR-0014: Isolated code sandbox with a dedicated runner
 
 - Status: Accepted
 - Date: 2026-12-13
