@@ -24,6 +24,7 @@ import {
   kindLabel as sourceKindLabel,
 } from "../sources";
 import { statusLabel as wikiStatusLabel } from "../wiki";
+import { ShortAnswerReview } from "../components/ShortAnswerReview";
 
 type Filter<T extends string> = T | "all";
 
@@ -34,7 +35,12 @@ const STATUSES: ReviewStatus[] = [
   "rejected",
   "changes_requested",
 ];
-const KINDS: ReviewKind[] = ["wiki_page", "quiz_item", "exam_simulation"];
+const KINDS: ReviewKind[] = [
+  "wiki_page",
+  "quiz_item",
+  "short_answer_grade",
+  "exam_simulation",
+];
 
 const TIER_CLASS: Record<ReviewTier, string> = {
   normal: "neutral",
@@ -51,6 +57,7 @@ const STATUS_CLASS: Record<ReviewStatus, string> = {
 const KIND_LABEL: Record<ReviewKind, string> = {
   wiki_page: "review.kind.wiki_page",
   quiz_item: "review.kind.quiz_item",
+  short_answer_grade: "review.kind.short_answer_grade",
   exam_simulation: "review.kind.exam_simulation",
 };
 
@@ -448,55 +455,64 @@ export function ReviewPage() {
                 </p>
               ) : null}
 
-              <div className="review-metadata">
-                <div>
-                  <span className="muted">{t("review.current")}</span>
-                  <strong>{detail.current?.title ?? "—"}</strong>
-                  <span className="muted">
-                    {detail.current?.status
-                      ? wikiStatusLabel(t, detail.current.status)
-                      : ""}
-                    {detail.current?.tags?.length
-                      ? ` · ${detail.current.tags.join(", ")}`
-                      : ""}
-                  </span>
-                </div>
-                <div>
-                  <span className="muted">{t("review.proposed")}</span>
-                  <strong>{detail.proposed?.title ?? "—"}</strong>
-                  <span className="muted">
-                    {detail.proposed?.status
-                      ? wikiStatusLabel(t, detail.proposed.status)
-                      : ""}
-                    {detail.proposed?.tags?.length
-                      ? ` · ${detail.proposed.tags.join(", ")}`
-                      : ""}
-                  </span>
-                </div>
-              </div>
-
-              <h3>{t("review.diff")}</h3>
-              {detail.diff.length === 0 ? (
-                <p className="muted">{t("review.diffEmpty")}</p>
+              {detail.kind === "short_answer_grade" ? (
+                <ShortAnswerReview
+                  proposal={detail.proposal}
+                  status={detail.status}
+                />
               ) : (
-                <div className="review-diff" data-testid="review-diff">
-                  {detail.diff.map((line, index) => (
-                    <div
-                      key={`${line.kind}-${line.old_line}-${line.new_line}-${index}`}
-                      className={`review-diff-line ${line.kind}`}
-                    >
-                      <span className="review-line-number">
-                        {line.old_line ?? ""}
-                      </span>
-                      <span className="review-line-number">
-                        {line.new_line ?? ""}
-                      </span>
-                      <span className="review-line-text">
-                        {line.text || " "}
+                <>
+                  <div className="review-metadata">
+                    <div>
+                      <span className="muted">{t("review.current")}</span>
+                      <strong>{detail.current?.title ?? "—"}</strong>
+                      <span className="muted">
+                        {detail.current?.status
+                          ? wikiStatusLabel(t, detail.current.status)
+                          : ""}
+                        {detail.current?.tags?.length
+                          ? ` · ${detail.current.tags.join(", ")}`
+                          : ""}
                       </span>
                     </div>
-                  ))}
-                </div>
+                    <div>
+                      <span className="muted">{t("review.proposed")}</span>
+                      <strong>{detail.proposed?.title ?? "—"}</strong>
+                      <span className="muted">
+                        {detail.proposed?.status
+                          ? wikiStatusLabel(t, detail.proposed.status)
+                          : ""}
+                        {detail.proposed?.tags?.length
+                          ? ` · ${detail.proposed.tags.join(", ")}`
+                          : ""}
+                      </span>
+                    </div>
+                  </div>
+
+                  <h3>{t("review.diff")}</h3>
+                  {detail.diff.length === 0 ? (
+                    <p className="muted">{t("review.diffEmpty")}</p>
+                  ) : (
+                    <div className="review-diff" data-testid="review-diff">
+                      {detail.diff.map((line, index) => (
+                        <div
+                          key={`${line.kind}-${line.old_line}-${line.new_line}-${index}`}
+                          className={`review-diff-line ${line.kind}`}
+                        >
+                          <span className="review-line-number">
+                            {line.old_line ?? ""}
+                          </span>
+                          <span className="review-line-number">
+                            {line.new_line ?? ""}
+                          </span>
+                          <span className="review-line-text">
+                            {line.text || " "}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </>
               )}
 
               <section className="review-evidence">

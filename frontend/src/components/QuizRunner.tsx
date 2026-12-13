@@ -156,7 +156,7 @@ export function QuizRunner({
                       </label>
                     ))}
                   </fieldset>
-                ) : (
+                ) : item.mode === "numeric" ? (
                   <label className="quiz-numeric-input">
                     {t("quizzes.attempt.numericLabel")}
                     <input
@@ -164,6 +164,18 @@ export function QuizRunner({
                       inputMode="decimal"
                       value={answers[item.id] ?? ""}
                       placeholder={t("quizzes.attempt.numericPlaceholder")}
+                      onChange={(event) =>
+                        setAnswer(item.id, event.target.value)
+                      }
+                    />
+                  </label>
+                ) : (
+                  <label className="quiz-short-answer-input">
+                    {t("quizzes.attempt.shortAnswerLabel")}
+                    <textarea
+                      rows={6}
+                      value={answers[item.id] ?? ""}
+                      placeholder={t("quizzes.attempt.shortAnswerPlaceholder")}
                       onChange={(event) =>
                         setAnswer(item.id, event.target.value)
                       }

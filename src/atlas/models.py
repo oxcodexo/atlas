@@ -386,7 +386,7 @@ class ReviewItem(Base):
     __tablename__ = "review_items"
     __table_args__ = (
         CheckConstraint(
-            "kind IN ('wiki_page', 'quiz_item', 'exam_simulation')",
+            "kind IN ('wiki_page', 'quiz_item', 'short_answer_grade', 'exam_simulation')",
             name="ck_review_items_kind",
         ),
         CheckConstraint(
@@ -431,7 +431,7 @@ class Quiz(Base):
     __tablename__ = "quizzes"
     __table_args__ = (
         CheckConstraint(
-            "mode IN ('multiple_choice', 'numeric')",
+            "mode IN ('multiple_choice', 'numeric', 'short_answer')",
             name="ck_quizzes_mode",
         ),
         CheckConstraint(
@@ -475,13 +475,25 @@ class Quiz(Base):
 
 
 class QuizItem(Base):
-    """One validated multiple-choice or numeric quiz item."""
+    """One validated multiple-choice, numeric, or short-answer quiz item."""
 
     __tablename__ = "quiz_items"
     __table_args__ = (
         CheckConstraint(
-            "mode IN ('multiple_choice', 'numeric')",
+            "mode IN ('multiple_choice', 'numeric', 'short_answer')",
             name="ck_quiz_items_mode",
+        ),
+        CheckConstraint(
+            "mode <> 'short_answer' OR ("
+            "jsonb_typeof(answer_key -> 'rubric') = 'array' AND "
+            "jsonb_array_length(answer_key -> 'rubric') > 0 AND "
+            "length(btrim(coalesce(answer_key ->> 'reference_answer', ''))) > 0"
+            ")",
+            name="ck_quiz_items_short_answer_rubric",
+        ),
+        CheckConstraint(
+            "mode <> 'short_answer' OR jsonb_array_length(citations) > 0",
+            name="ck_quiz_items_short_answer_evidence",
         ),
         CheckConstraint(
             "status IN ('approved', 'pending_review', 'rejected')",

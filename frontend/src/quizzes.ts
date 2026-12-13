@@ -7,7 +7,11 @@ import type {
   QuizStatus,
 } from "./api";
 
-export const QUIZ_MODES: QuizMode[] = ["multiple_choice", "numeric"];
+export const QUIZ_MODES: QuizMode[] = [
+  "multiple_choice",
+  "numeric",
+  "short_answer",
+];
 export const QUIZ_STATUSES: QuizStatus[] = [
   "approved",
   "pending_review",

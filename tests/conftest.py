@@ -72,6 +72,11 @@ class FakeUpstream:
         self.quiz_content: str | None = None
         self.quiz_contents: list[str] = []
         self.quiz_requests: list[dict[str, Any]] = []
+        self.judge_status = 200
+        self.judge_mode = "high"
+        self.judge_content: str | None = None
+        self.judge_contents: list[str] = []
+        self.judge_requests: list[dict[str, Any]] = []
         self.embedding_mode = "ok"
         self.embedding_dimension = 3
         self.embedding_fn: Callable[[str], list[float]] | None = None
@@ -126,6 +131,8 @@ class FakeUpstream:
                     return self._drafting(body)
                 if isinstance(schema, dict) and schema.get("name") == "atlas_quiz_generation":
                     return self._quiz(body)
+                if isinstance(schema, dict) and schema.get("name") == "atlas_short_answer_judge":
+                    return self._judge(body)
                 if self.json_status >= 400:
                     return self._api_error(self.json_status)
                 return self._json_response()
@@ -311,7 +318,9 @@ class FakeUpstream:
             if isinstance(item, dict) and item.get("evidence_id")
         ]
         mode = (
-            request.get("mode") if request.get("mode") in ("multiple_choice", "numeric") else None
+            request.get("mode")
+            if request.get("mode") in ("multiple_choice", "numeric", "short_answer")
+            else None
         )
         mode = mode or "multiple_choice"
         difficulty = request.get("difficulty")
@@ -347,6 +356,36 @@ class FakeUpstream:
                     }
                 )
                 continue
+            if mode == "short_answer":
+                items.append(
+                    {
+                        "prompt": prompt,
+                        "choices": [],
+                        "answer": (
+                            "A recursive function calls itself until it reaches a base case."
+                        ),
+                        "tolerance": 0,
+                        "rationale": "The cited source defines recursion.",
+                        "difficulty": difficulty,
+                        "concept_ids": [concept],
+                        "evidence_ids": evidence_ids,
+                        "rubric": [
+                            {
+                                "id": "C1",
+                                "criterion": "Recursion definition",
+                                "description": ("Explains that a recursive function calls itself."),
+                                "weight": 1,
+                            },
+                            {
+                                "id": "C2",
+                                "criterion": "Base case",
+                                "description": ("Explains that a base case stops the recursion."),
+                                "weight": 1,
+                            },
+                        ],
+                    }
+                )
+                continue
             choices = [
                 {"id": "A", "text": "A recursive call"},
                 {"id": "B", "text": "A base case"},
@@ -378,6 +417,85 @@ class FakeUpstream:
                 }
             )
         return json.dumps({"title": "Practice quiz", "items": items}, ensure_ascii=False)
+
+    def _judge(self, body: dict[str, Any]) -> httpx.Response:
+        self.judge_requests.append(body)
+        if self.judge_status >= 400:
+            return self._api_error(self.judge_status)
+        request = self._quiz_request(body)
+        content = self.judge_contents.pop(0) if self.judge_contents else None
+        if content is None and self.judge_content is not None:
+            content = self.judge_content
+        if content is None:
+            content = self._judge_response_for(request)
+        return httpx.Response(
+            200,
+            json={
+                "id": "chatcmpl-judge",
+                "object": "chat.completion",
+                "model": self.chat_response_model,
+                "choices": [
+                    {
+                        "index": 0,
+                        "message": {"role": "assistant", "content": content},
+                        "finish_reason": "stop",
+                    }
+                ],
+            },
+        )
+
+    def _judge_response_for(self, request: dict[str, Any]) -> str:
+        if self.judge_mode == "invalid_json":
+            return "Ceci n'est pas une évaluation JSON."
+        if self.judge_mode == "invalid_schema":
+            return json.dumps({"criteria": [], "confidence": 2, "feedback": ""})
+        rubric = [item for item in request.get("rubric") or [] if isinstance(item, dict)]
+        evidence_ids = [
+            str(item.get("evidence_id"))
+            for item in request.get("evidence") or []
+            if isinstance(item, dict) and item.get("evidence_id")
+        ]
+        language = request.get("language") if request.get("language") in ("en", "fr") else "en"
+        low = self.judge_mode == "low"
+        points = 0.4 if low else 1.0
+        confidence = 0.2 if low else 0.95
+        if language == "fr":
+            criterion_feedback = (
+                "Le critère est partiellement respecté."
+                if low
+                else "Le critère est clairement respecté."
+            )
+            overall = (
+                "La réponse est incomplète et doit être précisée."
+                if low
+                else "La réponse est claire et complète."
+            )
+        else:
+            criterion_feedback = (
+                "The criterion is only partly met." if low else "The criterion is clearly met."
+            )
+            overall = (
+                "The answer is incomplete and needs more detail."
+                if low
+                else "The answer is clear and complete."
+            )
+        criteria = [
+            {
+                "criterion_id": str(criterion.get("id") or ""),
+                "points": points,
+                "feedback": criterion_feedback,
+                "evidence_ids": evidence_ids[:1] or ["E1"],
+            }
+            for criterion in rubric
+        ]
+        return json.dumps(
+            {
+                "criteria": criteria,
+                "confidence": confidence,
+                "feedback": overall,
+            },
+            ensure_ascii=False,
+        )
 
     def _embedding(self, body: dict[str, Any]) -> httpx.Response:
         raw = body.get("input", [])

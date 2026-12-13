@@ -40,7 +40,7 @@ class QuizAttemptAnswerRequest(BaseModel):
 
     item_id: str = Field(min_length=1, max_length=100)
     choice_id: str | None = Field(default=None, max_length=100)
-    value: str | None = Field(default=None, max_length=100)
+    value: str | None = Field(default=None, max_length=8000)
 
 
 class QuizAttemptRequest(BaseModel):

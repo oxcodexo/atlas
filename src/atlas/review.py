@@ -23,7 +23,9 @@ from atlas.evidence import (
     EvidenceResolver,
     has_valid_bbox,
 )
-from atlas.models import AuditLog, Quiz, QuizItem, ReviewItem, utcnow
+from atlas.models import AuditLog, Quiz, QuizAttempt, QuizItem, ReviewItem, utcnow
+from atlas.progress import GradedAnswer
+from atlas.progress import record_attempt as record_mastery_attempt
 from atlas.sensitivity import may_leave_machine
 from atlas.wiki import (
     EVIDENCE_TYPES,
@@ -42,7 +44,7 @@ from atlas.wiki import (
     page_content_hash,
 )
 
-REVIEW_KINDS = ("wiki_page", "quiz_item", "exam_simulation")
+REVIEW_KINDS = ("wiki_page", "quiz_item", "short_answer_grade", "exam_simulation")
 REVIEW_TIERS = ("normal", "exam-critical")
 REVIEW_DECISIONS = ("approved", "rejected", "changes_requested")
 WIKI_PROPOSAL_KEYS = {"title", "body", "tags", "concepts", "sources"}
@@ -231,6 +233,7 @@ class ReviewService:
         assignee: str | None = None,
         reason: str | None = None,
         proposal: dict[str, Any] | None = None,
+        commit: bool = True,
     ) -> dict[str, Any]:
         if kind not in REVIEW_KINDS:
             raise ReviewError(
@@ -339,7 +342,8 @@ class ReviewService:
                 "reason": row.reason,
             },
         )
-        await session.commit()
+        if commit:
+            await session.commit()
         return await self._detail(session, row)
 
     async def decide(
@@ -394,6 +398,7 @@ class ReviewService:
         commit: str | None = None
         page: WikiPageRecord | None = None
         quiz: Quiz | None = None
+        mastery_applied = False
         now = utcnow()
         if decision == "approved" and row.kind == "wiki_page":
             page = await self._find_page(row.target_id)
@@ -445,6 +450,14 @@ class ReviewService:
                     }
                 )
                 quiz.updated_at = now
+        elif row.kind == "short_answer_grade":
+            mastery_applied = await self._decide_short_answer_grade(
+                session,
+                row=row,
+                decision=decision,
+                actor=actor,
+                now=now,
+            )
 
         row.status = decision
         row.decision = decision
@@ -469,6 +482,7 @@ class ReviewService:
                 "page_id": page.id if page is not None else None,
                 "quiz_id": str(quiz.id) if quiz is not None else None,
                 "quiz_status": quiz.status if quiz is not None else None,
+                "mastery_applied": mastery_applied,
             },
         )
         await session.commit()
@@ -694,6 +708,119 @@ class ReviewService:
                 status_code=422,
                 details={"page_id": page.id, "errors": exc.errors},
             ) from exc
+
+    async def _decide_short_answer_grade(
+        self,
+        session: AsyncSession,
+        *,
+        row: ReviewItem,
+        decision: str,
+        actor: str,
+        now: datetime,
+    ) -> bool:
+        proposal = dict(row.proposed_content or {})
+        attempt_id = self._uuid_or_none(proposal.get("attempt_id"))
+        if attempt_id is None:
+            raise ReviewError(
+                "review.target_not_found",
+                "The quiz attempt for this review item was not found.",
+                status_code=404,
+                details={"target_id": row.target_id},
+            )
+        attempt = await session.get(QuizAttempt, attempt_id)
+        if attempt is None:
+            raise ReviewError(
+                "review.target_not_found",
+                "The quiz attempt for this review item was not found.",
+                status_code=404,
+                details={"target_id": row.target_id},
+            )
+        quiz = await session.get(Quiz, attempt.quiz_id)
+        if quiz is None:
+            raise ReviewError(
+                "review.target_not_found",
+                "The quiz for this review item was not found.",
+                status_code=404,
+                details={"target_id": row.target_id},
+            )
+
+        item_id = str(proposal.get("item_id") or "")
+        answers = [
+            answer for answer in json_safe(attempt.answers or []) if isinstance(answer, dict)
+        ]
+        graded = next(
+            (answer for answer in answers if str(answer.get("item_id")) == item_id),
+            None,
+        )
+        if graded is None:
+            raise ReviewError(
+                "review.target_not_found",
+                "The graded short answer for this review item was not found.",
+                status_code=404,
+                details={"target_id": row.target_id},
+            )
+        judge = graded.get("judge")
+        if not isinstance(judge, dict):
+            judge = {}
+            graded["judge"] = judge
+        judge["review_status"] = decision
+        judge["reviewed_by"] = actor
+        judge["reviewed_at"] = isoformat(now)
+        judge["mastery_applied"] = False
+
+        mastery_applied = False
+        if decision == "approved":
+            score = self._score_or_none(graded.get("score"))
+            concept_ids = [
+                str(value)
+                for value in graded.get("concept_ids") or []
+                if isinstance(value, str) and value.strip()
+            ]
+            if score is None or not concept_ids:
+                raise ReviewError(
+                    "review.invalid_proposal",
+                    "The reviewed short answer has no usable score or concepts.",
+                    status_code=422,
+                    details={"target_id": row.target_id},
+                )
+            difficulty = graded.get("difficulty")
+            await record_mastery_attempt(
+                session,
+                user_id=attempt.user_id,
+                course=quiz.course,
+                answers=[
+                    GradedAnswer(
+                        score=score,
+                        difficulty=difficulty if isinstance(difficulty, str) else None,
+                        concept_ids=tuple(dict.fromkeys(concept_ids)),
+                    )
+                ],
+                submitted_at=attempt.submitted_at,
+            )
+            mastery_applied = True
+            judge["mastery_applied"] = True
+
+        attempt.answers = json_safe(answers)
+        await session.flush()
+        return mastery_applied
+
+    @staticmethod
+    def _uuid_or_none(value: object) -> uuid.UUID | None:
+        if not isinstance(value, str):
+            return None
+        try:
+            return uuid.UUID(value)
+        except ValueError:
+            return None
+
+    @staticmethod
+    def _score_or_none(value: object) -> float | None:
+        if isinstance(value, bool) or not isinstance(value, int | float):
+            return None
+        score = float(value)
+        if not 0.0 <= score <= 1.0:
+            return None
+        return score
 
     async def _evidence_status(
         self,

@@ -52,6 +52,50 @@ def quiz_body(
                 }
             )
             continue
+        if mode == "short_answer":
+            items.append(
+                {
+                    "prompt": prompt,
+                    "choices": [],
+                    "answer": (
+                        "Une fonction récursive s'appelle elle-même jusqu'au cas de base."
+                        if language == "fr"
+                        else "A recursive function calls itself until it reaches a base case."
+                    ),
+                    "tolerance": 0,
+                    "rationale": rationale,
+                    "difficulty": difficulty,
+                    "concept_ids": [concept_id],
+                    "evidence_ids": cited,
+                    "rubric": [
+                        {
+                            "id": "C1",
+                            "criterion": (
+                                "Définition de la récursion"
+                                if language == "fr"
+                                else "Recursion definition"
+                            ),
+                            "description": (
+                                "Explique qu'une fonction récursive s'appelle elle-même."
+                                if language == "fr"
+                                else "Explains that a recursive function calls itself."
+                            ),
+                            "weight": 1,
+                        },
+                        {
+                            "id": "C2",
+                            "criterion": "Cas de base" if language == "fr" else "Base case",
+                            "description": (
+                                "Explique que le cas de base arrête la récursion."
+                                if language == "fr"
+                                else "Explains that a base case stops the recursion."
+                            ),
+                            "weight": 1,
+                        },
+                    ],
+                }
+            )
+            continue
         items.append(
             {
                 "prompt": prompt,

@@ -108,7 +108,7 @@ PageType = Literal["concept", "source", "synthesis", "report", "note"]
 WritablePageType = Literal["concept", "synthesis", "report", "note"]
 PageStatus = Literal["draft", "approved", "deprecated"]
 WikiOrigin = Literal["official", "external", "student", "ai", "mixed"]
-ReviewKind = Literal["wiki_page", "quiz_item", "exam_simulation"]
+ReviewKind = Literal["wiki_page", "quiz_item", "short_answer_grade", "exam_simulation"]
 ReviewTier = Literal["normal", "exam-critical"]
 ReviewStatus = Literal["pending", "approved", "rejected", "changes_requested"]
 
@@ -561,7 +561,7 @@ class QuizGetOutput(_Output):
 class QuizGradeAnswerInput(_Input):
     item_id: str = Field(min_length=1, max_length=100)
     choice_id: str | None = Field(default=None, max_length=100)
-    value: str | None = Field(default=None, max_length=100)
+    value: str | None = Field(default=None, max_length=8000)
 
 
 class QuizGradeInput(_Input):
@@ -583,6 +583,7 @@ class QuizGradedAnswer(_Output):
     score: float
     rationale: str
     citations: list[QuizCitation]
+    judge: dict[str, Any] | None = None
 
 
 class QuizAttemptDetail(_Output):

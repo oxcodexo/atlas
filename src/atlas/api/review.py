@@ -16,7 +16,7 @@ from atlas.review import ReviewError, ReviewService
 from atlas.scopes import Course
 from atlas.wiki import WikiService
 
-ReviewKind = Literal["wiki_page", "quiz_item", "exam_simulation"]
+ReviewKind = Literal["wiki_page", "quiz_item", "short_answer_grade", "exam_simulation"]
 ReviewTier = Literal["normal", "exam-critical"]
 ReviewStatus = Literal["pending", "approved", "rejected", "changes_requested"]
 ReviewDecision = Literal["approved", "rejected", "changes_requested"]

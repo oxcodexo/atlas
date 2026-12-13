@@ -229,3 +229,168 @@ test("student starts and submits a five-question quiz", async ({ page }) => {
   );
   expect(body?.duration_seconds).toBeGreaterThanOrEqual(0);
 });
+
+test("student writes a short answer and sees rubric feedback pending review", async ({
+  page,
+}) => {
+  await page.goto("/login");
+  await page.getByLabel("Username").fill("student");
+  await page.getByLabel("Password").fill(password);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page).toHaveURL("http://127.0.0.1:8010/");
+
+  await page.goto("/settings");
+  const english = page.locator('input[name="language"][value="en"]');
+  if (!(await english.isChecked())) {
+    await english.click();
+    await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
+  }
+
+  const shortItem = {
+    id: "short-item-1",
+    position: 1,
+    mode: "short_answer",
+    prompt: "Explain how a recursive function stops.",
+    choices: [],
+    answer_key: {},
+    rationale: "",
+    difficulty: "medium",
+    concept_ids: ["ada.concept.recursion"],
+    status: "approved",
+    ai_generated: true,
+    citations: [citation],
+    created_at: "2026-12-12T10:00:00Z",
+    updated_at: "2026-12-12T10:00:00Z",
+  };
+  const shortQuiz = {
+    ...quiz,
+    id: "quiz-e2e-short",
+    mode: "short_answer",
+    item_count: 1,
+    citation_count: 1,
+    items: [shortItem],
+  };
+  const rubric = [
+    {
+      id: "C1",
+      criterion: "Recursion definition",
+      description: "Explains that a recursive function calls itself.",
+      weight: 1,
+    },
+    {
+      id: "C2",
+      criterion: "Base case",
+      description: "Explains that a base case stops the recursion.",
+      weight: 1,
+    },
+  ];
+  const shortAttempt = {
+    id: "attempt-e2e-short",
+    quiz_id: shortQuiz.id,
+    course: "ada",
+    quiz_title: shortQuiz.title,
+    mode: "short_answer",
+    score: 0.5,
+    correct_count: 0,
+    item_count: 1,
+    duration_seconds: 20,
+    item_ids: [shortItem.id],
+    concept_ids: ["ada.concept.recursion"],
+    answers: [
+      {
+        item_id: shortItem.id,
+        position: 1,
+        mode: "short_answer",
+        prompt: shortItem.prompt,
+        difficulty: "medium",
+        concept_ids: ["ada.concept.recursion"],
+        response: { value: "It calls itself until a base case." },
+        answer_key: {
+          reference_answer:
+            "A recursive function calls itself until it reaches a base case.",
+          rubric,
+        },
+        is_correct: true,
+        score: 0.5,
+        rationale: "The cited source defines recursion.",
+        citations: [citation],
+        judge: {
+          model: "openai/gpt-4o-mini",
+          language: "en",
+          score: 0.5,
+          confidence: 0.2,
+          threshold: 0.7,
+          high_confidence: false,
+          feedback: "The answer is incomplete and needs more detail.",
+          criteria: rubric.map((criterion) => ({
+            ...criterion,
+            criterion_id: criterion.id,
+            points: 0.5,
+            feedback: "The criterion is only partly met.",
+            evidence_ids: ["E1"],
+            citations: [citation],
+          })),
+          review_status: "pending",
+        },
+      },
+    ],
+    ai_generated: true,
+    origin: "official",
+    tier: "normal",
+    difficulty: "mixed",
+    quiz_provenance: shortQuiz.provenance,
+    created_by: "student",
+    submitted_at: "2026-12-12T10:05:00Z",
+    created_at: "2026-12-12T10:05:00Z",
+  };
+  let submittedValue: string | null = null;
+
+  await page.route(/\/api\/quizzes\/quiz-e2e-short$/, async (route) => {
+    await route.fulfill({ json: { quiz: shortQuiz } });
+  });
+  await page.route(
+    /\/api\/quizzes\/quiz-e2e-short\/attempts$/,
+    async (route) => {
+      if (route.request().method() === "GET") {
+        await route.fulfill({ json: { items: [] } });
+        return;
+      }
+      const body = route.request().postDataJSON() as {
+        answers: { item_id: string; value?: string }[];
+      };
+      submittedValue = body.answers[0]?.value ?? null;
+      await route.fulfill({ status: 201, json: { attempt: shortAttempt } });
+    },
+  );
+
+  await page.goto("/quizzes/quiz-e2e-short");
+  await expect(
+    page.getByRole("heading", { name: "Recursion practice" }),
+  ).toBeVisible();
+  await page.getByTestId("quiz-start").click();
+  await page
+    .getByLabel("Your written answer")
+    .fill("It calls itself until a base case.");
+  await page.getByTestId("quiz-submit-attempt").click();
+
+  await expect(page.getByTestId("quiz-attempt-result")).toBeVisible();
+  await expect(page.getByTestId("quiz-judge-short-item-1")).toContainText(
+    "Rubric feedback",
+  );
+  await expect(page.getByTestId("quiz-judge-short-item-1")).toContainText(
+    "Recursion definition",
+  );
+  await expect(page.getByTestId("quiz-judge-short-item-1")).toContainText(
+    "The criterion is only partly met.",
+  );
+  await expect(page.getByTestId("quiz-judge-short-item-1")).toContainText(
+    "Pending review",
+  );
+  await expect(
+    page.getByTestId("quiz-judge-review-pending-short-item-1"),
+  ).toContainText("This grade is provisional");
+  await expect(page.getByTestId("quiz-attempt-result")).toContainText(
+    "A recursive function calls itself until it reaches a base case.",
+  );
+  expect(submittedValue).toBe("It calls itself until a base case.");
+});

@@ -282,6 +282,28 @@ export function QuizDetailPage() {
                 </p>
               ) : null}
 
+              {revealAnswers &&
+              item.mode === "short_answer" &&
+              typeof item.answer_key.reference_answer === "string" ? (
+                <div className="quiz-rationale">
+                  <h3>{t("quizzes.detail.referenceAnswer")}</h3>
+                  <p>{item.answer_key.reference_answer}</p>
+                  {item.answer_key.rubric?.length ? (
+                    <>
+                      <h3>{t("quizzes.detail.rubric")}</h3>
+                      <ul className="quiz-rubric-list">
+                        {item.answer_key.rubric.map((criterion) => (
+                          <li key={criterion.id}>
+                            <strong>{criterion.criterion}</strong>
+                            <p>{criterion.description}</p>
+                          </li>
+                        ))}
+                      </ul>
+                    </>
+                  ) : null}
+                </div>
+              ) : null}
+
               {revealAnswers ? (
                 <div className="quiz-rationale">
                   <h3>{t("quizzes.detail.rationale")}</h3>

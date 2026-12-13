@@ -104,12 +104,116 @@ function AttemptFeedbackItem({
             ) : null}
           </ul>
         )
+      ) : answer.mode === "short_answer" ? (
+        <div className="quiz-short-answer">
+          <div className="quiz-short-answer-response">
+            <h3>{t("quizzes.attempt.yourAnswer")}</h3>
+            <p>
+              {typeof answer.response.value === "string"
+                ? answer.response.value
+                : (answer.response.raw ?? "")}
+            </p>
+          </div>
+          {answer.answer_key.reference_answer ? (
+            <div className="quiz-short-answer-reference">
+              <h3>{t("quizzes.attempt.referenceAnswer")}</h3>
+              <p>{answer.answer_key.reference_answer}</p>
+            </div>
+          ) : null}
+          {answer.judge ? (
+            <div
+              className="quiz-judge"
+              data-testid={`quiz-judge-${answer.item_id}`}
+            >
+              <div className="wiki-result-heading">
+                <h3>{t("quizzes.attempt.rubricFeedback")}</h3>
+                <div className="badges">
+                  <span
+                    className={`badge ${
+                      answer.judge.high_confidence ? "ok" : "pending"
+                    }`}
+                  >
+                    {answer.judge.high_confidence
+                      ? t("quizzes.attempt.judgeConfidence", {
+                          confidence: formatNumber(
+                            answer.judge.confidence * 100,
+                            i18n.language,
+                          ),
+                        })
+                      : t("quizzes.attempt.judgeReviewLabel", {
+                          status: t(
+                            `quizzes.attempt.judgeReviewStatus.${answer.judge.review_status}`,
+                          ),
+                        })}
+                  </span>
+                  <span className="badge neutral">
+                    {t("quizzes.attempt.judgeScore", {
+                      score: formatNumber(
+                        answer.judge.score * 100,
+                        i18n.language,
+                      ),
+                    })}
+                  </span>
+                </div>
+              </div>
+              <p>{answer.judge.feedback}</p>
+              <ol className="quiz-rubric-feedback">
+                {answer.judge.criteria.map((criterion) => (
+                  <li
+                    key={criterion.criterion_id}
+                    className="quiz-rubric-criterion"
+                  >
+                    <div className="wiki-result-heading">
+                      <h4>{criterion.criterion}</h4>
+                      <span className="badge neutral">
+                        {t("quizzes.attempt.criterionPoints", {
+                          points: formatNumber(
+                            criterion.points * 100,
+                            i18n.language,
+                          ),
+                        })}
+                      </span>
+                    </div>
+                    <p>{criterion.feedback}</p>
+                    <QuizCitationList citations={criterion.citations} />
+                  </li>
+                ))}
+              </ol>
+              {answer.judge.review_status === "pending" ? (
+                <p
+                  className="muted"
+                  data-testid={`quiz-judge-review-pending-${answer.item_id}`}
+                >
+                  {t("quizzes.attempt.judgeReviewNotice")}
+                </p>
+              ) : null}
+              {answer.judge.review_status === "approved" ? (
+                <p
+                  className="muted"
+                  data-testid={`quiz-judge-review-approved-${answer.item_id}`}
+                >
+                  {t("quizzes.attempt.judgeReviewApproved")}
+                </p>
+              ) : null}
+              {answer.judge.review_status === "rejected" ? (
+                <p
+                  className="muted"
+                  data-testid={`quiz-judge-review-rejected-${answer.item_id}`}
+                >
+                  {t("quizzes.attempt.judgeReviewRejected")}
+                </p>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
       ) : (
         <div className="quiz-numeric-answer">
           <p>
             <strong>{t("quizzes.attempt.yourAnswer")}:</strong>{" "}
             {answer.response.raw ??
-              formatNumber(answer.response.value ?? 0, i18n.language)}
+              (typeof answer.response.value === "number"
+                ? formatNumber(answer.response.value, i18n.language)
+                : "")}
           </p>
           <p>
             <strong>{t("quizzes.attempt.expectedAnswer")}:</strong>{" "}

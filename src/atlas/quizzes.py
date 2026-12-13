@@ -1,11 +1,16 @@
 """Evidence-grounded quiz generation and validation.
 
 The model receives a bounded set of approved wiki evidence records and returns
-multiple-choice or numeric items that cite those records. Every item is
-validated before it is stored: the schema, answer key, citations, prompt
-uniqueness, and concept coverage must all hold. Invalid output is retried at
-most twice. Valid practice items auto-approve with an AI-generated badge;
-exam-critical items enter the human review queue.
+multiple-choice, numeric, or short-answer items that cite those records. Every
+item is validated before it is stored: the schema, answer key, rubric,
+citations, prompt uniqueness, and concept coverage must all hold. Invalid
+output is retried at most twice. Valid practice items auto-approve with an
+AI-generated badge; exam-critical items enter the human review queue.
+
+Deterministic items are graded locally. Short answers are scored by a judge
+model against the stored rubric. High-confidence grades update mastery; a
+low-confidence grade stays provisional, enters the review queue, and does not
+touch mastery until a human approves it.
 
 A router or validation failure keeps the quiz draft, its request, and the raw
 model attempts so the student can see what happened and retry.
@@ -19,7 +24,7 @@ import math
 import re
 import uuid
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 import httpx
 from sqlalchemy import func, select
@@ -45,12 +50,19 @@ from atlas.wiki import (
 
 logger = logging.getLogger("atlas.quizzes")
 
-QuizMode = Literal["multiple_choice", "numeric"]
+QuizMode = Literal["multiple_choice", "numeric", "short_answer"]
 QuizDifficulty = Literal["easy", "medium", "hard"]
-QUIZ_MODES = ("multiple_choice", "numeric")
+QUIZ_MODES = ("multiple_choice", "numeric", "short_answer")
 QUIZ_DIFFICULTIES = ("easy", "medium", "hard")
 QUIZ_MAX_ATTEMPTS = 3
 QUIZ_SCHEMA_NAME = "atlas_quiz_generation"
+SHORT_ANSWER = "short_answer"
+JUDGE_SCHEMA_NAME = "atlas_short_answer_judge"
+JUDGE_MAX_ATTEMPTS = 2
+JUDGE_CONFIDENCE_THRESHOLD = 0.7
+JUDGE_CORRECT_THRESHOLD = 0.5
+QUIZ_SHORT_ANSWER_MAX = 6000
+RUBRIC_MAX_CRITERIA = 8
 QUIZ_ITEM_KEYS = {
     "prompt",
     "choices",
@@ -61,7 +73,9 @@ QUIZ_ITEM_KEYS = {
     "concept_ids",
     "evidence_ids",
 }
+SHORT_ANSWER_ITEM_KEYS = QUIZ_ITEM_KEYS | {"rubric"}
 QUIZ_CHOICE_KEYS = {"id", "text"}
+RUBRIC_KEYS = {"id", "criterion", "description", "weight"}
 QUIZ_TITLE_MAX = 300
 QUIZ_PROMPT_MAX = 2000
 QUIZ_MAX_CANDIDATE_PAGES = 50
@@ -220,15 +234,117 @@ QUIZ_SCHEMA: dict[str, Any] = {
     },
 }
 
+SHORT_ANSWER_QUIZ_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["title", "items"],
+    "properties": {
+        "title": {"type": "string"},
+        "items": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": [
+                    "prompt",
+                    "choices",
+                    "answer",
+                    "tolerance",
+                    "rationale",
+                    "difficulty",
+                    "concept_ids",
+                    "evidence_ids",
+                    "rubric",
+                ],
+                "properties": {
+                    "prompt": {"type": "string"},
+                    "choices": {"type": "array", "maxItems": 0},
+                    "answer": {"type": "string"},
+                    "tolerance": {"type": "number"},
+                    "rationale": {"type": "string"},
+                    "difficulty": {"type": "string", "enum": list(QUIZ_DIFFICULTIES)},
+                    "concept_ids": {
+                        "type": "array",
+                        "minItems": 1,
+                        "items": {"type": "string"},
+                    },
+                    "evidence_ids": {
+                        "type": "array",
+                        "minItems": 1,
+                        "items": {"type": "string"},
+                    },
+                    "rubric": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": RUBRIC_MAX_CRITERIA,
+                        "items": {
+                            "type": "object",
+                            "additionalProperties": False,
+                            "required": ["id", "criterion", "description", "weight"],
+                            "properties": {
+                                "id": {"type": "string"},
+                                "criterion": {"type": "string"},
+                                "description": {"type": "string"},
+                                "weight": {"type": "number"},
+                            },
+                        },
+                    },
+                },
+            },
+        },
+    },
+}
+
+JUDGE_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["criteria", "confidence", "feedback"],
+    "properties": {
+        "criteria": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["criterion_id", "points", "feedback", "evidence_ids"],
+                "properties": {
+                    "criterion_id": {"type": "string"},
+                    "points": {"type": "number"},
+                    "feedback": {"type": "string"},
+                    "evidence_ids": {
+                        "type": "array",
+                        "minItems": 1,
+                        "items": {"type": "string"},
+                    },
+                },
+            },
+        },
+        "confidence": {"type": "number"},
+        "feedback": {"type": "string"},
+    },
+}
+
 SYSTEM_PROMPT = (
     "You write ATLAS practice quiz items from approved course wiki pages and "
     "their evidence. Use only the supplied evidence. Every item must cite at "
     "least one evidence_id. Never invent facts, sources, page numbers, quotes, "
     "choices, or answer values. Cover every requested concept and use the exact "
-    "concept_ids supplied. Write the quiz title, prompts, choices, and rationales "
-    "in the requested language. Preserve source-language technical terms, names, "
-    "acronyms, code identifiers, and quoted evidence exactly as they appear. "
-    "Return only the strict JSON object requested by the schema."
+    "concept_ids supplied. Write the quiz title, prompts, choices, rationales, "
+    "reference answers, and rubric criteria in the requested language. Preserve "
+    "source-language technical terms, names, acronyms, code identifiers, and "
+    "quoted evidence exactly as they appear. Return only the strict JSON object "
+    "requested by the schema."
+)
+
+JUDGE_SYSTEM_PROMPT = (
+    "You are an ATLAS short-answer judge. Score the student's answer against "
+    "every rubric criterion using only the supplied evidence. Return one result "
+    "per criterion and cite at least one supplied evidence_id for each one. "
+    "Never invent facts, sources, page numbers, or quotes. Write all feedback in "
+    "the requested language. Preserve quoted evidence exactly in its original "
+    "language. Confidence is your own certainty that the grade is correct, from "
+    "zero to one. Return only the strict JSON object requested by the schema."
 )
 
 
@@ -708,17 +824,50 @@ class QuizService:
         graded: list[dict[str, Any]] = []
         for row in rows:
             citations = await self._item_citations(row, resolver)
-            graded.append(self._grade_item(row, submitted_by_id[str(row.id)], citations=citations))
+            graded.append(
+                await self._grade_item(
+                    row,
+                    submitted_by_id[str(row.id)],
+                    citations=citations,
+                    language=cast(UserLanguage, quiz.language),
+                )
+            )
+
+        attempt_id = uuid.uuid4()
+        pending_review_count = 0
+        for row, answer in zip(rows, graded, strict=True):
+            judge = answer.get("judge")
+            if not isinstance(judge, dict) or judge.get("review_status") != "pending":
+                continue
+            review = await self._queue_short_answer_review(
+                session,
+                actor=actor,
+                quiz=quiz,
+                attempt_id=attempt_id,
+                user_id=user_id,
+                item=row,
+                graded=answer,
+            )
+            judge["review_item_id"] = review["id"]
+            pending_review_count += 1
 
         correct_count = sum(1 for answer in graded if answer["is_correct"] is True)
+        mastery_answers = [
+            answer
+            for answer in graded
+            if not (
+                isinstance(answer.get("judge"), dict)
+                and answer["judge"].get("review_status") == "pending"
+            )
+        ]
         now = utcnow()
         attempt = QuizAttempt(
-            id=uuid.uuid4(),
+            id=attempt_id,
             quiz_id=quiz.id,
             user_id=user_id,
             created_by=actor,
             mode=quiz.mode,
-            score=correct_count / len(rows),
+            score=sum(float(answer["score"]) for answer in graded) / len(rows),
             correct_count=correct_count,
             item_count=len(rows),
             duration_seconds=duration_seconds,
@@ -744,7 +893,7 @@ class QuizService:
                     difficulty=answer.get("difficulty"),
                     concept_ids=tuple(answer["concept_ids"]),
                 )
-                for answer in graded
+                for answer in mastery_answers
             ],
             submitted_at=now,
         )
@@ -763,6 +912,7 @@ class QuizService:
                         "item_count": len(rows),
                         "duration_seconds": duration_seconds,
                         "concept_ids": attempt.concept_ids,
+                        "pending_review_count": pending_review_count,
                     }
                 ),
             )
@@ -792,12 +942,13 @@ class QuizService:
         )
         return [self._attempt_detail(row, quiz) for row in rows]
 
-    def _grade_item(
+    async def _grade_item(
         self,
         item: QuizItem,
         submitted: SubmittedAnswer,
         *,
         citations: list[dict[str, Any]],
+        language: UserLanguage,
     ) -> dict[str, Any]:
         response: dict[str, Any]
         answer_key: dict[str, Any]
@@ -862,6 +1013,13 @@ class QuizService:
             response = {"value": value, "raw": submitted.value.strip()}
             answer_key = {"value": expected, "tolerance": tolerance}
             is_correct = abs(value - expected) <= tolerance
+        elif item.mode == SHORT_ANSWER:
+            return await self._grade_short_answer(
+                item,
+                submitted,
+                citations=citations,
+                language=language,
+            )
         else:
             raise QuizError(
                 "quiz.attempt_invalid_answer",
@@ -884,6 +1042,583 @@ class QuizService:
             "rationale": item.rationale,
             "citations": citations,
         }
+
+    async def _grade_short_answer(
+        self,
+        item: QuizItem,
+        submitted: SubmittedAnswer,
+        *,
+        citations: list[dict[str, Any]],
+        language: UserLanguage,
+    ) -> dict[str, Any]:
+        if submitted.value is None or submitted.choice_id is not None:
+            raise QuizError(
+                "quiz.attempt_invalid_answer",
+                "A short answer must provide one written response.",
+                status_code=422,
+                details={"item_id": str(item.id), "mode": item.mode},
+            )
+        answer = submitted.value.strip()
+        if not answer:
+            raise QuizError(
+                "quiz.attempt_invalid_answer",
+                "A short answer must provide one written response.",
+                status_code=422,
+                details={"item_id": str(item.id), "mode": item.mode},
+            )
+        if len(answer) > QUIZ_SHORT_ANSWER_MAX:
+            raise QuizError(
+                "quiz.attempt_answer_too_long",
+                "The short answer is too long.",
+                status_code=422,
+                details={
+                    "item_id": str(item.id),
+                    "max_length": QUIZ_SHORT_ANSWER_MAX,
+                    "length": len(answer),
+                },
+            )
+
+        key = item.answer_key if isinstance(item.answer_key, dict) else {}
+        rubric = self._stored_rubric(key)
+        reference_answer = key.get("reference_answer")
+        if (
+            not rubric
+            or not isinstance(reference_answer, str)
+            or not reference_answer.strip()
+            or not citations
+        ):
+            raise QuizError(
+                "quiz.attempt_unusable_answer_key",
+                "This short-answer item has no usable rubric, reference answer, or evidence.",
+                status_code=409,
+                details={"item_id": str(item.id)},
+            )
+
+        judged = await self._judge_answer(
+            item,
+            answer=answer,
+            reference_answer=reference_answer.strip(),
+            rubric=rubric,
+            citations=citations,
+            language=language,
+        )
+        score = sum(
+            float(criterion["points"]) * float(criterion["weight"])
+            for criterion in judged["criteria"]
+        ) / sum(float(criterion["weight"]) for criterion in judged["criteria"])
+        confidence = float(judged["confidence"])
+        high_confidence = confidence >= JUDGE_CONFIDENCE_THRESHOLD
+
+        return {
+            "item_id": str(item.id),
+            "position": item.position,
+            "mode": item.mode,
+            "prompt": item.prompt,
+            "difficulty": item.difficulty,
+            "concept_ids": list(item.concept_ids or []),
+            "response": {"value": answer},
+            "answer_key": {
+                "reference_answer": reference_answer.strip(),
+                "rubric": rubric,
+            },
+            "is_correct": score >= JUDGE_CORRECT_THRESHOLD,
+            "score": score,
+            "rationale": item.rationale,
+            "citations": citations,
+            "judge": {
+                "model": self.settings.chat_model,
+                "language": language,
+                "score": score,
+                "confidence": confidence,
+                "threshold": JUDGE_CONFIDENCE_THRESHOLD,
+                "high_confidence": high_confidence,
+                "feedback": judged["feedback"],
+                "criteria": judged["criteria"],
+                "review_status": "not_required" if high_confidence else "pending",
+            },
+        }
+
+    async def _judge_answer(
+        self,
+        item: QuizItem,
+        *,
+        answer: str,
+        reference_answer: str,
+        rubric: list[dict[str, Any]],
+        citations: list[dict[str, Any]],
+        language: UserLanguage,
+    ) -> dict[str, Any]:
+        evidence_by_id = {
+            f"E{index}": citation for index, citation in enumerate(citations, start=1)
+        }
+        validation_issues: list[dict[str, Any]] = []
+        for attempt in range(1, JUDGE_MAX_ATTEMPTS + 1):
+            content = await self._call_judge(
+                item,
+                answer=answer,
+                reference_answer=reference_answer,
+                rubric=rubric,
+                evidence_by_id=evidence_by_id,
+                language=language,
+                feedback=validation_issues if attempt > 1 else [],
+            )
+            try:
+                return self._parse_judge(
+                    content,
+                    rubric=rubric,
+                    evidence_by_id=evidence_by_id,
+                    language=language,
+                )
+            except _QuizValidation as exc:
+                validation_issues = exc.issues
+                logger.info(
+                    "short-answer judge rejected attempt=%s item=%s issues=%s",
+                    attempt,
+                    item.id,
+                    [issue["code"] for issue in exc.issues],
+                )
+        raise QuizError(
+            "quiz.judge_invalid_response",
+            f"The judge did not return a valid rubric score after {JUDGE_MAX_ATTEMPTS} attempts.",
+            status_code=502,
+            details={
+                "attempts": JUDGE_MAX_ATTEMPTS,
+                "validation_errors": validation_issues,
+            },
+        )
+
+    async def _call_judge(
+        self,
+        item: QuizItem,
+        *,
+        answer: str,
+        reference_answer: str,
+        rubric: list[dict[str, Any]],
+        evidence_by_id: dict[str, dict[str, Any]],
+        language: UserLanguage,
+        feedback: list[dict[str, Any]],
+    ) -> str:
+        evidence = []
+        for evidence_id, citation in evidence_by_id.items():
+            source = citation.get("source") if isinstance(citation, dict) else None
+            evidence.append(
+                {
+                    "evidence_id": evidence_id,
+                    "source_title": (source.get("title") if isinstance(source, dict) else "") or "",
+                    "source_kind": (source.get("kind") if isinstance(source, dict) else "") or "",
+                    "page": citation.get("page"),
+                    "quote": citation.get("quote") or "",
+                }
+            )
+        user_payload = {
+            "prompt": item.prompt,
+            "rubric": rubric,
+            "reference_answer": reference_answer,
+            "student_answer": answer,
+            "language": language,
+            "language_name": LANGUAGE_NAMES[language],
+            "evidence": evidence,
+        }
+        instruction = (
+            "Grade the student answer against every rubric criterion. Return one "
+            "criteria entry for every rubric id, with points from zero to one and "
+            "short criterion-level feedback. Every criterion must cite at least one "
+            f"supplied evidence_id. Write every feedback string in "
+            f"{LANGUAGE_NAMES[language]}. Keep quoted evidence in its original "
+            "language. Confidence is your certainty that this grade is correct."
+        )
+        if feedback:
+            instruction += (
+                " Your previous output was rejected by validation: "
+                + "; ".join(f"{issue.get('code')} {issue.get('details', {})}" for issue in feedback)
+                + ". Fix every issue and return complete strict JSON."
+            )
+        payload = {
+            "model": self.settings.chat_model,
+            "messages": [
+                {"role": "system", "content": JUDGE_SYSTEM_PROMPT},
+                {
+                    "role": "user",
+                    "content": instruction
+                    + "\n\n"
+                    + json.dumps(user_payload, ensure_ascii=False, sort_keys=True),
+                },
+            ],
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": {
+                    "name": JUDGE_SCHEMA_NAME,
+                    "strict": True,
+                    "schema": JUDGE_SCHEMA,
+                },
+            },
+            "temperature": 0,
+            "max_tokens": 2048,
+        }
+        headers: dict[str, str] = {}
+        if self.settings.router_api_key is not None:
+            headers["Authorization"] = f"Bearer {self.settings.router_api_key.get_secret_value()}"
+        try:
+            async with httpx.AsyncClient(
+                timeout=self.settings.quiz_generation_timeout_seconds,
+                transport=self.http_transport,
+            ) as client:
+                response = await client.post(
+                    f"{self.settings.router_url}/chat/completions",
+                    json=payload,
+                    headers=headers,
+                )
+        except httpx.TimeoutException as exc:
+            raise QuizError(
+                "quiz.judge_timeout",
+                "9Router did not answer the short-answer judge within "
+                f"{self.settings.quiz_generation_timeout_seconds:g} s. Retry when the "
+                "router is responsive.",
+                status_code=502,
+                details={"timeout_seconds": self.settings.quiz_generation_timeout_seconds},
+            ) from exc
+        except httpx.HTTPError as exc:
+            raise QuizError(
+                "quiz.judge_unreachable",
+                f"9Router is unreachable at {self.settings.router_url}.",
+                status_code=502,
+                details={"router_url": self.settings.router_url},
+            ) from exc
+
+        if response.status_code in {401, 403}:
+            raise QuizError(
+                "quiz.judge_auth_failed",
+                f"9Router rejected the API key (HTTP {response.status_code}). Check "
+                "ATLAS_ROUTER_API_KEY, then recreate the study service.",
+                status_code=502,
+                details={"http_status": response.status_code},
+            )
+        if response.status_code >= 400:
+            raise QuizError(
+                "quiz.judge_error",
+                f"The short-answer judge call failed (HTTP {response.status_code}).",
+                status_code=502,
+                details={
+                    "http_status": response.status_code,
+                    "technical_detail": self._error_detail(response),
+                },
+            )
+        try:
+            body = response.json()
+        except ValueError:
+            return ""
+        choices = body.get("choices") if isinstance(body, dict) else None
+        if not isinstance(choices, list) or not choices:
+            return ""
+        message = choices[0].get("message") if isinstance(choices[0], dict) else None
+        content = message.get("content") if isinstance(message, dict) else None
+        return content if isinstance(content, str) else ""
+
+    def _parse_judge(
+        self,
+        content: str,
+        *,
+        rubric: list[dict[str, Any]],
+        evidence_by_id: dict[str, dict[str, Any]],
+        language: UserLanguage,
+    ) -> dict[str, Any]:
+        try:
+            parsed = json.loads(content)
+        except json.JSONDecodeError as exc:
+            raise _QuizValidation(
+                [
+                    _issue(
+                        "quiz.judge.invalid_json",
+                        "The judge response was not valid JSON.",
+                        error=str(exc),
+                    )
+                ]
+            ) from exc
+        if not isinstance(parsed, dict):
+            raise _QuizValidation(
+                [
+                    _issue(
+                        "quiz.judge.invalid_schema",
+                        "The judge response was not a JSON object.",
+                    )
+                ]
+            )
+        issues: list[dict[str, Any]] = []
+        expected_keys = {"criteria", "confidence", "feedback"}
+        if set(parsed) != expected_keys:
+            issues.append(
+                _issue(
+                    "quiz.judge.invalid_schema",
+                    "The judge response does not match the required schema.",
+                    missing=sorted(expected_keys - set(parsed)),
+                    extra=sorted(set(parsed) - expected_keys),
+                )
+            )
+        confidence = _finite_number(parsed.get("confidence"))
+        if confidence is None or confidence < 0 or confidence > 1:
+            issues.append(
+                _issue(
+                    "quiz.judge.invalid_schema",
+                    "The judge confidence must be a number between zero and one.",
+                    field="confidence",
+                )
+            )
+        overall_feedback = _clean_text(parsed.get("feedback"), 4000)
+        if overall_feedback is None:
+            issues.append(
+                _issue(
+                    "quiz.judge.invalid_schema",
+                    "The judge response has no usable overall feedback.",
+                    field="feedback",
+                )
+            )
+        raw_criteria = parsed.get("criteria")
+        if not isinstance(raw_criteria, list):
+            issues.append(
+                _issue(
+                    "quiz.judge.invalid_schema",
+                    "The judge criteria must be an array.",
+                    field="criteria",
+                )
+            )
+            raw_criteria = []
+        expected_ids = [str(criterion["id"]) for criterion in rubric]
+        by_id: dict[str, dict[str, Any]] = {}
+        for index, entry in enumerate(raw_criteria):
+            if not isinstance(entry, dict) or set(entry) != {
+                "criterion_id",
+                "points",
+                "feedback",
+                "evidence_ids",
+            }:
+                issues.append(
+                    _issue(
+                        "quiz.judge.invalid_schema",
+                        "A judge criterion does not match the required schema.",
+                        criterion=index,
+                    )
+                )
+                continue
+            criterion_id = _clean_text(entry.get("criterion_id"), 16)
+            if criterion_id is None or criterion_id not in expected_ids:
+                issues.append(
+                    _issue(
+                        "quiz.judge.unknown_criterion",
+                        "The judge returned a criterion outside the rubric.",
+                        criterion=index,
+                        criterion_id=criterion_id,
+                    )
+                )
+                continue
+            if criterion_id in by_id:
+                issues.append(
+                    _issue(
+                        "quiz.judge.duplicate_criterion",
+                        "The judge returned a rubric criterion more than once.",
+                        criterion_id=criterion_id,
+                    )
+                )
+                continue
+            points = _finite_number(entry.get("points"))
+            if points is None or points < 0 or points > 1:
+                issues.append(
+                    _issue(
+                        "quiz.judge.invalid_schema",
+                        "Judge points must be a number between zero and one.",
+                        criterion_id=criterion_id,
+                    )
+                )
+                points = 0.0
+            criterion_feedback = _clean_text(entry.get("feedback"), 2000)
+            if criterion_feedback is None:
+                issues.append(
+                    _issue(
+                        "quiz.judge.invalid_schema",
+                        "A judge criterion has no usable feedback.",
+                        criterion_id=criterion_id,
+                    )
+                )
+            raw_evidence = entry.get("evidence_ids")
+            if (
+                not isinstance(raw_evidence, list)
+                or not raw_evidence
+                or not all(isinstance(value, str) for value in raw_evidence)
+            ):
+                issues.append(
+                    _issue(
+                        "quiz.judge.missing_citation",
+                        "A judge criterion did not cite any evidence.",
+                        criterion_id=criterion_id,
+                    )
+                )
+                cited_ids: list[str] = []
+            else:
+                cited_ids = list(
+                    dict.fromkeys(value.strip() for value in raw_evidence if value.strip())
+                )
+                unknown = [value for value in cited_ids if value not in evidence_by_id]
+                if unknown:
+                    issues.append(
+                        _issue(
+                            "quiz.judge.unknown_citation",
+                            "A judge criterion cited evidence outside the supplied set.",
+                            criterion_id=criterion_id,
+                            evidence_ids=unknown,
+                        )
+                    )
+                cited_ids = [value for value in cited_ids if value in evidence_by_id]
+                if not cited_ids:
+                    issues.append(
+                        _issue(
+                            "quiz.judge.missing_citation",
+                            "A judge criterion did not cite usable evidence.",
+                            criterion_id=criterion_id,
+                        )
+                    )
+            by_id[criterion_id] = {
+                "criterion_id": criterion_id,
+                "points": points,
+                "feedback": criterion_feedback or "",
+                "evidence_ids": cited_ids,
+                "citations": [evidence_by_id[value] for value in cited_ids],
+            }
+        missing = [criterion_id for criterion_id in expected_ids if criterion_id not in by_id]
+        if missing:
+            issues.append(
+                _issue(
+                    "quiz.judge.missing_criterion",
+                    "The judge did not score every rubric criterion.",
+                    criterion_ids=missing,
+                )
+            )
+        if len(raw_criteria) != len(expected_ids):
+            issues.append(
+                _issue(
+                    "quiz.judge.invalid_schema",
+                    "The judge returned the wrong number of criteria.",
+                    expected=len(expected_ids),
+                    returned=len(raw_criteria),
+                )
+            )
+        feedback_text = " ".join(
+            [
+                overall_feedback or "",
+                *(
+                    str(entry.get("feedback") or "")
+                    for entry in raw_criteria
+                    if isinstance(entry, dict)
+                ),
+            ]
+        )
+        detected = _language_mismatch(feedback_text, language)
+        if detected is not None:
+            issues.append(
+                _issue(
+                    "quiz.judge.language_mismatch",
+                    "The judge feedback does not use the requested language.",
+                    expected=language,
+                    detected=detected,
+                )
+            )
+        if issues:
+            raise _QuizValidation(issues)
+        assert confidence is not None
+        assert overall_feedback is not None
+        criteria = []
+        for criterion in rubric:
+            scored = by_id[str(criterion["id"])]
+            criteria.append(
+                {
+                    **scored,
+                    "criterion": criterion["criterion"],
+                    "description": criterion["description"],
+                    "weight": float(criterion["weight"]),
+                }
+            )
+        return {
+            "confidence": float(confidence),
+            "feedback": overall_feedback,
+            "criteria": criteria,
+        }
+
+    @staticmethod
+    def _stored_rubric(answer_key: dict[str, Any]) -> list[dict[str, Any]]:
+        rubric: list[dict[str, Any]] = []
+        raw = answer_key.get("rubric")
+        if not isinstance(raw, list):
+            return rubric
+        for entry in raw:
+            if not isinstance(entry, dict):
+                continue
+            criterion_id = _clean_text(entry.get("id"), 16)
+            criterion = _clean_text(entry.get("criterion"), 300)
+            description = _clean_text(entry.get("description"), 2000)
+            weight = _finite_number(entry.get("weight"))
+            if (
+                criterion_id is None
+                or criterion is None
+                or description is None
+                or weight is None
+                or weight <= 0
+            ):
+                continue
+            rubric.append(
+                {
+                    "id": criterion_id,
+                    "criterion": criterion,
+                    "description": description,
+                    "weight": weight,
+                }
+            )
+        return rubric
+
+    async def _queue_short_answer_review(
+        self,
+        session: AsyncSession,
+        *,
+        actor: str,
+        quiz: Quiz,
+        attempt_id: uuid.UUID,
+        user_id: int,
+        item: QuizItem,
+        graded: dict[str, Any],
+    ) -> dict[str, Any]:
+        judge = graded["judge"]
+        title = f"{quiz.title} — Q{item.position} short answer"
+        return await self.review.submit(
+            session,
+            actor=actor,
+            kind="short_answer_grade",
+            target_id=f"{attempt_id}:{item.id}",
+            tier="normal",
+            title=title[:QUIZ_TITLE_MAX],
+            course=quiz.course,
+            reason=("The judge was not confident enough to update mastery automatically."),
+            proposal={
+                "course": quiz.course,
+                "quiz_id": str(quiz.id),
+                "quiz_title": quiz.title,
+                "attempt_id": str(attempt_id),
+                "item_id": str(item.id),
+                "position": item.position,
+                "prompt": item.prompt,
+                "answer": graded["response"].get("value"),
+                "reference_answer": graded["answer_key"].get("reference_answer"),
+                "rubric": graded["answer_key"].get("rubric") or [],
+                "difficulty": item.difficulty,
+                "concept_ids": list(item.concept_ids or []),
+                "user_id": user_id,
+                "language": judge.get("language"),
+                "model": judge.get("model"),
+                "score": graded["score"],
+                "confidence": judge.get("confidence"),
+                "threshold": judge.get("threshold"),
+                "feedback": judge.get("feedback"),
+                "criteria": judge.get("criteria") or [],
+                "citations": graded.get("citations") or [],
+            },
+            commit=False,
+        )
 
     async def _item_citations(
         self,
@@ -1241,9 +1976,17 @@ class QuizService:
             "stable labels such as A, B, C. Set answer to the correct choice id. "
             "Keep choices non-empty."
             if mode == "multiple_choice"
-            else "numeric items. Set choices to an empty array, answer to the exact "
-            "numeric value as a decimal string, and tolerance to the accepted "
-            "absolute error (zero or greater)."
+            else (
+                "numeric items. Set choices to an empty array, answer to the exact "
+                "numeric value as a decimal string, and tolerance to the accepted "
+                "absolute error (zero or greater)."
+                if mode == "numeric"
+                else "short-answer items. Set choices to an empty array and tolerance to "
+                "zero. Set answer to a complete reference answer that a strong student "
+                "would give. Fill rubric with two to five criteria; every criterion "
+                "has a stable id such as C1, a short criterion label, a description "
+                "of what a correct answer must show, and a positive weight."
+            )
         )
         user_payload: dict[str, Any] = {
             "course": course,
@@ -1285,7 +2028,7 @@ class QuizService:
                 "json_schema": {
                     "name": QUIZ_SCHEMA_NAME,
                     "strict": True,
-                    "schema": QUIZ_SCHEMA,
+                    "schema": (SHORT_ANSWER_QUIZ_SCHEMA if mode == SHORT_ANSWER else QUIZ_SCHEMA),
                 },
             },
             "temperature": 0.2,
@@ -1430,6 +2173,7 @@ class QuizService:
             )
 
         validated: list[ValidatedItem] = []
+        item_keys = SHORT_ANSWER_ITEM_KEYS if mode == SHORT_ANSWER else QUIZ_ITEM_KEYS
         for index, raw in enumerate(raw_items):
             item_issues = len(issues)
             if not isinstance(raw, dict):
@@ -1442,8 +2186,8 @@ class QuizService:
                 )
                 continue
 
-            missing_keys = sorted(QUIZ_ITEM_KEYS - set(raw))
-            extra_keys = sorted(set(raw) - QUIZ_ITEM_KEYS)
+            missing_keys = sorted(item_keys - set(raw))
+            extra_keys = sorted(set(raw) - item_keys)
             if missing_keys or extra_keys:
                 issues.append(
                     _issue(
@@ -1452,6 +2196,15 @@ class QuizService:
                         item=index,
                         missing=missing_keys,
                         extra=extra_keys,
+                    )
+                )
+            if mode == SHORT_ANSWER and "rubric" not in raw:
+                issues.append(
+                    _issue(
+                        "quiz.validation.missing_rubric",
+                        "A short-answer item did not provide a rubric.",
+                        item=index,
+                        field="rubric",
                     )
                 )
 
@@ -1479,6 +2232,13 @@ class QuizService:
                 item=index,
                 issues=issues,
             )
+            rubric = (
+                self._validate_rubric(raw.get("rubric"), item=index, issues=issues)
+                if mode == SHORT_ANSWER
+                else []
+            )
+            if answer_key is not None and mode == SHORT_ANSWER:
+                answer_key = {**answer_key, "rubric": rubric}
             rationale = _clean_text(raw.get("rationale"), 4000)
             if rationale is None:
                 issues.append(
@@ -1557,21 +2317,24 @@ class QuizService:
                 )
             )
 
-        generated_text = " ".join(
-            [
-                title,
-                *(
-                    part
-                    for item in validated
-                    for part in [
-                        item.prompt,
-                        *(choice["text"] for choice in item.choices),
-                        item.rationale,
+        generated_parts: list[str] = [title]
+        for item in validated:
+            generated_parts.extend(
+                [item.prompt, *(choice["text"] for choice in item.choices), item.rationale]
+            )
+            reference_answer = item.answer_key.get("reference_answer")
+            if isinstance(reference_answer, str):
+                generated_parts.append(reference_answer)
+            for criterion in item.answer_key.get("rubric") or []:
+                if not isinstance(criterion, dict):
+                    continue
+                generated_parts.extend(
+                    [
+                        str(criterion.get("criterion") or ""),
+                        str(criterion.get("description") or ""),
                     ]
-                ),
-            ]
-        )
-        detected = _language_mismatch(generated_text, language)
+                )
+        detected = _language_mismatch(" ".join(generated_parts), language)
         if detected is not None:
             issues.append(
                 _issue(
@@ -1611,11 +2374,11 @@ class QuizService:
                 )
             )
             return [], []
-        if mode == "numeric" and raw:
+        if mode in ("numeric", SHORT_ANSWER) and raw:
             issues.append(
                 _issue(
                     "quiz.validation.inconsistent_answer_key",
-                    "A numeric item must not include choices.",
+                    "A non-choice item must not include choices.",
                     item=item,
                 )
             )
@@ -1671,6 +2434,95 @@ class QuizService:
             )
         return choices, ids
 
+    def _validate_rubric(
+        self,
+        raw: object,
+        *,
+        item: int,
+        issues: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        if not isinstance(raw, list) or not raw:
+            issues.append(
+                _issue(
+                    "quiz.validation.missing_rubric",
+                    "A short-answer item needs at least one rubric criterion.",
+                    item=item,
+                    field="rubric",
+                )
+            )
+            return []
+        if len(raw) > RUBRIC_MAX_CRITERIA:
+            issues.append(
+                _issue(
+                    "quiz.validation.invalid_rubric",
+                    "A short-answer rubric has too many criteria.",
+                    item=item,
+                    field="rubric",
+                    max_criteria=RUBRIC_MAX_CRITERIA,
+                )
+            )
+        rubric: list[dict[str, Any]] = []
+        ids: list[str] = []
+        for index, entry in enumerate(raw):
+            if not isinstance(entry, dict) or set(entry) != RUBRIC_KEYS:
+                issues.append(
+                    _issue(
+                        "quiz.validation.invalid_rubric",
+                        "A rubric criterion does not match the required schema.",
+                        item=item,
+                        criterion=index,
+                    )
+                )
+                continue
+            criterion_id = _clean_text(entry.get("id"), 16)
+            criterion = _clean_text(entry.get("criterion"), 300)
+            description = _clean_text(entry.get("description"), 2000)
+            weight = _finite_number(entry.get("weight"))
+            if (
+                criterion_id is None
+                or criterion is None
+                or description is None
+                or weight is None
+                or weight <= 0
+            ):
+                issues.append(
+                    _issue(
+                        "quiz.validation.invalid_rubric",
+                        "A rubric criterion needs an id, label, description, and positive weight.",
+                        item=item,
+                        criterion=index,
+                    )
+                )
+                continue
+            rubric.append(
+                {
+                    "id": criterion_id,
+                    "criterion": criterion,
+                    "description": description,
+                    "weight": weight,
+                }
+            )
+            ids.append(criterion_id)
+        if len(set(ids)) != len(ids):
+            issues.append(
+                _issue(
+                    "quiz.validation.invalid_rubric",
+                    "A short-answer rubric has duplicate criterion ids.",
+                    item=item,
+                    field="rubric",
+                )
+            )
+        if not rubric:
+            issues.append(
+                _issue(
+                    "quiz.validation.missing_rubric",
+                    "A short-answer item has no usable rubric.",
+                    item=item,
+                    field="rubric",
+                )
+            )
+        return rubric
+
     def _validate_answer(
         self,
         raw: dict[str, Any],
@@ -1708,6 +2560,30 @@ class QuizService:
                 )
                 return None
             return {"choice_id": answer}
+
+        if mode == SHORT_ANSWER:
+            if not isinstance(answer, str) or not answer.strip():
+                issues.append(
+                    _issue(
+                        "quiz.validation.missing_reference_answer",
+                        "A short-answer item needs a reference answer.",
+                        item=item,
+                        field="answer",
+                    )
+                )
+                return None
+            reference_answer = " ".join(answer.split())
+            if len(reference_answer) > QUIZ_SHORT_ANSWER_MAX:
+                issues.append(
+                    _issue(
+                        "quiz.validation.invalid_schema",
+                        "A short-answer reference answer is too long.",
+                        item=item,
+                        field="answer",
+                    )
+                )
+                return None
+            return {"reference_answer": reference_answer}
 
         if choice_ids:
             return None
@@ -1925,11 +2801,15 @@ class QuizService:
 
 
 __all__ = [
+    "JUDGE_CONFIDENCE_THRESHOLD",
+    "JUDGE_SCHEMA",
+    "JUDGE_SCHEMA_NAME",
     "QUIZ_DIFFICULTIES",
     "QUIZ_MAX_ATTEMPTS",
     "QUIZ_MODES",
     "QUIZ_SCHEMA",
     "QUIZ_SCHEMA_NAME",
+    "SHORT_ANSWER_QUIZ_SCHEMA",
     "GeneratedQuiz",
     "QuizDifficulty",
     "QuizError",

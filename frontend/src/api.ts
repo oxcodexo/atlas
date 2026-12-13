@@ -780,7 +780,11 @@ export async function getWikiLint(): Promise<WikiLintReport> {
   return request<WikiLintReport>("/api/wiki/lint");
 }
 
-export type ReviewKind = "wiki_page" | "quiz_item" | "exam_simulation";
+export type ReviewKind =
+  | "wiki_page"
+  | "quiz_item"
+  | "short_answer_grade"
+  | "exam_simulation";
 export type ReviewTier = "normal" | "exam-critical";
 export type ReviewStatus =
   | "pending"
@@ -798,6 +802,28 @@ export interface ReviewContent {
   status?: WikiStatus;
   path?: string;
   [key: string]: unknown;
+}
+
+export interface ShortAnswerReviewProposal {
+  quiz_id?: string;
+  quiz_title?: string;
+  attempt_id?: string;
+  item_id?: string;
+  position?: number;
+  prompt?: string;
+  answer?: string;
+  reference_answer?: string;
+  rubric?: QuizRubricCriterion[];
+  difficulty?: QuizDifficulty;
+  concept_ids?: string[];
+  language?: "en" | "fr";
+  model?: string;
+  score?: number;
+  confidence?: number;
+  threshold?: number;
+  feedback?: string;
+  criteria?: QuizJudgeCriterion[];
+  citations?: WikiResolvedEvidence[];
 }
 
 export interface ReviewDiffLine {
@@ -955,7 +981,7 @@ export async function seedReviewItem(): Promise<ReviewItemResponse> {
   });
 }
 
-export type QuizMode = "multiple_choice" | "numeric";
+export type QuizMode = "multiple_choice" | "numeric" | "short_answer";
 export type QuizStatus =
   | "generating"
   | "approved"
@@ -969,10 +995,53 @@ export interface QuizChoice {
   text: string;
 }
 
+export interface QuizRubricCriterion {
+  id: string;
+  criterion: string;
+  description: string;
+  weight: number;
+}
+
+export interface QuizJudgeCriterion {
+  criterion_id: string;
+  criterion: string;
+  description: string;
+  weight: number;
+  points: number;
+  feedback: string;
+  evidence_ids: string[];
+  citations: WikiResolvedEvidence[];
+}
+
+export type QuizJudgeReviewStatus =
+  | "pending"
+  | "approved"
+  | "rejected"
+  | "changes_requested"
+  | "not_required";
+
+export interface QuizJudgeAssessment {
+  model: string;
+  language: "en" | "fr";
+  score: number;
+  confidence: number;
+  threshold: number;
+  high_confidence: boolean;
+  feedback: string;
+  criteria: QuizJudgeCriterion[];
+  review_status: QuizJudgeReviewStatus;
+  review_item_id?: string;
+  reviewed_by?: string;
+  reviewed_at?: string;
+  mastery_applied?: boolean;
+}
+
 export interface QuizAnswerKey {
   choice_id?: string;
   value?: number;
   tolerance?: number;
+  reference_answer?: string;
+  rubric?: QuizRubricCriterion[];
 }
 
 export interface QuizValidationIssue {
@@ -1111,7 +1180,7 @@ export interface QuizAttemptFeedback {
   response: {
     choice_id?: string;
     choice_text?: string;
-    value?: number;
+    value?: number | string;
     raw?: string;
   };
   answer_key: {
@@ -1119,11 +1188,14 @@ export interface QuizAttemptFeedback {
     choice_text?: string;
     value?: number;
     tolerance?: number;
+    reference_answer?: string;
+    rubric?: QuizRubricCriterion[];
   };
   is_correct: boolean;
   score: number;
   rationale: string;
   citations: WikiResolvedEvidence[];
+  judge?: QuizJudgeAssessment;
 }
 
 export interface QuizAttempt {
