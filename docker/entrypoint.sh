@@ -25,7 +25,10 @@ load_secret ATLAS_BACKUP_RESTIC_PASSWORD
 
 if [ "$(id -u)" = "0" ]; then
     mkdir -p /home/atlas/.cache /data/sources /data/wiki /app/backups
-    chown -R atlas:atlas /home/atlas/.cache /data/sources /data/wiki /app/backups
+    chown -R atlas:atlas /home/atlas/.cache /data/sources /data/wiki
+    # The backup repository can be large; its contents are already owned by
+    # atlas, so only a newly created volume root needs handing over.
+    chown atlas:atlas /app/backups
     if [ -d /app/restored-config ]; then
         chown -R atlas:atlas /app/restored-config
     fi

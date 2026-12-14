@@ -20,9 +20,10 @@ from atlas.config import Settings, get_settings
 from atlas.db import Database
 from atlas.doctor import DoctorRunner
 from atlas.mcp_tokens import McpTokenError, rotate_mcp_token, token_status
-from atlas.models import BackupRun, RestoreTest, WorkerHeartbeat
+from atlas.models import BackupRun, WorkerHeartbeat
 from atlas.scopes import MCP_SCOPES
 from atlas.security import Security
+from atlas.serialization import backup_dict, restore_test_dict
 
 DOCTOR_CHECK_LABELS = {
     "chat": "Chat",
@@ -94,7 +95,7 @@ def main(argv: list[str] | None = None) -> None:
     backup_restore.add_argument(
         "--target",
         type=Path,
-        help="root directory for restored configuration (default: ATLAS_BACKUP_CONFIG_ROOT)",
+        help="root directory for restored configuration (default: backup_dir/restored-config)",
     )
     backup_restore.add_argument("--skip-database", action="store_true")
     backup_restore.add_argument("--skip-files", action="store_true")
@@ -250,11 +251,11 @@ async def _backup_run(
     try:
         service = BackupService(settings, db)
         run = await service.run(trigger=trigger)
-        print(json.dumps(_backup_body(run), ensure_ascii=False, indent=2))
+        print(json.dumps(backup_dict(run), ensure_ascii=False, indent=2))
         if not test_restore:
             return 0
         test = await service.test_restore()
-        print(json.dumps(_restore_test_body(test), ensure_ascii=False, indent=2))
+        print(json.dumps(restore_test_dict(test), ensure_ascii=False, indent=2))
         return 0 if test.status == "succeeded" else 1
     except BackupError as exc:
         print(f"{exc.code}: {exc.message}", file=sys.stderr)
@@ -274,12 +275,13 @@ async def _backup_list(settings: Settings, *, limit: int, as_json: bool) -> int:
             )
     finally:
         await db.dispose()
-    bodies = [_backup_body(row) for row in rows]
+    bodies = [backup_dict(row) for row in rows]
     if as_json:
         print(json.dumps(bodies, ensure_ascii=False, indent=2))
         return 0
     print("CREATED AT                  STATUS     SIZE       SNAPSHOT")
     for body in bodies:
+        assert body is not None
         print(
             f"{body['created_at'] or '-':<27} "
             f"{body['status']:<10} "
@@ -331,61 +333,13 @@ async def _backup_test_restore(settings: Settings, *, run_id: str | None) -> int
     db = Database(settings.database_dsn)
     try:
         test = await BackupService(settings, db).test_restore(run_id)
-        print(json.dumps(_restore_test_body(test), ensure_ascii=False, indent=2))
+        print(json.dumps(restore_test_dict(test), ensure_ascii=False, indent=2))
         return 0 if test.status == "succeeded" else 1
     except BackupError as exc:
         print(f"{exc.code}: {exc.message}", file=sys.stderr)
         return 1
     finally:
         await db.dispose()
-
-
-def _backup_body(run: BackupRun) -> dict[str, Any]:
-    return {
-        "id": str(run.id),
-        "trigger": run.trigger,
-        "status": run.status,
-        "snapshot_id": run.snapshot_id,
-        "size_bytes": run.size_bytes,
-        "database_bytes": run.database_bytes,
-        "wiki_bytes": run.wiki_bytes,
-        "sources_bytes": run.sources_bytes,
-        "config_bytes": run.config_bytes,
-        "error": run.error,
-        "created_at": _iso(run.created_at),
-        "finished_at": _iso(run.finished_at),
-        "pruned_at": _iso(run.pruned_at),
-    }
-
-
-def _restore_test_body(test: RestoreTest) -> dict[str, Any]:
-    return {
-        "id": str(test.id),
-        "backup_run_id": str(test.backup_run_id) if test.backup_run_id else None,
-        "status": test.status,
-        "details": test.details or {},
-        "error": test.error,
-        "duration_ms": test.duration_ms,
-        "created_at": _iso(test.created_at),
-        "finished_at": _iso(test.finished_at),
-    }
-
-
-def _iso(moment: datetime | None) -> str | None:
-    if moment is None:
-        return None
-    return moment.astimezone(UTC).isoformat().replace("+00:00", "Z")
-
-
-def _format_bytes(size: int | None) -> str:
-    if size is None:
-        return "-"
-    value = float(size)
-    for unit in ("B", "KiB", "MiB", "GiB"):
-        if value < 1024 or unit == "GiB":
-            return f"{value:.1f} {unit}"
-        value /= 1024
-    return f"{value:.1f} GiB"
 
 
 async def run_doctor_cli(
@@ -412,6 +366,17 @@ async def run_doctor_cli(
     else:
         _print_doctor_result(result)
     return 0 if result["run"]["status"] == "passed" else 1
+
+
+def _format_bytes(value: int | None) -> str:
+    if value is None:
+        return "-"
+    size = float(value)
+    for unit in ("B", "KiB", "MiB", "GiB", "TiB"):
+        if size < 1024 or unit == "TiB":
+            return f"{size:.1f} {unit}" if unit != "B" else f"{int(size)} B"
+        size /= 1024
+    return f"{size:.1f} TiB"
 
 
 def _print_doctor_result(result: dict[str, Any]) -> None:

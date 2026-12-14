@@ -129,6 +129,7 @@ class FakeUpstream:
         self.embedding_dimension = 3
         self.embedding_fn: Callable[[str], list[float]] | None = None
         self.embedding_inputs: list[list[str]] = []
+        self.embedding_usage: dict[str, Any] | None = None
         self.chat_requests: list[dict[str, Any]] = []
         self.chat_usage: dict[str, Any] | None = None
         self.chat_response_model = "openai/gpt-4o-mini"
@@ -574,6 +575,7 @@ class FakeUpstream:
                     for index, vector in enumerate(vectors)
                 ],
                 "model": self.embedding_response_model,
+                **({"usage": self.embedding_usage} if self.embedding_usage else {}),
             },
         )
 

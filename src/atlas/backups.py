@@ -14,6 +14,7 @@ policy change cannot silently delete more history than intended.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
@@ -21,7 +22,6 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
-import time
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -40,6 +40,7 @@ logger = logging.getLogger("atlas.backups")
 
 BACKUP_TAG = "atlas-backup"
 BACKUP_HOST = "atlas"
+BACKUP_JOB_KIND = "system.backup"
 MANIFEST_NAME = "manifest.json"
 DATABASE_DUMP = "database.dump"
 WIKI_BUNDLE = "wiki.bundle"
@@ -249,7 +250,7 @@ class BackupService:
         url = url.set(password=None, drivername="postgresql")
         return url.render_as_string(hide_password=False)
 
-    def _run(
+    async def _run(
         self,
         args: Sequence[str],
         *,
@@ -259,7 +260,8 @@ class BackupService:
         error_message: str,
     ) -> CommandResult:
         try:
-            result = self.runner.run(
+            result = await asyncio.to_thread(
+                self.runner.run,
                 args,
                 cwd=cwd,
                 env=env,
@@ -313,8 +315,8 @@ class BackupService:
         staging = self.backup_dir / "staging" / str(run.id)
         staging.mkdir(parents=True, exist_ok=True, mode=0o700)
         try:
-            sizes = self._stage_artifacts(staging)
-            snapshot_id = self._upload(staging)
+            sizes = await self._stage_artifacts(staging)
+            snapshot_id = await self._upload(staging)
             finished = utcnow()
             async with self.db.session() as session:
                 stored = await session.get(BackupRun, run.id)
@@ -341,8 +343,7 @@ class BackupService:
             logger.info(
                 "backup succeeded",
                 extra={
-                    "service": "worker",
-                    "kind": "system.backup",
+                    "kind": BACKUP_JOB_KIND,
                     "duration_ms": int(
                         (finished - _as_aware(run.created_at)).total_seconds() * 1000
                     ),
@@ -358,19 +359,19 @@ class BackupService:
                     stored.error = message
                     stored.finished_at = utcnow()
                     await session.commit()
-            logger.error("backup failed", extra={"kind": "system.backup"}, exc_info=exc)
+            logger.error("backup failed", extra={"kind": BACKUP_JOB_KIND}, exc_info=exc)
             if isinstance(exc, BackupError):
                 raise
             raise BackupError("backup.failed", message) from exc
         finally:
             shutil.rmtree(staging, ignore_errors=True)
 
-    def _stage_artifacts(self, staging: Path) -> dict[str, int]:
+    async def _stage_artifacts(self, staging: Path) -> dict[str, int]:
         artifacts = staging / "artifacts"
         artifacts.mkdir(parents=True, exist_ok=True)
 
         dump = artifacts / DATABASE_DUMP
-        self._run(
+        await self._run(
             [
                 self.settings.backup_pg_dump,
                 "--format=custom",
@@ -392,7 +393,7 @@ class BackupService:
                 "backup.wiki_unavailable",
                 f"The wiki repository does not exist at {wiki_dir}.",
             )
-        self._run(
+        await self._run(
             ["git", "bundle", "create", str(bundle), "--all"],
             cwd=wiki_dir,
             error_code="backup.wiki_bundle_failed",
@@ -401,7 +402,8 @@ class BackupService:
 
         sources_archive = artifacts / SOURCES_ARCHIVE
         source_dir = Path(self.settings.source_dir)
-        _write_tar(
+        await asyncio.to_thread(
+            _write_tar,
             sources_archive,
             [(source_dir, "sources")] if source_dir.exists() else [],
         )
@@ -415,9 +417,9 @@ class BackupService:
         for relative in self.settings.backup_config_dir_list:
             path = config_root / relative
             config_entries.append((path, relative))
-        config_count = _write_tar(config_archive, config_entries)
+        config_count = await asyncio.to_thread(_write_tar, config_archive, config_entries)
         if config_count == 0:
-            _write_tar(config_archive, [])
+            await asyncio.to_thread(_write_tar, config_archive, [])
 
         config_snapshot = {
             key: _json_value(getattr(self.settings, key))
@@ -454,20 +456,20 @@ class BackupService:
         )
         return sizes
 
-    def _ensure_repository(self) -> None:
+    async def _ensure_repository(self) -> None:
         if (self.repository / "config").is_file():
             return
         self.repository.mkdir(parents=True, exist_ok=True)
-        self._run(
+        await self._run(
             [*self._restic_base(), "init"],
             env=self._command_env(restic=True),
             error_code="backup.restic_init_failed",
             error_message="Restic repository initialisation failed",
         )
 
-    def _upload(self, staging: Path) -> str:
-        self._ensure_repository()
-        result = self._run(
+    async def _upload(self, staging: Path) -> str:
+        await self._ensure_repository()
+        result = await self._run(
             [
                 *self._restic_base(),
                 "backup",
@@ -517,7 +519,7 @@ class BackupService:
             if not expired:
                 return
             snapshot_ids = [str(row.snapshot_id) for row in expired]
-            self._run(
+            await self._run(
                 [*self._restic_base(), "forget", *snapshot_ids, "--prune"],
                 env=self._command_env(restic=True),
                 error_code="backup.retention_failed",
@@ -562,11 +564,11 @@ class BackupService:
                 .limit(1)
             )
 
-    def _restore_snapshot(self, run: BackupRun, target: Path) -> Path:
+    async def _restore_snapshot(self, run: BackupRun, target: Path) -> Path:
         if run.snapshot_id is None:
             raise BackupError("restore.no_snapshot", "This backup has no snapshot ID.")
         target.mkdir(parents=True, exist_ok=True)
-        self._run(
+        await self._run(
             [
                 *self._restic_base(),
                 "restore",
@@ -597,7 +599,7 @@ class BackupService:
         run = await self.latest_successful(run_id)
         if run is None:
             raise BackupError("restore.none", "No successful backup is available.")
-        target_root = Path(target_root or self.settings.backup_config_root)
+        target_root = Path(target_root or (self.backup_dir / "restored-config"))
         self.backup_dir.mkdir(parents=True, exist_ok=True)
         staging = Path(tempfile.mkdtemp(prefix="atlas-restore-", dir=self.backup_dir))
         database_restored = False
@@ -605,10 +607,10 @@ class BackupService:
         sources_restored = False
         config_restored = False
         try:
-            artifacts = self._restore_snapshot(run, staging)
+            artifacts = await self._restore_snapshot(run, staging)
             dump = artifacts / DATABASE_DUMP
             if restore_database:
-                self._run(
+                await self._run(
                     [
                         self.settings.backup_pg_restore,
                         "--clean",
@@ -628,13 +630,13 @@ class BackupService:
                 bundle = artifacts / WIKI_BUNDLE
                 wiki_dir = Path(self.settings.wiki_dir)
                 staging_wiki = staging / "wiki"
-                self._run(
+                await self._run(
                     ["git", "clone", "--quiet", str(bundle), str(staging_wiki)],
                     error_code="restore.wiki_failed",
                     error_message="Wiki restore failed",
                 )
                 self._replace_directory(staging_wiki, wiki_dir)
-                self._run(
+                await self._run(
                     ["git", "config", "commit.gpgsign", "false"],
                     cwd=wiki_dir,
                     error_code="restore.wiki_config_failed",
@@ -709,9 +711,9 @@ class BackupService:
         scratch_database: str | None = None
         details: dict[str, Any] = {}
         try:
-            artifacts = self._restore_snapshot(run, staging)
+            artifacts = await self._restore_snapshot(run, staging)
             dump = artifacts / DATABASE_DUMP
-            self._run(
+            await self._run(
                 [self.settings.backup_pg_restore, "--list", str(dump)],
                 env=self._command_env(),
                 error_code="restore.dump_invalid",
@@ -721,13 +723,13 @@ class BackupService:
 
             if self.settings.backup_restore_test_database:
                 scratch_database = f"atlas_restore_{uuid.uuid4().hex[:12]}"
-                self._create_database(scratch_database)
-                self._restore_scratch_database(scratch_database, dump)
-                details["database_rows"] = self._count_restored_rows(scratch_database)
+                await self._create_database(scratch_database)
+                await self._restore_scratch_database(scratch_database, dump)
+                details["database_rows"] = await self._count_restored_rows(scratch_database)
                 details["database"] = True
 
             bundle = artifacts / WIKI_BUNDLE
-            refs = self._run(
+            refs = await self._run(
                 ["git", "bundle", "list-heads", str(bundle)],
                 error_code="restore.wiki_invalid",
                 error_message="The wiki bundle cannot be read",
@@ -773,11 +775,11 @@ class BackupService:
             raise BackupError("restore.test_failed", message) from exc
         finally:
             if scratch_database is not None:
-                self._drop_database(scratch_database)
+                await self._drop_database(scratch_database)
             shutil.rmtree(staging, ignore_errors=True)
 
-    def _create_database(self, name: str) -> None:
-        self._run(
+    async def _create_database(self, name: str) -> None:
+        await self._run(
             [
                 self.settings.backup_psql,
                 self._database_url("postgres"),
@@ -791,8 +793,8 @@ class BackupService:
             error_message="The restore-test database could not be created",
         )
 
-    def _restore_scratch_database(self, name: str, dump: Path) -> None:
-        self._run(
+    async def _restore_scratch_database(self, name: str, dump: Path) -> None:
+        await self._run(
             [
                 self.settings.backup_pg_restore,
                 "--no-owner",
@@ -805,13 +807,15 @@ class BackupService:
             error_message="The database dump could not be restored into the scratch database",
         )
 
-    def _count_restored_rows(self, name: str) -> int:
-        result = self._run(
+    async def _count_restored_rows(self, name: str) -> int:
+        result = await self._run(
             [
                 self.settings.backup_psql,
                 self._database_url(name),
                 "-tAc",
-                "SELECT count(*) FROM alembic_version",
+                "SELECT (SELECT count(*) FROM sources) "
+                "+ (SELECT count(*) FROM wiki_pages) "
+                "+ (SELECT count(*) FROM users)",
             ],
             env=self._command_env(),
             error_code="restore.scratch_query_failed",
@@ -825,9 +829,9 @@ class BackupService:
                 "The restored scratch database returned an unexpected result.",
             ) from exc
 
-    def _drop_database(self, name: str) -> None:
+    async def _drop_database(self, name: str) -> None:
         try:
-            self._run(
+            await self._run(
                 [
                     self.settings.backup_psql,
                     self._database_url("postgres"),
@@ -896,11 +900,8 @@ def backup_due(
     return _as_aware(last_finished) <= now - timedelta(hours=interval_hours)
 
 
-def elapsed_ms(started: float) -> int:
-    return max(0, int((time.perf_counter() - started) * 1000))
-
-
 __all__ = [
+    "BACKUP_JOB_KIND",
     "BackupError",
     "BackupService",
     "CommandResult",
@@ -908,6 +909,5 @@ __all__ = [
     "RestoreResult",
     "SubprocessRunner",
     "backup_due",
-    "elapsed_ms",
     "select_runs_to_keep",
 ]

@@ -38,7 +38,8 @@ cat secrets/admin_password.txt
 ```
 
 Open <http://127.0.0.1:8000>, log in, then open **System**. A healthy stack shows
-API, database, worker, gateway, and router as `ok` with a timestamp. The
+API, database, worker, gateway, and router as `ok` with a timestamp; when
+backups are configured, a backup card reports the latest run and size. The
 interface starts in English. Operators who prefer French can switch under
 **Settings → Language**; the choice is stored on the account and survives reload
 and new sessions. Source text, Markdown, citations, filenames, and user-entered
@@ -358,7 +359,8 @@ assignments remain doctor-owned.
 `.env` holds values that container images read from environment variables:
 gateway token, 9Router dashboard password, 9Router JWT secret, the optional
 router API key, and the optional `LLAMA_CLOUD_API_KEY`. Docker secrets hold the
-database password, the application secret key, and the initial admin password.
+database password, the application secret key, the initial admin password, and
+the restic repository password.
 
 MCP bearer tokens are not stored in `.env` or Docker secrets. They live in
 PostgreSQL as SHA-256 hashes. Issue or rotate them with the operator CLI; the
@@ -778,15 +780,26 @@ password; reset it with `atlas user-set-password`.
 `docker compose logs migrate`, fix the failing revision, and rerun. For a
 throwaway local volume only, `docker compose down -v` resets everything.
 
+**Backups fail** — inspect the backup row on `/system` or run
+`docker compose run --rm study atlas backup-list`. A missing restic password
+secret skips scheduled backups. The encrypted repository lives in the `backups`
+volume; `docker compose down -v` deletes it along with the database.
+
+**Restore from backup** — `scripts/restore.sh` tears down the stack, starts a
+fresh PostgreSQL container, restores the selected snapshot with the CLI, and
+starts the stack again. Configuration is written to `restored-config/` for
+review before copying it back. The script rehearses the same CLI path that
+`atlas backup-test-restore` exercises non-destructively in the scratch database.
+
 **Port already in use** — stop the other process or change the host side of the
 loopback mapping, keeping the container port unchanged. Do not publish a
 non-loopback address.
 
 ## Out of scope for this slice
 
-Backups and restore drills, Tailscale, and the mastery UI arrive in later
-tickets. The health page, model doctor, source storage, ingestion pipeline,
-full-text and hybrid source and wiki search, wiki notes and Git history, review
-queue, quiz generation, code sandbox, quiz runner and grading UI, scoped MCP
-read and write surface, and worker heartbeat are the operational hooks those
-features will extend.
+Tailscale and the mastery UI arrive in later tickets. The health page, model
+doctor, source storage, ingestion pipeline, full-text and hybrid source and wiki
+search, wiki notes and Git history, review queue, quiz generation, code sandbox,
+quiz runner and grading UI, scoped MCP read and write surface, worker heartbeat,
+encrypted backups, restore rehearsals, audit, and usage accounting are the
+operational hooks those features will extend.

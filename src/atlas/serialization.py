@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from atlas.formats import format_for_media_type
-from atlas.models import Job, Source, SourcePage
+from atlas.models import BackupRun, Job, RestoreTest, Source, SourcePage
 
 
 def isoformat(moment: datetime | None) -> str | None:
@@ -30,6 +30,41 @@ def job_dict(job: Job | None) -> dict[str, Any] | None:
         "created_at": isoformat(job.created_at),
         "started_at": isoformat(job.started_at),
         "finished_at": isoformat(job.finished_at),
+    }
+
+
+def backup_dict(run: BackupRun | None) -> dict[str, Any] | None:
+    if run is None:
+        return None
+    return {
+        "id": str(run.id),
+        "trigger": run.trigger,
+        "status": run.status,
+        "snapshot_id": run.snapshot_id,
+        "size_bytes": run.size_bytes,
+        "database_bytes": run.database_bytes,
+        "wiki_bytes": run.wiki_bytes,
+        "sources_bytes": run.sources_bytes,
+        "config_bytes": run.config_bytes,
+        "error": run.error,
+        "created_at": isoformat(run.created_at),
+        "finished_at": isoformat(run.finished_at),
+        "pruned_at": isoformat(run.pruned_at),
+    }
+
+
+def restore_test_dict(test: RestoreTest | None) -> dict[str, Any] | None:
+    if test is None:
+        return None
+    return {
+        "id": str(test.id),
+        "backup_run_id": str(test.backup_run_id) if test.backup_run_id else None,
+        "status": test.status,
+        "details": test.details or {},
+        "error": test.error,
+        "duration_ms": test.duration_ms,
+        "created_at": isoformat(test.created_at),
+        "finished_at": isoformat(test.finished_at),
     }
 
 

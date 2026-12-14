@@ -138,3 +138,30 @@ async def record_response_usage(
         latency_ms=latency_ms,
         details=details,
     )
+
+
+async def record_response_usage_safely(
+    session: AsyncSession,
+    *,
+    body: Any,
+    actor: str,
+    task: str,
+    fallback_model: str,
+    latency_ms: int,
+    details: dict[str, Any] | None = None,
+) -> UsageEvent | None:
+    """Record usage without letting accounting fail the model operation."""
+
+    try:
+        return await record_response_usage(
+            session,
+            body=body,
+            actor=actor,
+            task=task,
+            fallback_model=fallback_model,
+            latency_ms=latency_ms,
+            details=details,
+        )
+    except Exception:
+        logger.exception("model usage recording failed", extra={"task": task})
+        return None

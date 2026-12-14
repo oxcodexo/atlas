@@ -18,7 +18,7 @@ from sqlalchemy import desc, select, text
 
 from atlas.config import Settings
 from atlas.db import Database
-from atlas.models import WorkerHeartbeat
+from atlas.models import BackupRun, WorkerHeartbeat
 
 OK = "ok"
 DEGRADED = "degraded"
@@ -47,6 +47,8 @@ class HealthChecker:
             self._check_gateway,
             self._check_router,
         ]
+        if self.settings.backup_configured:
+            checks.append(self._check_backup)
         results = await asyncio.gather(*(check() for check in checks))
         services = {result.pop("service"): result for result in results}
         statuses = {result["status"] for result in services.values()}
@@ -145,6 +147,56 @@ class HealthChecker:
             "last_seen_at": _iso(heartbeat.last_seen_at),
             "age_seconds": round(age, 1),
             "version": heartbeat.version,
+        }
+
+    async def _check_backup(self) -> Check:
+        try:
+            async with self.db.session() as session:
+                latest = await session.scalar(
+                    select(BackupRun).order_by(desc(BackupRun.created_at)).limit(1)
+                )
+        except Exception as exc:  # pragma: no cover - defensive boundary
+            return {
+                "service": "backup",
+                "status": DOWN,
+                "code": "health.backup.unreadable",
+                "params": {"error_type": type(exc).__name__},
+                "detail": "The backup state could not be read.",
+            }
+
+        if latest is None:
+            return {
+                "service": "backup",
+                "status": DEGRADED,
+                "code": "health.backup.missing",
+                "params": {},
+                "detail": "No backup has completed yet.",
+                "last_backup_at": None,
+            }
+
+        moment = latest.finished_at or latest.created_at
+        age_hours = max(0.0, (datetime.now(UTC) - moment).total_seconds() / 3600)
+        if latest.status == "failed":
+            status = DOWN
+            code = "health.backup.failed"
+            detail = "The latest backup failed."
+        elif age_hours > self.settings.backup_interval_hours * 2:
+            status = DEGRADED
+            code = "health.backup.overdue"
+            detail = "The latest successful backup is overdue."
+        else:
+            status = OK
+            code = "health.backup.ok"
+            detail = "Backups are current."
+        return {
+            "service": "backup",
+            "status": status,
+            "code": code,
+            "params": {"age_hours": round(age_hours, 1)},
+            "detail": detail,
+            "last_backup_at": _iso(moment),
+            "last_backup_status": latest.status,
+            "size_bytes": latest.size_bytes,
         }
 
     async def _check_gateway(self) -> Check:

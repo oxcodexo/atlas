@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import time
 import uuid
 from dataclasses import dataclass
 from typing import Any, Literal
@@ -42,6 +43,7 @@ from atlas.sensitivity import (
     is_sensitive,
     may_leave_machine,
 )
+from atlas.usage import record_response_usage_safely
 
 logger = logging.getLogger("atlas.embeddings")
 
@@ -101,13 +103,16 @@ class EmbeddingClient:
         self.settings = settings
         self.http_transport = http_transport
 
-    async def embed(self, texts: list[str], *, model: str) -> list[list[float]]:
+    async def embed(
+        self, texts: list[str], *, model: str
+    ) -> tuple[list[list[float]], dict[str, Any], int]:
         if not texts:
-            return []
+            return [], {}, 0
         payload = {"model": model, "input": texts}
         headers: dict[str, str] = {}
         if self.settings.router_api_key is not None:
             headers["Authorization"] = f"Bearer {self.settings.router_api_key.get_secret_value()}"
+        started = time.perf_counter()
         try:
             async with httpx.AsyncClient(
                 timeout=self.settings.embedding_timeout_seconds,
@@ -186,7 +191,7 @@ class EmbeddingClient:
                     "9Router returned an empty or non-numeric embedding vector.",
                 )
             vectors.append([float(value) for value in vector])
-        return vectors
+        return vectors, body, max(0, int((time.perf_counter() - started) * 1000))
 
 
 class EmbeddingService:
@@ -270,6 +275,7 @@ class EmbeddingService:
         *,
         model: str | None = None,
         expected_dimension: int | None = None,
+        actor: str = "system",
     ) -> list[list[float]]:
         if not texts:
             return []
@@ -305,9 +311,18 @@ class EmbeddingService:
         missing = [(digest, text) for digest, text in unique.items() if digest not in vectors]
         for start in range(0, len(missing), self.settings.embedding_batch_size):
             batch = missing[start : start + self.settings.embedding_batch_size]
-            batch_vectors = await self.client.embed(
+            batch_vectors, batch_body, latency_ms = await self.client.embed(
                 [text for _, text in batch],
                 model=target_model,
+            )
+            await record_response_usage_safely(
+                session,
+                body=batch_body,
+                actor=actor,
+                task="embedding.embed",
+                fallback_model=target_model,
+                latency_ms=latency_ms,
+                details={"batch_size": len(batch)},
             )
             batch_dimension = _validate_vectors(batch_vectors)
             if known_dimension is not None and batch_dimension != known_dimension:

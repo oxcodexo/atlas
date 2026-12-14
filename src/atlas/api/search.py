@@ -14,6 +14,7 @@ from typing import Annotated, Any, cast
 from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from atlas.api.common import actor_name
 from atlas.api.deps import get_current_session, get_db
 from atlas.config import Settings
 from atlas.embeddings import EmbeddingError, EmbeddingService
@@ -95,6 +96,7 @@ async def hybrid_search(
                     [term],
                     model=model,
                     expected_dimension=await embedding.active_dimension(db),
+                    actor=await actor_name(db, session),
                 )
                 query_vector = vectors[0]
         except EmbeddingError as exc:

@@ -42,7 +42,7 @@ from atlas.progress import record_attempt as record_mastery_attempt
 from atlas.review import ReviewService
 from atlas.sandbox import SandboxClient, SandboxError
 from atlas.sensitivity import may_leave_machine
-from atlas.usage import record_response_usage
+from atlas.usage import record_response_usage_safely
 from atlas.wiki import (
     OFFICIAL_SOURCE_KINDS,
     PAGE_ID_RE,
@@ -1451,17 +1451,14 @@ class QuizService:
             body = response.json()
         except ValueError:
             return ""
-        try:
-            await record_response_usage(
-                session,
-                body=body,
-                actor=actor,
-                task="quiz.judge",
-                fallback_model=self.settings.chat_model,
-                latency_ms=int((time.perf_counter() - started) * 1000),
-            )
-        except Exception:  # pragma: no cover - accounting must not lose the grade
-            logger.exception("quiz judge usage recording failed")
+        await record_response_usage_safely(
+            session,
+            body=body,
+            actor=actor,
+            task="quiz.judge",
+            fallback_model=self.settings.chat_model,
+            latency_ms=int((time.perf_counter() - started) * 1000),
+        )
         choices = body.get("choices") if isinstance(body, dict) else None
         if not isinstance(choices, list) or not choices:
             return ""
@@ -2399,18 +2396,15 @@ class QuizService:
             body = response.json()
         except ValueError:
             return ""
-        try:
-            await record_response_usage(
-                session,
-                body=body,
-                actor=actor,
-                task="quiz.generate",
-                fallback_model=self.settings.chat_model,
-                latency_ms=int((time.perf_counter() - started) * 1000),
-                details={"mode": mode, "count": count},
-            )
-        except Exception:  # pragma: no cover - accounting must not lose the quiz
-            logger.exception("quiz generation usage recording failed")
+        await record_response_usage_safely(
+            session,
+            body=body,
+            actor=actor,
+            task="quiz.generate",
+            fallback_model=self.settings.chat_model,
+            latency_ms=int((time.perf_counter() - started) * 1000),
+            details={"mode": mode, "count": count},
+        )
         choices = body.get("choices") if isinstance(body, dict) else None
         if not isinstance(choices, list) or not choices:
             return ""

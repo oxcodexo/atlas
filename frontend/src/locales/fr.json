@@ -897,5 +897,7 @@
   "system.costUnavailable": "non fourni par le routeur",
   "system.usageLoading": "Chargement de l'usage…",
   "system.auditTitle": "Événements d'audit récents",
-  "system.auditEmpty": "Aucun événement d'audit pour le moment."
+  "system.auditEmpty": "Aucun événement d'audit pour le moment.",
+  "system.lastSuccessfulRestore": "Dernière restauration réussie : {{date}}",
+  "system.service.backup": "Sauvegardes"
 }

@@ -15,6 +15,7 @@ from atlas.models import (
     Job,
     Source,
     SystemConfig,
+    UsageEvent,
     WikiPageEmbedding,
 )
 from atlas.worker import Worker
@@ -472,3 +473,25 @@ async def test_approved_wiki_pages_are_embedded_and_drafts_are_not(
     assert rows[0].model == settings.embedding_model
     assert rows[0].dimension == 3
     assert rows[0].embedding == [0.0, 1.0, 0.0]
+
+
+async def test_embedding_usage_is_recorded_when_the_router_reports_it(
+    settings, database: Database, fake_upstream: FakeUpstream
+) -> None:
+    fake_upstream.embedding_usage = {"prompt_tokens": 12, "total_tokens": 12, "cost": 0.000004}
+    service = EmbeddingService(settings, http_transport=fake_upstream.transport)
+
+    async with database.session() as session:
+        await service.embed_texts(session, ["récursivité"], model="model-a", actor="alice")
+        await session.commit()
+
+    async with database.session() as session:
+        event = await session.scalar(select(UsageEvent))
+
+    assert event is not None
+    assert event.actor == "alice"
+    assert event.task == "embedding.embed"
+    assert event.model == fake_upstream.embedding_response_model
+    assert event.prompt_tokens == 12
+    assert event.total_tokens == 12
+    assert float(event.estimated_cost_usd or 0) == 0.000004

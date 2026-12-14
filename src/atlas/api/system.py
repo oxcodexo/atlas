@@ -21,7 +21,7 @@ from atlas.models import (
     UsageEvent,
     utcnow,
 )
-from atlas.serialization import isoformat, job_dict
+from atlas.serialization import backup_dict, isoformat, job_dict, restore_test_dict
 from atlas.wiki import json_safe
 
 router = APIRouter(prefix="/api/system", tags=["system"])
@@ -72,6 +72,9 @@ async def list_backups(
     )
     latest = runs[0] if runs else None
     last_restore = await db.scalar(
+        select(RestoreTest).order_by(RestoreTest.created_at.desc()).limit(1)
+    )
+    last_successful_restore = await db.scalar(
         select(RestoreTest)
         .where(RestoreTest.status == "succeeded")
         .order_by(RestoreTest.created_at.desc())
@@ -85,6 +88,7 @@ async def list_backups(
         "latest": backup_dict(latest),
         "items": [backup_dict(run) for run in runs],
         "last_restore_test": restore_test_dict(last_restore),
+        "last_successful_restore_test": restore_test_dict(last_successful_restore),
         "restore_tests": [restore_test_dict(test) for test in restore_tests],
         "retention": {
             "daily": settings.backup_keep_daily,
@@ -165,41 +169,6 @@ async def run_doctor(
         http_transport=request.app.state.router_transport,
     )
     return await runner.run()
-
-
-def backup_dict(run: BackupRun | None) -> dict[str, Any] | None:
-    if run is None:
-        return None
-    return {
-        "id": str(run.id),
-        "trigger": run.trigger,
-        "status": run.status,
-        "snapshot_id": run.snapshot_id,
-        "size_bytes": run.size_bytes,
-        "database_bytes": run.database_bytes,
-        "wiki_bytes": run.wiki_bytes,
-        "sources_bytes": run.sources_bytes,
-        "config_bytes": run.config_bytes,
-        "error": run.error,
-        "created_at": isoformat(run.created_at),
-        "finished_at": isoformat(run.finished_at),
-        "pruned_at": isoformat(run.pruned_at),
-    }
-
-
-def restore_test_dict(test: RestoreTest | None) -> dict[str, Any] | None:
-    if test is None:
-        return None
-    return {
-        "id": str(test.id),
-        "backup_run_id": str(test.backup_run_id) if test.backup_run_id else None,
-        "status": test.status,
-        "details": json_safe(test.details or {}),
-        "error": test.error,
-        "duration_ms": test.duration_ms,
-        "created_at": isoformat(test.created_at),
-        "finished_at": isoformat(test.finished_at),
-    }
 
 
 def audit_dict(row: AuditLog) -> dict[str, Any]:

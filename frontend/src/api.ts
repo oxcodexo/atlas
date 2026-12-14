@@ -250,6 +250,7 @@ export interface BackupSnapshot {
   latest: BackupRun | null;
   items: BackupRun[];
   last_restore_test: RestoreTest | null;
+  last_successful_restore_test: RestoreTest | null;
   restore_tests: RestoreTest[];
   retention: { daily: number; weekly: number; monthly: number };
 }

@@ -2560,6 +2560,7 @@ class MCPTools:
                 [term],
                 model=model,
                 expected_dimension=await embedding.active_dimension(session),
+                actor="mcp",
             )
             return vectors[0], model, None
         except EmbeddingError as exc:

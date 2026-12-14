@@ -17,7 +17,7 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-from atlas.backups import BackupError, BackupService, backup_due
+from atlas.backups import BACKUP_JOB_KIND, BackupError, BackupService, backup_due
 from atlas.config import Settings, get_settings
 from atlas.conversion import DoclingConverter
 from atlas.db import Database
@@ -32,8 +32,6 @@ from atlas.runtime_settings import (
 )
 
 logger = logging.getLogger("atlas.worker")
-
-BACKUP_JOB_KIND = "system.backup"
 
 
 def _now() -> datetime:
@@ -132,12 +130,6 @@ class Worker:
             )
             if latest is None:
                 due = True
-            elif latest.status == "failed":
-                due = backup_due(
-                    latest.finished_at or latest.created_at,
-                    now=now,
-                    interval_hours=min(self.settings.backup_interval_hours, 1.0),
-                )
             else:
                 due = backup_due(
                     latest.finished_at or latest.created_at,

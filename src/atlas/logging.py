@@ -64,6 +64,9 @@ def configure_logging(settings: Settings) -> None:
         settings.admin_password.get_secret_value() if settings.admin_password else "",
         settings.gateway_token.get_secret_value() if settings.gateway_token else "",
         settings.router_api_key.get_secret_value() if settings.router_api_key else "",
+        settings.backup_restic_password.get_secret_value()
+        if settings.backup_restic_password
+        else "",
     ]
     handler = logging.StreamHandler(sys.stdout)
     handler.setFormatter(JsonFormatter(secrets))

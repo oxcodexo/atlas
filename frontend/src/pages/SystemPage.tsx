@@ -145,7 +145,10 @@ export function SystemPage() {
           </div>
 
           <div className="grid services">
-            {SERVICE_ORDER.map((key) => (
+            {[
+              ...SERVICE_ORDER,
+              ...(health.services.backup ? ["backup"] : []),
+            ].map((key) => (
               <ServiceCard key={key} name={key} service={health.services[key]} />
             ))}
           </div>
@@ -353,22 +356,42 @@ export function SystemPage() {
               <article className="panel">
                 <h3>{t("system.lastRestoreTest")}</h3>
                 {backups.last_restore_test ? (
-                  <dl className="service-meta">
-                    <dt>{t("system.restoreStatus")}</dt>
-                    <dd data-testid="restore-test-status">
-                      {t(
-                        `system.restoreStatusValue.${backups.last_restore_test.status}`,
-                      )}
-                    </dd>
-                    <dt>{t("system.restoreWhen")}</dt>
-                    <dd>
-                      {formatDate(
-                        backups.last_restore_test.finished_at ??
-                          backups.last_restore_test.created_at,
-                        i18n.language,
-                      )}
-                    </dd>
-                  </dl>
+                  <>
+                    <dl className="service-meta">
+                      <dt>{t("system.restoreStatus")}</dt>
+                      <dd data-testid="restore-test-status">
+                        {t(
+                          `system.restoreStatusValue.${backups.last_restore_test.status}`,
+                        )}
+                      </dd>
+                      <dt>{t("system.restoreWhen")}</dt>
+                      <dd>
+                        {formatDate(
+                          backups.last_restore_test.finished_at ??
+                            backups.last_restore_test.created_at,
+                          i18n.language,
+                        )}
+                      </dd>
+                    </dl>
+                    {backups.last_restore_test.error ? (
+                      <p className="form-error">
+                        {backups.last_restore_test.error}
+                      </p>
+                    ) : null}
+                    {backups.last_successful_restore_test &&
+                    backups.last_successful_restore_test.id !==
+                      backups.last_restore_test.id ? (
+                      <p className="muted" data-testid="last-successful-restore">
+                        {t("system.lastSuccessfulRestore", {
+                          date: formatDate(
+                            backups.last_successful_restore_test.finished_at ??
+                              backups.last_successful_restore_test.created_at,
+                            i18n.language,
+                          ),
+                        })}
+                      </p>
+                    ) : null}
+                  </>
                 ) : (
                   <p className="muted">{t("system.restoreTestNone")}</p>
                 )}

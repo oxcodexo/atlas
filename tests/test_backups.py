@@ -409,3 +409,64 @@ async def test_system_backups_endpoint_reports_latest_and_restore_test(
     assert body["latest"]["snapshot_id"] == "snap-api"
     assert body["latest"]["size_bytes"] == 4096
     assert body["last_restore_test"]["status"] == "succeeded"
+
+    async with database.session() as session:
+        session.add(
+            RestoreTest(
+                backup_run_id=run.id,
+                status="failed",
+                details={"database": False},
+                error="scratch restore failed",
+                created_at=datetime.now(UTC) + timedelta(seconds=1),
+                finished_at=datetime.now(UTC) + timedelta(seconds=2),
+            )
+        )
+        await session.commit()
+
+    body = (await client.get("/api/system/backups", headers=headers)).json()
+    assert body["last_restore_test"]["status"] == "failed"
+    assert body["last_restore_test"]["error"] == "scratch restore failed"
+    assert body["last_successful_restore_test"]["status"] == "succeeded"
+
+
+def test_restore_script_rebuilds_the_stack_and_restores_the_latest_backup(
+    tmp_path: Path,
+) -> None:
+    project_root = Path(__file__).resolve().parents[1]
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    docker_log = tmp_path / "docker.log"
+    fake_docker = bin_dir / "docker"
+    fake_docker.write_text(
+        '#!/usr/bin/env bash\nprintf "%s\\n" "$*" >> "$DOCKER_LOG"\nexit 0\n',
+        encoding="utf-8",
+    )
+    fake_docker.chmod(0o755)
+    config_target = tmp_path / "restored-config"
+
+    env = {
+        **os.environ,
+        "PATH": f"{bin_dir}:{os.environ['PATH']}",
+        "DOCKER_LOG": str(docker_log),
+        "ATLAS_RESTORE_CONFIG_TARGET": str(config_target),
+    }
+    completed = subprocess.run(
+        ["bash", "scripts/restore.sh", "--skip-files"],
+        cwd=project_root,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    calls = docker_log.read_text(encoding="utf-8").splitlines()
+    assert calls[0] == "compose down --remove-orphans"
+    assert calls[1] == "compose up -d --wait db"
+    assert calls[2].startswith("compose run --rm --no-deps --user root -v ")
+    assert calls[2].endswith(
+        "study atlas backup-restore --skip-files --target /app/restored-config"
+    )
+    assert f"{config_target}:/app/restored-config" in calls[2]
+    assert calls[3] == "compose up -d"
+    assert config_target.is_dir()

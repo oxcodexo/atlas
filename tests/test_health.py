@@ -2,8 +2,10 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
+from pydantic import SecretStr
+
 from atlas.db import Database
-from atlas.models import WorkerHeartbeat
+from atlas.models import BackupRun, WorkerHeartbeat
 from atlas.worker import Worker
 from tests.conftest import FakeUpstream
 
@@ -114,3 +116,35 @@ async def test_public_liveness_does_not_require_login(client) -> None:
     response = await client.get("/health")
     assert response.status_code == 200
     assert response.json()["status"] == "ok"
+
+
+async def test_health_reports_backup_state_when_backups_are_configured(
+    client, login, database: Database, settings, monkeypatch
+) -> None:
+    assert (await login(client)).status_code == 200
+    await Worker(settings, database, worker_id="test-worker").heartbeat()
+    monkeypatch.setattr(settings, "backup_restic_password", SecretStr("restic-test-password"))
+
+    missing = (await client.get("/api/system/health")).json()
+    assert missing["services"]["backup"]["status"] == "degraded"
+    assert missing["services"]["backup"]["code"] == "health.backup.missing"
+
+    now = datetime.now(UTC)
+    async with database.session() as session:
+        session.add(
+            BackupRun(
+                status="succeeded",
+                snapshot_id="snapshot-1",
+                size_bytes=2048,
+                created_at=now,
+                finished_at=now,
+            )
+        )
+        await session.commit()
+
+    body = (await client.get("/api/system/health")).json()
+    assert body["services"]["backup"]["status"] == "ok"
+    assert body["services"]["backup"]["code"] == "health.backup.ok"
+    assert body["services"]["backup"]["last_backup_status"] == "succeeded"
+    assert body["services"]["backup"]["size_bytes"] == 2048
+    assert body["services"]["backup"]["last_backup_at"].endswith("Z")

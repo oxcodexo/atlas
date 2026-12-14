@@ -432,6 +432,9 @@ and citation deep links, and logout.
 - `GET /api/system/doctor` — last model doctor run and pinned configuration.
 - `POST /api/system/doctor` — run the model doctor (CSRF required).
 - `GET /api/system/jobs` — recent jobs with progress, stage, attempts, and errors.
+- `GET /api/system/backups` — backup runs, retention policy, and restore-test history.
+- `GET /api/system/audit` — recent audited authentication, agent-write, review, and grading events.
+- `GET /api/system/usage` — token, latency, and estimated-cost totals by day and task.
 - `GET /api/settings` — allowlisted ingestion settings with effective, code default, reset value, source, and constraints.
 - `PUT /api/settings/ingestion` — save all three ingestion values atomically (CSRF required).
 - `DELETE /api/settings/ingestion` — remove the database overrides and restore environment or code values (CSRF required).
@@ -484,6 +487,6 @@ compose.yaml        loopback-only local stack
 
 ## Out of scope for this ticket
 
-Backups and Tailscale arrive in later tickets. The schema and service boundaries
-here are deliberately small so those features can land without reshaping auth,
-the worker, the source pipeline, the wiki write path, or the MCP read surface.
+Tailscale arrives in a later ticket. The schema and service boundaries here are
+deliberately small so that feature can land without reshaping auth, the worker,
+the source pipeline, the wiki write path, or the MCP read surface.

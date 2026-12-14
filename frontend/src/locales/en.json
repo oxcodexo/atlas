@@ -897,5 +897,7 @@
   "system.costUnavailable": "not reported by the router",
   "system.usageLoading": "Loading usage…",
   "system.auditTitle": "Recent audit events",
-  "system.auditEmpty": "No audit events yet."
+  "system.auditEmpty": "No audit events yet.",
+  "system.lastSuccessfulRestore": "Last successful restore: {{date}}",
+  "system.service.backup": "Backups"
 }
