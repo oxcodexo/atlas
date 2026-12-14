@@ -198,12 +198,14 @@ answer, then verifies the gateway delegation audit and the per-scope study audit
 [operations guide](docs/operations.md#atlas-delegation-smoke-tests-and-audits)
 for audit commands and failure troubleshooting.
 
-For ADA answer quality, `make golden-set-check` validates the twenty reference
+For answer quality, `make golden-set-check` validates the twenty ADA reference
 questions and citations against the live sources without calling a model.
 `make golden-set` sends every question through the tutor and saves an accuracy,
-citation, tool-use, and latency report under `evals/ada/runs/`. This is a manual,
-on-demand evaluation, not a pass/fail CI test; see the
-[operations guide](docs/operations.md#ada-golden-set-evaluation).
+citation, tool-use, and latency report under `evals/<course>/runs/`. Pass
+`COURSE=euler` (or another course code) to run that course's set. This is a
+manual, on-demand evaluation, not a pass/fail CI test; see the
+[operations guide](docs/operations.md#golden-set-evaluation) and the
+[replication checklist](docs/replication.md).
 
 ### Model doctor
 

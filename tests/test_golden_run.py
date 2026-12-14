@@ -255,6 +255,15 @@ def test_render_markdown_contains_summary_failures_tools_and_details() -> None:
     assert "Réponse de référence." in markdown
 
 
+def test_render_markdown_titles_the_run_with_its_course() -> None:
+    run = record(result("euler-gs-01"))
+    run.metadata["course"] = "euler"
+
+    markdown = render_markdown(run)
+
+    assert markdown.startswith("# EULER golden-set run run-1")
+
+
 def test_render_markdown_shows_the_observed_gateway_models() -> None:
     run = record(result("ada-gs-01"))
     run.metadata["model"]["observed"] = {

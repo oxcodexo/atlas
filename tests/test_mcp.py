@@ -598,6 +598,96 @@ async def test_mcp_source_search_and_page_reads_exclude_sensitive_sources(
         assert row.details["page"] == 1
 
 
+async def test_ada_and_euler_tokens_cannot_read_each_others_private_data(
+    app: Any, database: Database
+) -> None:
+    ada_source, _ = await seed_source(
+        database,
+        course="ada",
+        sensitivity="restricted",
+        title="ADA restricted recursion key",
+        text="Secret ADA recursion answer",
+    )
+    euler_source, _ = await seed_source(
+        database,
+        course="euler",
+        sensitivity="restricted",
+        title="EULER restricted graph key",
+        text="Secret EULER graph answer",
+    )
+    ada_private_page = seed_wiki_page(
+        app,
+        course="ada",
+        page_type="concept",
+        slug="private-recursion",
+        title="Private ADA recursion",
+        body="A personal ADA recursion note.",
+        sensitivity="personal",
+    )
+    euler_private_page = seed_wiki_page(
+        app,
+        course="euler",
+        page_type="concept",
+        slug="private-graph",
+        title="Private EULER graph",
+        body="A personal EULER graph note.",
+        sensitivity="personal",
+    )
+    await sync_wiki(app, database)
+
+    ada_token = await issue_token(database, "ada")
+    async with mcp_session(app, "ada", ada_token) as ada:
+        ada_private_source = await ada.call_tool(
+            "source_get_page", {"source_id": euler_source, "page": 1}
+        )
+        assert error_payload(ada_private_source)["code"] == "mcp.sensitivity_blocked"
+
+        ada_private_wiki = await ada.call_tool("wiki_get", {"page_id": euler_private_page})
+        assert error_payload(ada_private_wiki)["code"] == "mcp.sensitivity_blocked"
+
+        ada_cross_write = await ada.call_tool(
+            "wiki_apply",
+            {
+                "course": "euler",
+                "type": "concept",
+                "title": "ADA cross-course write",
+                "body": "Should not be written.",
+            },
+        )
+        assert error_payload(ada_cross_write)["code"] == "mcp.forbidden_scope"
+
+        own_private_wiki = await ada.call_tool("wiki_get", {"page_id": ada_private_page})
+        assert error_payload(own_private_wiki)["code"] == "mcp.sensitivity_blocked"
+        own_private_source = await ada.call_tool(
+            "source_get_page", {"source_id": ada_source, "page": 1}
+        )
+        assert error_payload(own_private_source)["code"] == "mcp.sensitivity_blocked"
+
+    euler_token = await issue_token(database, "euler")
+    async with mcp_session(app, "euler", euler_token) as euler:
+        euler_private_source = await euler.call_tool(
+            "source_get_page", {"source_id": ada_source, "page": 1}
+        )
+        assert error_payload(euler_private_source)["code"] == "mcp.sensitivity_blocked"
+
+        euler_private_wiki = await euler.call_tool("wiki_get", {"page_id": ada_private_page})
+        assert error_payload(euler_private_wiki)["code"] == "mcp.sensitivity_blocked"
+
+        euler_cross_write = await euler.call_tool(
+            "wiki_apply",
+            {
+                "course": "ada",
+                "type": "concept",
+                "title": "EULER cross-course write",
+                "body": "Should not be written.",
+            },
+        )
+        assert error_payload(euler_cross_write)["code"] == "mcp.forbidden_scope"
+
+        own_private_wiki = await euler.call_tool("wiki_get", {"page_id": euler_private_page})
+        assert error_payload(own_private_wiki)["code"] == "mcp.sensitivity_blocked"
+
+
 async def test_mcp_errors_have_stable_structured_shapes(
     app: Any, database: Database, monkeypatch: pytest.MonkeyPatch
 ) -> None:

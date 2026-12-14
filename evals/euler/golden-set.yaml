@@ -1,0 +1,552 @@
+schema: atlas/golden-set/v1
+course: euler
+version: 1
+updated_at: "2026-12-14"
+notes: |
+  Starter EULER golden set grounded in the synthetic ingested course source
+  "Mathématiques Appliquées à l'IA — Notes de cours" (six pages, committed at
+  evals/euler/sources/mathematiques-appliquees-ia.pdf). The source is a small
+  reproducible substitute for a full course pack; replace it with the real
+  course material when available.
+
+  Ingest the PDF with the exact title above, course `euler`, kind `slides`, and
+  `course` sensitivity, then run `make golden-set-check COURSE=euler`. The check
+  verifies every source title, page, and quote against the live stack without
+  calling a model. `make golden-set COURSE=euler` runs the questions through the
+  EULER tutor and saves a report under evals/euler/runs/.
+
+  `any_of` entries are matched accent-insensitively and case-insensitively.
+  List the phrasings a correct answer may use in French or English. Review the
+  reference answers, citations, and difficulty labels before treating a run as a
+  baseline.
+questions:
+  - id: euler-gs-01
+    question: >
+      Selon la source « Mathématiques Appliquées à l'IA — Notes de cours »,
+      quelle est la dérivée de x^2 ?
+    language: fr
+    difficulty: easy
+    concept_ids: [euler.concept.derivative]
+    tags: [derivative, power-rule]
+    reference_answer: >
+      La dérivée de x^2 est 2x.
+    key_points:
+      - id: K1
+        text: The derivative of x^2 is 2x.
+        any_of:
+          - "dérivée de x^2 est 2x"
+          - "derivee de x^2 est 2x"
+          - "derivative of x^2 is 2x"
+          - "2x"
+    citations:
+      - source_title: "Mathématiques Appliquées à l'IA — Notes de cours"
+        page: 1
+        quote: "La dérivée de x^2 est 2x."
+
+  - id: euler-gs-02
+    question: >
+      Que mesure la dérivée d'une fonction selon les notes de cours EULER ?
+    language: fr
+    difficulty: easy
+    concept_ids: [euler.concept.derivative]
+    tags: [derivative, rate-of-change]
+    reference_answer: >
+      La dérivée mesure le taux de variation instantané d'une fonction.
+    key_points:
+      - id: K1
+        text: The derivative measures the instantaneous rate of change of a function.
+        any_of:
+          - "taux de variation instantané"
+          - "taux de variation instantane"
+          - "instantaneous rate of change"
+          - "rate of change"
+    citations:
+      - source_title: "Mathématiques Appliquées à l'IA — Notes de cours"
+        page: 1
+        quote: "La dérivée mesure le taux de variation instantané d'une fonction."
+
+  - id: euler-gs-03
+    question: >
+      According to the EULER course notes, write the chain rule for the
+      derivative of f(g(x)).
+    language: en
+    difficulty: medium
+    concept_ids: [euler.concept.chain-rule]
+    tags: [derivative, chain-rule]
+    reference_answer: >
+      The chain rule is d/dx f(g(x)) = f'(g(x)) g'(x).
+    key_points:
+      - id: K1
+        text: The chain rule multiplies the outer derivative by the inner derivative.
+        any_of:
+          - "f'(g(x)) g'(x)"
+          - "f'(g(x)) * g'(x)"
+          - "f prime of g of x times g prime of x"
+          - "outer derivative"
+    citations:
+      - source_title: "Mathématiques Appliquées à l'IA — Notes de cours"
+        page: 1
+        quote: "La règle de la chaîne s'écrit d/dx f(g(x)) = f'(g(x)) g'(x)."
+
+  - id: euler-gs-04
+    question: >
+      Pour f(x, y) = x^2 + y^2, quel est le gradient, et que rassemble un
+      gradient en général ?
+    language: fr
+    difficulty: easy
+    concept_ids: [euler.concept.gradient]
+    tags: [gradient, partial-derivative]
+    reference_answer: >
+      Le gradient rassemble les dérivées partielles d'une fonction de plusieurs
+      variables. Pour f(x, y) = x^2 + y^2, le gradient est (2x, 2y).
+    key_points:
+      - id: K1
+        text: The gradient collects the partial derivatives of a multivariable function.
+        any_of:
+          - "dérivées partielles"
+          - "derivees partielles"
+          - "partial derivatives"
+      - id: K2
+        text: The gradient of x^2 + y^2 is (2x, 2y).
+        any_of:
+          - "(2x, 2y)"
+          - "2x et 2y"
+          - "2x, 2y"
+    citations:
+      - source_title: "Mathématiques Appliquées à l'IA — Notes de cours"
+        page: 1
+        quote: "Le gradient rassemble les dérivées partielles d'une fonction de plusieurs variables."
+      - source_title: "Mathématiques Appliquées à l'IA — Notes de cours"
+        page: 1
+        quote: "Pour f(x, y) = x^2 + y^2, le gradient est (2x, 2y)."
+
+  - id: euler-gs-05
+    question: >
+      In which direction does gradient descent move, and what update rule does
+      the EULER course give for theta?
+    language: en
+    difficulty: medium
+    concept_ids: [euler.concept.gradient-descent]
+    tags: [gradient-descent, optimization]
+    reference_answer: >
+      Gradient descent moves in the direction opposite to the gradient. The
+      update rule is theta = theta - alpha * gradient.
+    key_points:
+      - id: K1
+        text: Gradient descent moves opposite to the gradient.
+        any_of:
+          - "direction opposée au gradient"
+          - "direction opposee au gradient"
+          - "opposite the gradient"
+          - "opposite direction to the gradient"
+      - id: K2
+        text: The update is theta = theta - alpha * gradient.
+        any_of:
+          - "theta = theta - alpha * gradient"
+          - "theta minus alpha"
+          - "theta - alpha"
+    citations:
+      - source_title: "Mathématiques Appliquées à l'IA — Notes de cours"
+        page: 2
+        quote: "La descente de gradient minimise une fonction en avançant dans la direction opposée au gradient."
+      - source_title: "Mathématiques Appliquées à l'IA — Notes de cours"
+        page: 2
+        quote: "La mise à jour s'écrit theta = theta - alpha * gradient."
+
+  - id: euler-gs-06
+    question: >
+      Dans la formule de mise à jour de la descente de gradient, que représente
+      alpha et comment appelle-t-on ce paramètre ?
+    language: fr
+    difficulty: easy
+    concept_ids: [euler.concept.learning-rate]
+    tags: [gradient-descent, learning-rate]
+    reference_answer: >
+      alpha est le taux d'apprentissage, aussi appelé learning rate. Un taux trop
+      grand fait diverger l'algorithme ; un taux trop petit ralentit la
+      convergence.
+    key_points:
+      - id: K1
+        text: alpha is the learning rate.
+        any_of:
+          - "taux d'apprentissage"
+          - "learning rate"
+      - id: K2
+        text: Too large a rate diverges; too small a rate slows convergence.
+        any_of:
+          - "taux trop grand fait diverger"
+          - "too large"
+          - "diverger"
+          - "diverge"
+          - "ralentit la convergence"
+          - "slows convergence"
+    citations:
+      - source_title: "Mathématiques Appliquées à l'IA — Notes de cours"
+        page: 2
+        quote: "alpha est le taux d'apprentissage, aussi appelé learning rate."
+      - source_title: "Mathématiques Appliquées à l'IA — Notes de cours"
+        page: 2
+        quote: "Un taux trop grand fait diverger l'algorithme ; un taux trop petit ralentit la convergence."
+
+  - id: euler-gs-07
+    question: >
+      On minimise f(theta) = theta^2 par descente de gradient avec alpha = 0.1
+      et theta = 1. Calcule la nouvelle valeur de theta après une mise à jour.
+    language: fr
+    difficulty: hard
+    concept_ids: [euler.concept.gradient-descent]
+    tags: [gradient-descent, calculation]
+    reference_answer: >
+      Le gradient vaut 2 theta, donc 2 pour theta = 1. La mise à jour donne
+      theta = 1 - 0.1 * 2 = 0.8.
+    key_points:
+      - id: K1
+        text: The gradient of theta^2 is 2 theta.
+        any_of:
+          - "gradient vaut 2 theta"
+          - "gradient is 2 theta"
+          - "2 theta"
+      - id: K2
+        text: The new value is 0.8.
+        any_of:
+          - "0.8"
+          - "0,8"
+    citations:
+      - source_title: "Mathématiques Appliquées à l'IA — Notes de cours"
+        page: 2
+        quote: "Pour f(theta) = theta^2, le gradient vaut 2 theta. Avec alpha = 0.1 et theta = 1, la nouvelle valeur est 0.8."
+
+  - id: euler-gs-08
+    question: >
+      Que signifient m et n dans une matrice de taille m x n ?
+    language: fr
+    difficulty: easy
+    concept_ids: [euler.concept.matrix-dimensions]
+    tags: [matrices, dimensions]
+    reference_answer: >
+      Une matrice de taille m x n possède m lignes et n colonnes.
+    key_points:
+      - id: K1
+        text: m is the number of rows.
+        any_of:
+          - "m lignes"
+          - "m rows"
+      - id: K2
+        text: n is the number of columns.
+        any_of:
+          - "n colonnes"
+          - "n columns"
+    citations:
+      - source_title: "Mathématiques Appliquées à l'IA — Notes de cours"
+        page: 3
+        quote: "Une matrice de taille m x n possède m lignes et n colonnes."
+
+  - id: euler-gs-09
+    question: >
+      Is matrix multiplication commutative in general? Explain what the EULER
+      notes say about A B and B A.
+    language: en
+    difficulty: medium
+    concept_ids: [euler.concept.matrix-product]
+    tags: [matrices, product]
+    reference_answer: >
+      No. Matrix multiplication is not commutative in general: A B is different
+      from B A.
+    key_points:
+      - id: K1
+        text: Matrix multiplication is not commutative in general.
+        any_of:
+          - "n'est pas commutatif"
+          - "not commutative"
+          - "non commutative"
+      - id: K2
+        text: A B differs from B A.
+        any_of:
+          - "a b est différent de b a"
+          - "a b est different de b a"
+          - "a b is different from b a"
+          - "ab is not equal to ba"
+          - "a b != b a"
+    citations:
+      - source_title: "Mathématiques Appliquées à l'IA — Notes de cours"
+        page: 3
+        quote: "Le produit matriciel n'est pas commutatif en général : A B est différent de B A."
+
+  - id: euler-gs-10
+    question: >
+      Pour A = [[1, 2], [3, 4]] et x = [1, 0], calcule le produit A x.
+    language: fr
+    difficulty: hard
+    concept_ids: [euler.concept.matrix-product]
+    tags: [matrices, calculation]
+    reference_answer: >
+      A x = [1, 3]. La première ligne donne 1*1 + 2*0 = 1 et la seconde donne
+      3*1 + 4*0 = 3.
+    key_points:
+      - id: K1
+        text: The product is [1, 3].
+        any_of:
+          - "[1, 3]"
+          - "(1, 3)"
+          - "1 et 3"
+          - "1, 3"
+    citations:
+      - source_title: "Mathématiques Appliquées à l'IA — Notes de cours"
+        page: 3
+        quote: "Pour A = [[1, 2], [3, 4]] et x = [1, 0], le produit A x vaut [1, 3]."
+
+  - id: euler-gs-11
+    question: >
+      Que fait la transposée d'une matrice ?
+    language: fr
+    difficulty: easy
+    concept_ids: [euler.concept.transpose]
+    tags: [matrices, transpose]
+    reference_answer: >
+      La transposée échange les lignes et les colonnes.
+    key_points:
+      - id: K1
+        text: The transpose swaps rows and columns.
+        any_of:
+          - "échange les lignes et les colonnes"
+          - "echange les lignes et les colonnes"
+          - "swaps rows and columns"
+          - "exchanges rows and columns"
+    citations:
+      - source_title: "Mathématiques Appliquées à l'IA — Notes de cours"
+        page: 3
+        quote: "La transposée échange les lignes et les colonnes."
+
+  - id: euler-gs-12
+    question: >
+      When is a square matrix invertible according to the EULER notes?
+    language: en
+    difficulty: medium
+    concept_ids: [euler.concept.invertible-matrix]
+    tags: [matrices, determinant]
+    reference_answer: >
+      A square matrix is invertible only if its determinant is non-zero.
+    key_points:
+      - id: K1
+        text: The determinant must be non-zero.
+        any_of:
+          - "déterminant est non nul"
+          - "determinant est non nul"
+          - "determinant is non-zero"
+          - "determinant is nonzero"
+          - "non-zero determinant"
+    citations:
+      - source_title: "Mathématiques Appliquées à l'IA — Notes de cours"
+        page: 3
+        quote: "Une matrice carrée est inversible seulement si son déterminant est non nul."
+
+  - id: euler-gs-13
+    question: >
+      Quelles sont les deux propriétés de base d'une probabilité données dans
+      les notes EULER ?
+    language: fr
+    difficulty: easy
+    concept_ids: [euler.concept.probability]
+    tags: [probability, axioms]
+    reference_answer: >
+      Une probabilité est toujours comprise entre 0 et 1, et la somme des
+      probabilités de tous les résultats possibles vaut 1.
+    key_points:
+      - id: K1
+        text: A probability is between 0 and 1.
+        any_of:
+          - "entre 0 et 1"
+          - "between 0 and 1"
+      - id: K2
+        text: The probabilities of all possible outcomes sum to 1.
+        any_of:
+          - "somme des probabilités"
+          - "somme des probabilites"
+          - "sum of probabilities"
+          - "vaut 1"
+          - "sum to 1"
+    citations:
+      - source_title: "Mathématiques Appliquées à l'IA — Notes de cours"
+        page: 4
+        quote: "Une probabilité est toujours comprise entre 0 et 1."
+      - source_title: "Mathématiques Appliquées à l'IA — Notes de cours"
+        page: 4
+        quote: "La somme des probabilités de tous les résultats possibles vaut 1."
+
+  - id: euler-gs-14
+    question: >
+      Donne la formule de la probabilité conditionnelle P(A | B).
+    language: fr
+    difficulty: medium
+    concept_ids: [euler.concept.conditional-probability]
+    tags: [probability, conditional]
+    reference_answer: >
+      P(A | B) = P(A et B) / P(B).
+    key_points:
+      - id: K1
+        text: Conditional probability is the joint probability divided by P(B).
+        any_of:
+          - "P(A et B) / P(B)"
+          - "p(a et b) / p(b)"
+          - "p(a and b) / p(b)"
+          - "joint probability divided by"
+          - "probabilité de a et b divisée par"
+    citations:
+      - source_title: "Mathématiques Appliquées à l'IA — Notes de cours"
+        page: 4
+        quote: "La probabilité conditionnelle s'écrit P(A | B) = P(A et B) / P(B)."
+
+  - id: euler-gs-15
+    question: >
+      State Bayes' formula as written in the EULER course notes.
+    language: en
+    difficulty: medium
+    concept_ids: [euler.concept.bayes]
+    tags: [probability, bayes]
+    reference_answer: >
+      Bayes' formula is P(A | B) = P(B | A) P(A) / P(B).
+    key_points:
+      - id: K1
+        text: Bayes' formula expresses P(A | B) with P(B | A), P(A), and P(B).
+        any_of:
+          - "P(A | B) = P(B | A) P(A) / P(B)"
+          - "p(a | b) = p(b | a) p(a) / p(b)"
+          - "p(b | a) p(a) / p(b)"
+          - "p(b given a) p(a) divided by p(b)"
+    citations:
+      - source_title: "Mathématiques Appliquées à l'IA — Notes de cours"
+        page: 4
+        quote: "La formule de Bayes s'écrit P(A | B) = P(B | A) P(A) / P(B)."
+
+  - id: euler-gs-16
+    question: >
+      Deux événements A et B sont indépendants dans quel cas ?
+    language: fr
+    difficulty: easy
+    concept_ids: [euler.concept.independence]
+    tags: [probability, independence]
+    reference_answer: >
+      A et B sont indépendants si P(A et B) = P(A) P(B).
+    key_points:
+      - id: K1
+        text: Independence means the joint probability equals the product of the marginals.
+        any_of:
+          - "P(A et B) = P(A) P(B)"
+          - "p(a et b) = p(a) p(b)"
+          - "p(a and b) = p(a) p(b)"
+          - "produit des probabilités"
+          - "product of the probabilities"
+    citations:
+      - source_title: "Mathématiques Appliquées à l'IA — Notes de cours"
+        page: 4
+        quote: "Deux événements A et B sont indépendants si P(A et B) = P(A) P(B)."
+
+  - id: euler-gs-17
+    question: >
+      Pour les valeurs 2, 4 et 6, calcule la moyenne et la variance.
+    language: fr
+    difficulty: medium
+    concept_ids: [euler.concept.mean, euler.concept.variance]
+    tags: [statistics, mean, variance]
+    reference_answer: >
+      La moyenne vaut 4 et la variance vaut 8/3.
+    key_points:
+      - id: K1
+        text: The mean is 4.
+        any_of:
+          - "moyenne vaut 4"
+          - "mean is 4"
+          - "moyenne est 4"
+      - id: K2
+        text: The variance is 8/3.
+        any_of:
+          - "variance vaut 8/3"
+          - "variance is 8/3"
+          - "variance est 8/3"
+          - "8/3"
+    citations:
+      - source_title: "Mathématiques Appliquées à l'IA — Notes de cours"
+        page: 5
+        quote: "Pour les valeurs 2, 4 et 6, la moyenne vaut 4 et la variance vaut 8/3."
+
+  - id: euler-gs-18
+    question: >
+      What is the relationship between variance and standard deviation in the
+      EULER notes?
+    language: en
+    difficulty: medium
+    concept_ids: [euler.concept.standard-deviation]
+    tags: [statistics, standard-deviation]
+    reference_answer: >
+      Standard deviation is the square root of the variance.
+    key_points:
+      - id: K1
+        text: Standard deviation is the square root of the variance.
+        any_of:
+          - "racine carrée de la variance"
+          - "racine carree de la variance"
+          - "square root of the variance"
+    citations:
+      - source_title: "Mathématiques Appliquées à l'IA — Notes de cours"
+        page: 5
+        quote: "L'écart-type est la racine carrée de la variance."
+
+  - id: euler-gs-19
+    question: >
+      Dans une loi normale, quelle proportion des valeurs se trouve à un
+      écart-type de la moyenne ?
+    language: fr
+    difficulty: easy
+    concept_ids: [euler.concept.normal-distribution]
+    tags: [statistics, normal-distribution]
+    reference_answer: >
+      Environ 68 pour cent des valeurs sont à un écart-type de la moyenne.
+    key_points:
+      - id: K1
+        text: About 68 percent of values lie within one standard deviation.
+        any_of:
+          - "68 pour cent"
+          - "68 percent"
+          - "68%"
+          - "environ 68"
+          - "about 68"
+    citations:
+      - source_title: "Mathématiques Appliquées à l'IA — Notes de cours"
+        page: 5
+        quote: "Dans une loi normale, environ 68 pour cent des valeurs sont à un écart-type de la moyenne."
+
+  - id: euler-gs-20
+    question: >
+      What does overfitting look like, and what does L2 regularization add to
+      the regression objective?
+    language: en
+    difficulty: hard
+    concept_ids: [euler.concept.overfitting, euler.concept.regularization]
+    tags: [regression, overfitting, regularization]
+    reference_answer: >
+      Overfitting gives low training error but high test error. L2
+      regularization, or ridge, adds a penalty on the size of the coefficients.
+    key_points:
+      - id: K1
+        text: Overfitting has low training error and high test error.
+        any_of:
+          - "erreur faible sur l'entraînement"
+          - "erreur faible sur l'entrainement"
+          - "low training error"
+          - "high test error"
+          - "élevée sur le test"
+          - "elevee sur le test"
+      - id: K2
+        text: L2 regularization penalizes coefficient size.
+        any_of:
+          - "pénalité sur la taille des coefficients"
+          - "penalite sur la taille des coefficients"
+          - "penalty on the size of the coefficients"
+          - "penalty on coefficient size"
+    citations:
+      - source_title: "Mathématiques Appliquées à l'IA — Notes de cours"
+        page: 6
+        quote: "Le surapprentissage donne une erreur faible sur l'entraînement mais élevée sur le test."
+      - source_title: "Mathématiques Appliquées à l'IA — Notes de cours"
+        page: 6
+        quote: "La régularisation L2, ou ridge, ajoute une pénalité sur la taille des coefficients."

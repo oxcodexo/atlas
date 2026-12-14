@@ -552,7 +552,9 @@ The `/system` health page checks gateway reachability and the 9Router
 defines the `ninerouter` provider and seven isolated agents: ATLAS plus ADA,
 EULER, TURING, CODD, SHANNON, and BERNERS. OpenClaw state, including each
 agent's session database, lives in the `openclaw-state` volume. The prompt
-sources are versioned under `docker/openclaw/workspace-<id>`.
+sources are versioned under `docker/openclaw/workspace-<id>`. The
+[replication checklist](replication.md) records every course-specific setting
+and the EULER verification.
 
 The gateway entrypoint (`docker/openclaw/gateway-entrypoint.sh`) copies those
 prompts into the state volume and, for each agent, writes a workspace-scoped
@@ -659,22 +661,27 @@ Common tutor failures:
 | Wrong reply language | A clear latest message always wins. For a formula or other language-neutral message, check the account language in study settings and confirm the agent called its own `user_profile`. |
 | Control UI cannot connect | Paste `OPENCLAW_GATEWAY_TOKEN`. Loopback origins are always allowlisted; remote access requires `ATLAS_TAILSCALE_CONTROL_UI_ORIGIN=https://<host>:8443`. |
 
-### ADA golden-set evaluation
+### Golden-set evaluation
 
-`make golden-set` is a manual, on-demand quality check for the ADA tutor. It is
+`make golden-set` is a manual, on-demand quality check for a course tutor. It is
 not part of CI and has no pass/fail threshold: provider answers vary between
 runs, so the harness records evidence for a human comparison after a model or
-prompt change.
+prompt change. The target defaults to ADA; pass `COURSE=<code>` for another
+course.
 
 The twenty questions, reference answers, citations, difficulty labels, key
-points, and concept IDs live in `evals/ada/golden-set.yaml`. The starter set is
+points, and concept IDs live in `evals/<course>/golden-set.yaml`. The ADA set is
 grounded in the ingested ADA sources `Python Bases et boucles` and
-`TP2 Python Fonctions Modules`.
+`TP2 Python Fonctions Modules`. The EULER starter set is grounded in the
+synthetic source `Mathématiques Appliquées à l'IA — Notes de cours`, committed at
+`evals/euler/sources/mathematiques-appliquees-ia.pdf`. See the
+[replication checklist](replication.md) for adding a course set.
 
 Validate the set against the live stack without calling a model:
 
 ```bash
-make golden-set-check
+make golden-set-check                 # ADA
+make golden-set-check COURSE=euler    # EULER
 ```
 
 The check resolves each citation by source title, reads the page through the
@@ -687,49 +694,56 @@ Run the full set:
 
 ```bash
 make golden-set
+make golden-set COURSE=euler
 ```
 
 Each question goes through the same Gateway path as the Control UI
-(`openclaw/ada`), with a per-question user key so answers cannot leak state into
-the next question. The run saves:
+(`openclaw/<course>`), with a per-question user key so answers cannot leak
+state into the next question. The run saves:
 
-- `evals/ada/runs/<run_id>.json` — machine-readable answers, citations, scores,
-  tools, latency, metadata, and failures.
-- `evals/ada/runs/<run_id>.md` — human-readable report.
+- `evals/<course>/runs/<run_id>.json` — machine-readable answers, citations,
+  scores, tools, latency, metadata, and failures.
+- `evals/<course>/runs/<run_id>.md` — human-readable report.
 
 Generated runs are gitignored; keep them locally as comparison baselines.
 
 The report shows answer accuracy (all key points matched), mean key-point
 coverage, source-page citation validity, the reference-citation hit rate, tool
 use from the study `audit_log`, gateway errors, failures, and latency
-mean/p50/p95. Saved metadata pins the golden-set version and SHA-256, Gateway
-selector and provider model, the combined ADA prompt-bundle SHA-256
+mean/p50/p95. Saved metadata pins the course, golden-set version and SHA-256,
+Gateway selector and provider model, the course's combined prompt-bundle SHA-256
 (`AGENTS.md`, `SOUL.md`, and `IDENTITY.md`, in load order), gateway-config
 SHA-256, harness version, Git commit, and the per-question model reported by the
 gateway session audit.
 
 Tool calls come from the study `audit_log`, whose rows do not carry the
 per-question Gateway session key; the harness assigns them by question time
-window. Run the harness while nobody else is using the ADA tutor so concurrent
-calls cannot be attributed to the wrong question.
+window. Run the harness while nobody else is using that course's tutor so
+concurrent calls cannot be attributed to the wrong question.
 
 Compare saved runs:
 
 ```bash
-uv run python scripts/evaluate_ada_golden_set.py compare \
+uv run python scripts/evaluate_golden_set.py compare \
   evals/ada/runs/<older>.json evals/ada/runs/<newer>.json
 ```
 
 Re-render one run's Markdown, for example after editing the report renderer:
 
 ```bash
-uv run python scripts/evaluate_ada_golden_set.py report \
+uv run python scripts/evaluate_golden_set.py report \
   evals/ada/runs/<run_id>.json --write
 ```
 
+The former `scripts/evaluate_ada_golden_set.py` path remains as a compatibility
+wrapper that defaults to ADA. `--course` selects the golden set, prompt
+workspace, model environment variable (`OPENCLAW_<COURSE>_MODEL`), audit actor,
+Gateway selector, and runs directory; `--golden-set` overrides the YAML path.
+
 Useful options:
 
-- `--only ada-gs-01 --only ada-gs-14` runs a subset.
+- `--only ada-gs-01 --only ada-gs-14` runs a subset (use the course's own
+  question IDs for EULER and other courses).
 - `--difficulty hard` runs one difficulty band.
 - `--no-audit` skips the study audit and gateway-session lookups, leaving tool
   use empty.
@@ -751,12 +765,12 @@ Review and revise labels by editing the YAML directly:
 - `citations[]` is the reference evidence. `source_title` must uniquely match a
   live source, `page` must exist, and `quote` must occur on that page.
 - `difficulty`, `concept_ids`, and `tags` are labels for slicing and review;
-  `concept_ids` must be valid `ada.concept.<slug>` page IDs, with hyphens rather
-  than underscores in the slug.
+  `concept_ids` must be valid `<course>.concept.<slug>` page IDs, with hyphens
+  rather than underscores in the slug.
 
-After editing, bump `version` and `updated_at`, run `make golden-set-check`, then
-commit the YAML. A version bump changes the metadata of later runs, so a
-comparison makes the reference change visible.
+After editing, bump `version` and `updated_at`, run `make golden-set-check
+COURSE=<course>`, then commit the YAML. A version bump changes the metadata of
+later runs, so a comparison makes the reference change visible.
 
 ## Model doctor
 

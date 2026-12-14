@@ -20,7 +20,9 @@ from atlas.golden_set import (
 )
 from atlas.wiki import PAGE_ID_RE
 
-GOLDEN_SET_PATH = Path(__file__).resolve().parents[1] / "evals" / "ada" / "golden-set.yaml"
+REPO_ROOT = Path(__file__).resolve().parents[1]
+GOLDEN_SET_PATH = REPO_ROOT / "evals" / "ada" / "golden-set.yaml"
+EULER_GOLDEN_SET_PATH = REPO_ROOT / "evals" / "euler" / "golden-set.yaml"
 SOURCE_ID = "7e27a6ba-8adf-4fc9-a9b6-86966d86484e"
 RESTRICTED_ID = "f23473f4-4991-4811-b0d6-751ca37c40de"
 ARCHIVED_ID = "b6a0d7d8-2f4d-4f1e-9a5a-3f6b7c8d9e0f"
@@ -117,6 +119,72 @@ def test_repository_golden_set_has_twenty_complete_ada_questions() -> None:
         assert all(citation.source_title.strip() for citation in question.citations)
         assert all(citation.page >= 1 for citation in question.citations)
         assert all(citation.quote.strip() for citation in question.citations)
+
+
+def test_repository_euler_golden_set_has_twenty_complete_questions() -> None:
+    golden = load_golden_set(EULER_GOLDEN_SET_PATH)
+
+    assert golden.course == "euler"
+    assert golden.version >= 1
+    assert len(golden.questions) == 20
+    assert len({question.id for question in golden.questions}) == 20
+    assert {question.difficulty for question in golden.questions} == {"easy", "medium", "hard"}
+    for question in golden.questions:
+        assert question.id.startswith("euler-gs-")
+        assert question.question.strip()
+        assert question.reference_answer.strip()
+        assert question.key_points
+        assert question.citations
+        assert question.concept_ids
+        assert all(
+            concept.startswith("euler.concept.") and PAGE_ID_RE.fullmatch(concept)
+            for concept in question.concept_ids
+        )
+        assert all(citation.source_title.strip() for citation in question.citations)
+        assert all(citation.page >= 1 for citation in question.citations)
+        assert all(citation.quote.strip() for citation in question.citations)
+
+
+def test_parse_golden_set_accepts_euler_concepts() -> None:
+    golden = parse_golden_set(
+        golden_data(
+            course="euler",
+            questions=[
+                question_data(
+                    id="euler-gs-01",
+                    concept_ids=["euler.concept.matrices"],
+                )
+            ],
+        ),
+        expected_questions=1,
+    )
+
+    assert golden.course == "euler"
+    assert golden.questions[0].concept_ids == ("euler.concept.matrices",)
+
+
+def test_parse_golden_set_rejects_concepts_from_another_course() -> None:
+    data = golden_data(
+        course="euler",
+        questions=[question_data(concept_ids=["ada.concept.variables"])],
+    )
+
+    with pytest.raises(GoldenSetError) as info:
+        parse_golden_set(data, expected_questions=1)
+
+    assert "must be an 'euler.concept.<slug>' page ID" in "\n".join(info.value.errors)
+
+
+def test_parse_golden_set_rejects_an_unknown_course() -> None:
+    data = golden_data(
+        course="new",
+        questions=[question_data(concept_ids=["new.concept.variables"])],
+    )
+
+    with pytest.raises(GoldenSetError) as info:
+        parse_golden_set(data, expected_questions=1)
+
+    assert "course must be one of" in "\n".join(info.value.errors)
 
 
 def test_parse_golden_set_reports_duplicate_ids_and_missing_fields() -> None:

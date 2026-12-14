@@ -1,8 +1,8 @@
 """Golden-set data, citation checks, and answer scoring.
 
 The module deliberately has no network, database, or model dependencies. The
-manual runner in ``scripts/evaluate_ada_golden_set.py`` supplies the live
-gateway, study API, and audit log, while tests exercise this contract offline.
+manual runner in ``scripts/evaluate_golden_set.py`` supplies the live gateway,
+study API, and audit log, while tests exercise this contract offline.
 """
 
 from __future__ import annotations
@@ -19,11 +19,11 @@ from urllib.parse import parse_qs, urlparse
 
 import yaml
 
+from atlas.scopes import COURSE_CODES
 from atlas.sensitivity import COURSE_SENSITIVITY, may_leave_machine
 from atlas.wiki import PAGE_ID_RE
 
 GOLDEN_SET_SCHEMA = "atlas/golden-set/v1"
-GOLDEN_SET_COURSE = "ada"
 DIFFICULTIES = ("easy", "medium", "hard")
 LANGUAGES = ("en", "fr")
 DEFAULT_QUESTION_COUNT = 20
@@ -124,8 +124,13 @@ def parse_golden_set(
         errors.append(f"schema must be {GOLDEN_SET_SCHEMA}")
 
     course = _text(root.get("course"))
-    if course != GOLDEN_SET_COURSE:
-        errors.append(f"course must be {GOLDEN_SET_COURSE!r}")
+    valid_course: str | None = None
+    if course is None:
+        errors.append("course must be a non-empty string")
+    elif course not in COURSE_CODES:
+        errors.append(f"course must be one of {', '.join(COURSE_CODES)}")
+    else:
+        valid_course = course
 
     version = root.get("version")
     if not isinstance(version, int) or isinstance(version, bool) or version < 1:
@@ -150,7 +155,7 @@ def parse_golden_set(
     else:
         _reject_duplicate_question_ids(raw_questions, errors)
         for index, raw_question in enumerate(raw_questions):
-            question = _parse_question(raw_question, index, errors)
+            question = _parse_question(raw_question, index, valid_course, errors)
             if question is not None:
                 questions.append(question)
 
@@ -162,7 +167,7 @@ def parse_golden_set(
 
     return GoldenSet(
         schema=GOLDEN_SET_SCHEMA,
-        course=GOLDEN_SET_COURSE,
+        course=valid_course or "",
         version=version,
         updated_at=updated_at,
         questions=tuple(questions),
@@ -185,7 +190,12 @@ def _reject_duplicate_question_ids(raw_questions: list[Any], errors: list[str]) 
             seen.add(question_id)
 
 
-def _parse_question(raw: object, index: int, errors: list[str]) -> GoldenQuestion | None:
+def _parse_question(
+    raw: object,
+    index: int,
+    course: str | None,
+    errors: list[str],
+) -> GoldenQuestion | None:
     context = f"questions[{index}]"
     if not isinstance(raw, dict):
         errors.append(f"{context} must be a mapping")
@@ -206,12 +216,14 @@ def _parse_question(raw: object, index: int, errors: list[str]) -> GoldenQuestio
     concept_ids = _string_list(body.get("concept_ids"), f"{context}.concept_ids", errors)
     if not concept_ids:
         errors.append(f"{context}.concept_ids must contain at least one concept")
-    for concept_id in concept_ids:
-        if not concept_id.startswith("ada.concept.") or PAGE_ID_RE.fullmatch(concept_id) is None:
-            errors.append(
-                f"{context}.concept_ids entry {concept_id!r} must be an "
-                "'ada.concept.<slug>' page ID"
-            )
+    if course is not None:
+        prefix = f"{course}.concept."
+        for concept_id in concept_ids:
+            if not concept_id.startswith(prefix) or PAGE_ID_RE.fullmatch(concept_id) is None:
+                errors.append(
+                    f"{context}.concept_ids entry {concept_id!r} must be an "
+                    f"'{prefix}<slug>' page ID"
+                )
 
     tags = _string_list(body.get("tags"), f"{context}.tags", errors, allow_missing=True)
 
