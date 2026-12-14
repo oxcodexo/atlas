@@ -159,14 +159,14 @@ only. It never enables Funnel and opens no public port.
 ./scripts/tailscale-serve.sh enable
 ```
 
-The script serves:
+The script writes these values to `.env`, recreates `gateway` and `study`
+(reusing the Compose files that created the running stack, so a `make dev`
+stack keeps its overlay), and then serves:
 
 | Tailnet URL | Loopback target |
 |---|---|
 | `https://<host>.<tailnet>.ts.net/` | `http://127.0.0.1:8000` |
 | `https://<host>.<tailnet>.ts.net:8443/` | `http://127.0.0.1:18789` |
-
-It then writes these values to `.env` and recreates `gateway` and `study`:
 
 ```text
 ATLAS_PUBLIC_BASE_URL=https://<host>.<tailnet>.ts.net
@@ -177,10 +177,12 @@ ATLAS_TAILSCALE_CONTROL_UI_ORIGIN=https://<host>.<tailnet>.ts.net:8443
 `ATLAS_PUBLIC_BASE_URL` makes citation links point at the tailnet origin.
 `ATLAS_COOKIE_SECURE=auto` marks the session and CSRF cookies `Secure` when the
 request arrives over HTTPS; direct loopback HTTP keeps non-Secure cookies.
-Uvicorn trusts forwarded headers from the loopback-published port, so
-Tailscale's `X-Forwarded-Proto: https` produces the HTTPS scheme. The gateway
-adds the tailnet Control UI origin to `controlUi.allowedOrigins` through
-`ATLAS_TAILSCALE_CONTROL_UI_ORIGIN`.
+Uvicorn trusts forwarded headers only from loopback and private Docker
+networks. Tailscale Serve reaches the loopback-published port through the
+Docker bridge and overwrites `X-Forwarded-For` with the real tailnet peer, so
+`X-Forwarded-Proto: https` produces the HTTPS scheme and login rate limits key
+on the tailnet client. The gateway adds the tailnet Control UI origin to
+`controlUi.allowedOrigins`; the loopback origins stay allowlisted.
 
 The dashboard's Control UI link follows the browser host: loopback opens
 `http://127.0.0.1:18789` or `http://localhost:18789`, while an HTTPS tailnet
@@ -217,10 +219,11 @@ the Docker host:
 ./scripts/tailscale-serve.sh disable
 ```
 
-The script removes only the two ATLAS Serve routes, restores
-`ATLAS_PUBLIC_BASE_URL=http://127.0.0.1:8000` and the loopback Control UI
-origin in `.env`, and recreates `gateway` and `study`. The default local
-workflow is unchanged.
+The script removes only the two ATLAS Serve routes and verifies they are gone
+before restoring `ATLAS_PUBLIC_BASE_URL=http://127.0.0.1:8000` and the loopback
+Control UI origin in `.env`. It then recreates `gateway` and `study`. If a
+route remains, it exits nonzero and leaves the remote settings in place so the
+failure is visible. The default local workflow is unchanged.
 
 Use `tailscale serve reset` only as an emergency escape hatch: it removes every
 Serve mount on the host, not just ATLAS. After a reset, run
@@ -235,15 +238,16 @@ tailscale serve status
 tailscale funnel status
 docker compose port study 8000
 docker compose port gateway 18789
+docker compose port router 20128
 ```
 
 The audit must show:
 
 - `tailscale serve status` routes marked `(tailnet only)`, never `(Funnel on)`.
 - `tailscale funnel status` with no public Funnel route.
-- `docker compose port` output beginning with `127.0.0.1:`. If either mapping
-  starts with `0.0.0.0` or a LAN address, stop and restore the loopback
-  mapping before continuing.
+- All three `docker compose port` outputs beginning with `127.0.0.1:`. If any
+  mapping starts with `0.0.0.0` or a LAN address, stop and restore the loopback
+  mapping before continuing. `status` exits nonzero for a non-loopback mapping.
 - `.env` with the tailnet `ATLAS_PUBLIC_BASE_URL`, `ATLAS_COOKIE_SECURE=auto`,
   and the tailnet `ATLAS_TAILSCALE_CONTROL_UI_ORIGIN`.
 
@@ -257,7 +261,7 @@ still requires its own login. Remote access adds no bypass around either.
 |---|---|
 | `tailscale serve` says HTTPS is disabled | Enable HTTPS certificates for the tailnet in the admin console, then retry. |
 | Study login loops back to the login page | Confirm the stack was recreated after the `.env` change and that `ATLAS_COOKIE_SECURE` is `auto` or `true`. Inspect the `Set-Cookie` header and the request scheme. |
-| Control UI says the origin is not allowed | Confirm `ATLAS_TAILSCALE_CONTROL_UI_ORIGIN` is the full `https://<host>:8443` origin, recreate `gateway`, and reload the tab. |
+| Control UI says the origin is not allowed | Loopback origins are always allowlisted. For remote access, `ATLAS_TAILSCALE_CONTROL_UI_ORIGIN` must be the full `https://<host>:8443` origin; recreate `gateway` and reload the tab. |
 | Serve port already in use | Another Serve route owns HTTPS 443 or 8443. Merge or stop it first; `disable` only removes the ATLAS mounts. |
 | Certificate warning | Confirm the tailnet HTTPS certificates are issued and the device is on the tailnet. Never switch to Funnel to work around a certificate problem. |
 
@@ -653,7 +657,7 @@ Common tutor failures:
 | ATLAS answers a course question itself | The first tool call must be `sessions_spawn`; use a stronger `OPENCLAW_ATLAS_MODEL` (the default `atlas-reasoning` is recommended), then recreate the gateway. |
 | `Cross-scope write blocked` | The agent tried to write through another scope's prefix. ATLAS writes only `atlas-atlas__*`; each tutor writes only its own course. |
 | Wrong reply language | A clear latest message always wins. For a formula or other language-neutral message, check the account language in study settings and confirm the agent called its own `user_profile`. |
-| Control UI cannot connect | Paste `OPENCLAW_GATEWAY_TOKEN`; the allowed origins are `http://127.0.0.1:18789` and `http://localhost:18789`. |
+| Control UI cannot connect | Paste `OPENCLAW_GATEWAY_TOKEN`. Loopback origins are always allowlisted; remote access requires `ATLAS_TAILSCALE_CONTROL_UI_ORIGIN=https://<host>:8443`. |
 
 ### ADA golden-set evaluation
 

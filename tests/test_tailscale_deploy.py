@@ -40,22 +40,24 @@ def test_compose_publishes_only_loopback_host_ports() -> None:
     assert "127.0.0.1:20128:20128" in published
 
 
-def test_study_trusts_forwarded_headers_behind_the_loopback_boundary() -> None:
+def test_study_trusts_forwarded_headers_only_from_private_proxies() -> None:
     study = compose()["services"]["study"]
     environment = study["environment"]
 
-    assert environment["FORWARDED_ALLOW_IPS"] == "*"
+    assert environment["FORWARDED_ALLOW_IPS"] == (
+        "${FORWARDED_ALLOW_IPS:-127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7}"
+    )
     assert environment["ATLAS_COOKIE_SECURE"] == "${ATLAS_COOKIE_SECURE:-auto}"
 
     dockerfile = DOCKERFILE_PATH.read_text(encoding="utf-8")
     assert "--proxy-headers" in dockerfile
-    assert '"--forwarded-allow-ips", "*"' in dockerfile
+    assert "--forwarded-allow-ips" not in dockerfile
 
     dev_command = yaml.safe_load(COMPOSE_DEV_PATH.read_text(encoding="utf-8"))["services"]["study"][
         "command"
     ]
     assert "--proxy-headers" in dev_command
-    assert dev_command[dev_command.index("--forwarded-allow-ips") + 1] == "*"
+    assert "--forwarded-allow-ips" not in dev_command
 
 
 def test_tailscale_script_is_shell_valid_and_serve_only() -> None:
@@ -79,7 +81,11 @@ def test_tailscale_script_is_shell_valid_and_serve_only() -> None:
         "ATLAS_TAILSCALE_CONTROL_UI_ORIGIN",
     ):
         assert key in script
-    assert "docker compose up -d --force-recreate gateway study" in script
+    assert "docker compose" in script
+    assert "up -d --force-recreate --no-build gateway study" in script
+    assert "com.docker.compose.project.config_files" in script
+    assert "router:20128" in script
+    assert "an ATLAS Serve route is still configured" in script
 
 
 def test_operations_docs_cover_enable_disable_audit_and_remote_checklist() -> None:
@@ -94,6 +100,7 @@ def test_operations_docs_cover_enable_disable_audit_and_remote_checklist() -> No
         "tailscale funnel status",
         "docker compose port study 8000",
         "docker compose port gateway 18789",
+        "docker compose port router 20128",
     ):
         assert command in docs
 

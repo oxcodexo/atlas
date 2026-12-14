@@ -85,8 +85,10 @@ UI from another device on your tailnet, with no public port:
 The script serves `https://<host>.<tailnet>.ts.net/` for the study app and
 `https://<host>.<tailnet>.ts.net:8443/` for the Control UI, points citation
 links at the tailnet origin, marks cookies `Secure` on HTTPS, and adds the
-tailnet Control UI origin to the gateway allowlist. It recreates `gateway` and
-`study`; the local `http://127.0.0.1:8000` workflow keeps working.
+tailnet Control UI origin to the gateway allowlist without removing the
+loopback origins. It reuses the running stack's Compose files (so `make dev`
+keeps its overlay) and recreates `gateway` and `study`; the local
+`http://127.0.0.1:8000` workflow keeps working.
 
 Verify from a second tailnet device: login and the Secure session cookie, source
 viewing and citation deep links, the wiki, a quiz attempt, and a Control UI chat

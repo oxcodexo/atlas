@@ -20,8 +20,6 @@ services:
         "--reload-dir",
         "/app/src",
         "--proxy-headers",
-        "--forwarded-allow-ips",
-        "*",
       ]
     environment:
       PYTHONPATH: /app/src

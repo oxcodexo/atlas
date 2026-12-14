@@ -67,10 +67,11 @@ services:
       ATLAS_ENVIRONMENT: local
       ATLAS_PUBLIC_BASE_URL: ${ATLAS_PUBLIC_BASE_URL:-http://127.0.0.1:8000}
       ATLAS_COOKIE_SECURE: ${ATLAS_COOKIE_SECURE:-auto}
-      # The study port is published on 127.0.0.1 only. Trust forwarded headers
-      # from the local Tailscale Serve proxy and Compose peers so HTTPS scheme
-      # and client IP reach the app. Never publish a non-loopback port.
-      FORWARDED_ALLOW_IPS: "*"
+      # Only the loopback host port is published. Uvicorn accepts forwarded
+      # headers only from loopback and private Docker networks, which covers
+      # the Tailscale Serve hop through the Docker bridge and Compose peers.
+      # Serve overwrites X-Forwarded-For with the real tailnet peer.
+      FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7}
       ATLAS_SECRET_KEY_FILE: /run/secrets/secret_key
       ATLAS_ADMIN_USERNAME: ${ATLAS_ADMIN_USERNAME:-student}
       ATLAS_ADMIN_PASSWORD_FILE: /run/secrets/admin_password

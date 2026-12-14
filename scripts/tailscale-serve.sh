@@ -16,6 +16,7 @@ CONTROL_UI_TARGET="http://127.0.0.1:18789"
 LOOPBACK_BASE_URL="http://127.0.0.1:8000"
 LOOPBACK_CONTROL_UI_ORIGIN="http://127.0.0.1:18789"
 ENV_FILE="$ROOT/.env"
+COMPOSE=(docker compose)
 
 usage() {
   cat <<'EOF'
@@ -40,9 +41,11 @@ Prerequisites:
   The operator can run Docker Compose. Run `make init` first if `.env` and
   secrets do not exist yet.
 
-The script owns the root mounts on HTTPS ports 443 and 8443. Do not point
-other Serve routes at those mounts; merge or stop them first. Use `disable`
-rather than `tailscale serve reset` so only the ATLAS routes are removed.
+The script reuses the Compose files of the running stack, so `make dev` keeps
+its bind mounts and reload command. It owns the root mounts on HTTPS ports 443
+and 8443. Do not point other Serve routes at those mounts; merge or stop them
+first. Use `disable` rather than `tailscale serve reset` so only the ATLAS
+routes are removed.
 EOF
 }
 
@@ -62,6 +65,31 @@ require_env_file() {
     echo "Creating .env and local secrets..."
     ./scripts/init-secrets.sh
   fi
+}
+
+detect_compose() {
+  # Reuse the exact file set that created the running stack. A `make dev`
+  # stack must keep compose.dev.yaml or recreation drops its bind mounts and
+  # reload command.
+  local container files file
+  container="$("${COMPOSE[@]}" ps -aq study 2>/dev/null | head -n 1 || true)"
+  if [[ -z "$container" ]]; then
+    container="$("${COMPOSE[@]}" ps -aq gateway 2>/dev/null | head -n 1 || true)"
+  fi
+  [[ -n "$container" ]] || return 0
+
+  files="$(docker inspect "$container" \
+    --format '{{ index .Config.Labels "com.docker.compose.project.config_files" }}' \
+    2>/dev/null || true)"
+  if [[ -z "$files" || "$files" == "<no value>" ]]; then
+    return 0
+  fi
+
+  COMPOSE=(docker compose)
+  IFS=',' read -r -a compose_files <<<"$files"
+  for file in "${compose_files[@]}"; do
+    COMPOSE+=(-f "$file")
+  done
 }
 
 tailnet_hostname() {
@@ -99,21 +127,33 @@ write_env() {
   fi
 }
 
+write_remote_env() {
+  local study_origin="$1"
+  local control_ui_origin="$2"
+  write_env ATLAS_PUBLIC_BASE_URL "$study_origin"
+  write_env ATLAS_COOKIE_SECURE "auto"
+  write_env ATLAS_TAILSCALE_CONTROL_UI_ORIGIN "$control_ui_origin"
+}
+
 recreate_services() {
-  docker compose up -d --force-recreate gateway study
+  "${COMPOSE[@]}" up -d --force-recreate --no-build gateway study
 }
 
 require_loopback_ports() {
   local spec service port mapping
-  for spec in "study:8000" "gateway:18789"; do
+  for spec in "study:8000" "gateway:18789" "router:20128"; do
     service="${spec%%:*}"
     port="${spec##*:}"
-    mapping="$(docker compose port "$service" "$port" 2>/dev/null || true)"
-    if [[ -n "$mapping" && "$mapping" != 127.0.0.1:* ]]; then
-      echo "Refusing to expose ${service}: its host port maps to '${mapping}'." >&2
-      echo "Restore the 127.0.0.1 mapping in compose.yaml first." >&2
-      exit 1
-    fi
+    mapping="$("${COMPOSE[@]}" port "$service" "$port" 2>/dev/null || true)"
+    [[ -n "$mapping" ]] || continue
+    case "$mapping" in
+      127.0.0.1:* | "[::1]:"*) ;;
+      *)
+        echo "Refusing to expose ${service}: its host port maps to '${mapping}'." >&2
+        echo "Restore the 127.0.0.1 mapping in compose.yaml first." >&2
+        exit 1
+        ;;
+    esac
   done
 }
 
@@ -122,30 +162,36 @@ enable() {
   require_env_file
   require_loopback_ports
 
-  local hostname study_origin control_ui_origin
+  local hostname study_origin control_ui_origin serve_status funnel_status
   hostname="$(tailnet_hostname)"
   study_origin="https://${hostname}"
   control_ui_origin="https://${hostname}:${CONTROL_UI_HTTPS_PORT}"
 
+  serve_status="$(tailscale serve status 2>/dev/null || true)"
   echo "Current Serve configuration:"
-  tailscale serve status || true
-  if tailscale serve status 2>/dev/null | grep -q "(Funnel on)"; then
+  if [[ -n "$serve_status" ]]; then
+    printf '%s\n' "$serve_status"
+  else
+    echo "No Serve configuration."
+  fi
+  funnel_status="$(tailscale funnel status 2>/dev/null || true)"
+  if grep -q "(Funnel on)" <<<"${serve_status}${funnel_status}"; then
     echo "Funnel is already enabled on this node." >&2
     echo "Disable Funnel first; this deployment is tailnet-only." >&2
     exit 1
   fi
 
+  write_remote_env "$study_origin" "$control_ui_origin"
+  echo "Recreating gateway and study with the tailnet origins..."
+  recreate_services
+  # Re-check after recreation: a cold stack has no published port to inspect
+  # until Compose has started the containers.
+  require_loopback_ports
+
   echo "Serving the study app on HTTPS port ${STUDY_HTTPS_PORT}..."
   tailscale serve --bg --yes --https="$STUDY_HTTPS_PORT" "$STUDY_TARGET"
   echo "Serving the Control UI on HTTPS port ${CONTROL_UI_HTTPS_PORT}..."
   tailscale serve --bg --yes --https="$CONTROL_UI_HTTPS_PORT" "$CONTROL_UI_TARGET"
-
-  write_env ATLAS_PUBLIC_BASE_URL "$study_origin"
-  write_env ATLAS_COOKIE_SECURE "auto"
-  write_env ATLAS_TAILSCALE_CONTROL_UI_ORIGIN "$control_ui_origin"
-
-  echo "Recreating gateway and study with the tailnet origins..."
-  recreate_services
 
   cat <<EOF
 
@@ -172,14 +218,25 @@ disable() {
 
   echo "Removing the ATLAS Serve routes..."
   tailscale serve --yes --https="$STUDY_HTTPS_PORT" "$STUDY_TARGET" off \
-    || echo "Study route was not present."
+    || echo "Study route was not present or could not be removed." >&2
   tailscale serve --yes --https="$CONTROL_UI_HTTPS_PORT" "$CONTROL_UI_TARGET" off \
-    || echo "Control UI route was not present."
+    || echo "Control UI route was not present or could not be removed." >&2
 
-  write_env ATLAS_PUBLIC_BASE_URL "$LOOPBACK_BASE_URL"
-  write_env ATLAS_COOKIE_SECURE "auto"
-  write_env ATLAS_TAILSCALE_CONTROL_UI_ORIGIN "$LOOPBACK_CONTROL_UI_ORIGIN"
+  local remaining
+  if ! remaining="$(tailscale serve status 2>/dev/null)"; then
+    echo "FAIL: could not verify the Serve configuration." >&2
+    echo "Remote settings were left unchanged; fix Tailscale and retry." >&2
+    exit 1
+  fi
+  if grep -Fq "127.0.0.1:8000" <<<"$remaining" \
+    || grep -Fq "127.0.0.1:18789" <<<"$remaining"; then
+    echo "FAIL: an ATLAS Serve route is still configured." >&2
+    printf '%s\n' "$remaining" >&2
+    echo "Remote settings were left unchanged; fix the route and retry." >&2
+    exit 1
+  fi
 
+  write_remote_env "$LOOPBACK_BASE_URL" "$LOOPBACK_CONTROL_UI_ORIGIN"
   echo "Restoring loopback-only service settings..."
   recreate_services
 
@@ -192,14 +249,15 @@ Remote access is disabled. The stack is back to its loopback-only defaults.
 
 Remaining Serve configuration (if any):
 EOF
-  tailscale serve status || true
+  printf '%s\n' "$remaining"
 }
 
 status() {
   require_tailscale
 
-  local serve_status hostname
+  local failures=0 serve_status funnel_status hostname spec service port mapping
   serve_status="$(tailscale serve status 2>/dev/null || true)"
+  funnel_status="$(tailscale funnel status 2>/dev/null || true)"
 
   echo "== Tailscale Serve =="
   if [[ -n "$serve_status" ]]; then
@@ -210,20 +268,36 @@ status() {
 
   echo
   echo "== Funnel audit =="
-  if grep -q "(Funnel on)" <<<"$serve_status"; then
+  if grep -q "(Funnel on)" <<<"${serve_status}${funnel_status}"; then
     echo "FAIL: at least one route is public through Funnel." >&2
     echo "Run 'tailscale funnel reset' and re-check." >&2
-    return 1
+    failures=1
+  else
+    echo "OK: no 'Funnel on' route is present."
   fi
-  echo "OK: no 'Funnel on' route is present."
-  tailscale funnel status 2>/dev/null || true
+  if [[ -n "$funnel_status" ]]; then
+    printf '%s\n' "$funnel_status"
+  fi
 
   echo
   echo "== Docker host publications (must be 127.0.0.1) =="
-  echo -n "study:   "
-  docker compose port study 8000 || true
-  echo -n "gateway: "
-  docker compose port gateway 18789 || true
+  for spec in "study:8000" "gateway:18789" "router:20128"; do
+    service="${spec%%:*}"
+    port="${spec##*:}"
+    mapping="$("${COMPOSE[@]}" port "$service" "$port" 2>/dev/null || true)"
+    if [[ -z "$mapping" ]]; then
+      echo "${service}: not running"
+    else
+      echo "${service}: ${mapping}"
+      case "$mapping" in
+        127.0.0.1:* | "[::1]:"*) ;;
+        *)
+          echo "FAIL: ${service} publishes a non-loopback host port." >&2
+          failures=1
+          ;;
+      esac
+    fi
+  done
 
   echo
   echo "== Effective remote settings =="
@@ -241,22 +315,27 @@ status() {
     if ! curl --max-time 5 -fsS "https://${hostname}/health"; then
       echo
       echo "Could not reach https://${hostname}/health" >&2
-      return 1
+      failures=1
     fi
     echo
   else
     echo "Skipped (hostname or curl unavailable)."
   fi
+
+  return "$failures"
 }
 
 case "${1:-}" in
   enable)
+    detect_compose
     enable
     ;;
   disable)
+    detect_compose
     disable
     ;;
   status | audit)
+    detect_compose
     status
     ;;
   -h | --help | help | "")

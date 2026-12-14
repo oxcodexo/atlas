@@ -181,15 +181,14 @@ def test_openclaw_config_is_json_and_only_references_known_env() -> None:
     assert references <= set(EXPECTED_ENV)
 
 
-def test_control_ui_allows_configured_loopback_and_tailnet_origins() -> None:
+def test_control_ui_allows_loopback_and_configured_tailnet_origins() -> None:
     origins = config()["gateway"]["controlUi"]["allowedOrigins"]
 
+    # Loopback stays in the list even when remote access points the env var at
+    # the tailnet origin, so enabling Serve cannot break the host-local UI.
+    assert "http://127.0.0.1:18789" in origins
     assert "http://localhost:18789" in origins
-    # The Compose default resolves this to http://127.0.0.1:18789, so the
-    # loopback UI keeps working. The Tailscale Serve script switches it to the
-    # tailnet HTTPS origin without editing the versioned gateway config.
     assert EXPECTED_ENV["ATLAS_TAILSCALE_CONTROL_UI_ORIGIN"] in origins
-    assert "127.0.0.1:18789" not in " ".join(origins)
 
 
 def test_provider_declares_one_budgeted_model_connection_per_agent() -> None:
