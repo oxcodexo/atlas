@@ -20,9 +20,10 @@ Implemented in `cf80a06` (`Add opt-in Tailscale Serve remote access`).
   Serve routes (study on HTTPS 443, Control UI on 8443), never Funnel, and
   refuses to expose non-loopback Docker port mappings.
 - `ATLAS_COOKIE_SECURE=auto` marks the session and CSRF cookies Secure only on
-  HTTPS requests; Uvicorn trusts forwarded headers from the loopback-published
-  port, and `ATLAS_PUBLIC_BASE_URL` plus the gateway Control UI origin follow
-  the tailnet hostname.
+  HTTPS requests; Uvicorn trusts forwarded headers only from loopback and
+  private Docker networks, and `ATLAS_PUBLIC_BASE_URL` plus the gateway Control
+  UI origin follow the tailnet hostname. The gateway keeps the loopback Control
+  UI origins allowlisted as well.
 - The default Compose stack still publishes only `127.0.0.1:8000`,
   `127.0.0.1:18789`, and `127.0.0.1:20128`.
 - `docs/operations.md` and `README.md` document enable, disable, audit, and the
@@ -35,3 +36,21 @@ scripts`, `uv run ruff format --check src tests scripts`, `uv run mypy src`,
 not run because the Tailscale CLI is not installed in this environment; the
 script's shell syntax and its contracts are covered by
 `tests/test_tailscale_deploy.py`.
+
+Code review in `3a3ca8a` (`Harden Tailscale Serve deployment after review`)
+fixed the findings that affected the ticket contract:
+
+- Kept `http://127.0.0.1:18789` and `http://localhost:18789` allowlisted while
+  adding the tailnet Control UI origin.
+- Reused the running stack's Compose file set, so enabling remote access on a
+  `make dev` stack preserves the dev overlay and bind mounts.
+- Narrowed forwarded-header trust from `*` to loopback and private Docker
+  networks; Tailscale Serve overwrites `X-Forwarded-For` with the real tailnet
+  peer.
+- Audited the 9Router `127.0.0.1:20128` publication and made `status` fail on a
+  non-loopback mapping.
+- Made `disable` verify both Serve routes are gone, exiting nonzero instead of
+  claiming success when removal or verification fails.
+
+Re-verified after the fixes with the full `uv run pytest` suite (413 passed),
+ruff, mypy, the frontend typecheck, and `docker compose config --quiet`.
