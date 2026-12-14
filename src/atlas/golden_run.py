@@ -414,10 +414,10 @@ def render_markdown(record: RunRecord) -> str:
     atlas = _mapping_path(record.metadata, "atlas")
     audit = _mapping_path(record.metadata, "audit")
     audit_status = "ok" if audit.get("ok") else f"unavailable ({audit.get('error', 'unknown')})"
-    course = str(record.metadata.get("course") or "ada").upper()
+    course_label = str(record.metadata.get("course") or "ada").upper()
 
     lines = [
-        f"# {course} golden-set run {record.run_id}",
+        f"# {course_label} golden-set run {record.run_id}",
         "",
         f"- Started: {record.started_at}",
         f"- Finished: {record.finished_at}",

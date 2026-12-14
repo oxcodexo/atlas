@@ -23,6 +23,8 @@ choices are presentation and configuration; they never rename stored data. See
 | MCP token env | `ATLAS_EULER_MCP_TOKEN` | `.env.example`, `compose.yaml` gateway env |
 | MCP endpoint | `/mcp/euler` | study service |
 | Prompt bundle | `AGENTS.md`, `SOUL.md`, `IDENTITY.md` | `docker/openclaw/workspace-euler/` |
+| Gateway bundle loop | `atlas ada euler turing codd shannon berners` | `docker/openclaw/gateway-entrypoint.sh` |
+| Delegation smoke fixture | `euler` case with title and fixture fact | `scripts/smoke_atlas_delegation.py` `COURSE_CASES` |
 | Tool policy | own-course writes and assessments; cross-course reads; `personal`/`restricted` blocked | `workspace-euler/AGENTS.md`, study token scope, `atlas-scope-guard` |
 | Starter source | `Mathématiques Appliquées à l'IA — Notes de cours` | `evals/euler/sources/mathematiques-appliquees-ia.pdf` |
 | Approved cited page | source page published for the starter source | study wiki, `euler.source.*` |
@@ -57,7 +59,13 @@ choices are presentation and configuration; they never rename stored data. See
 - [ ] `workspace-<code>/AGENTS.md`, `SOUL.md`, and `IDENTITY.md` state the course
       title, code, reply-language rule, evidence-before-answer rule, citations,
       the four modes, the ATLAS delegation envelope, and the cross-course write
-      boundary.
+      boundary. Prompt examples use the course's own material, not another
+      course's sources.
+- [ ] `docker/openclaw/gateway-entrypoint.sh` includes the code in its
+      `for scope in ...` loop so the gateway generates that agent's scoped
+      `.mcp.json` bundle.
+- [ ] `scripts/smoke_atlas_delegation.py` `COURSE_CASES` has a case with the
+      confirmed title and a fixture fact for the delegation smoke.
 - [ ] `compose.yaml` mounts `./docker/openclaw/workspace-<code>` read-only.
 - [ ] Issue and install the token, then recreate the gateway:
 
@@ -110,7 +118,9 @@ choices are presentation and configuration; they never rename stored data. See
 
 - [ ] Create `evals/<code>/golden-set.yaml` with 20 questions, reference
       answers, key points, citations, difficulty labels, and
-      `<code>.concept.<slug>` concept IDs.
+      `<code>.concept.<slug>` concept IDs. Key-point `any_of` entries are full
+      French or English phrases, never bare single words or substring-prone
+      numeric tokens.
 - [ ] Keep the source asset under `evals/<code>/sources/` and record its exact
       upload title.
 - [ ] Validate against the live stack:

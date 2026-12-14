@@ -100,49 +100,49 @@ def catalog() -> SourceCatalog:
     )
 
 
-def test_repository_golden_set_has_twenty_complete_ada_questions() -> None:
-    golden = load_golden_set(GOLDEN_SET_PATH)
+@pytest.mark.parametrize(
+    ("path", "course"),
+    [
+        pytest.param(GOLDEN_SET_PATH, "ada", id="ada"),
+        pytest.param(EULER_GOLDEN_SET_PATH, "euler", id="euler"),
+    ],
+)
+def test_repository_golden_set_has_twenty_complete_questions(path: Path, course: str) -> None:
+    golden = load_golden_set(path)
 
-    assert golden.course == "ada"
+    assert golden.course == course
     assert golden.version >= 1
     assert len(golden.questions) == 20
     assert len({question.id for question in golden.questions}) == 20
     assert len(golden.sha256) == 64
     assert {question.difficulty for question in golden.questions} == {"easy", "medium", "hard"}
     for question in golden.questions:
-        assert question.question.strip()
-        assert question.reference_answer.strip()
-        assert question.key_points
-        assert question.citations
-        assert question.concept_ids
-        assert all(PAGE_ID_RE.fullmatch(concept) for concept in question.concept_ids)
-        assert all(citation.source_title.strip() for citation in question.citations)
-        assert all(citation.page >= 1 for citation in question.citations)
-        assert all(citation.quote.strip() for citation in question.citations)
-
-
-def test_repository_euler_golden_set_has_twenty_complete_questions() -> None:
-    golden = load_golden_set(EULER_GOLDEN_SET_PATH)
-
-    assert golden.course == "euler"
-    assert golden.version >= 1
-    assert len(golden.questions) == 20
-    assert len({question.id for question in golden.questions}) == 20
-    assert {question.difficulty for question in golden.questions} == {"easy", "medium", "hard"}
-    for question in golden.questions:
-        assert question.id.startswith("euler-gs-")
+        assert question.id.startswith(f"{course}-gs-")
         assert question.question.strip()
         assert question.reference_answer.strip()
         assert question.key_points
         assert question.citations
         assert question.concept_ids
         assert all(
-            concept.startswith("euler.concept.") and PAGE_ID_RE.fullmatch(concept)
+            concept.startswith(f"{course}.concept.") and PAGE_ID_RE.fullmatch(concept)
             for concept in question.concept_ids
         )
         assert all(citation.source_title.strip() for citation in question.citations)
         assert all(citation.page >= 1 for citation in question.citations)
         assert all(citation.quote.strip() for citation in question.citations)
+
+
+def test_repository_euler_golden_set_reference_answers_score() -> None:
+    golden = load_golden_set(EULER_GOLDEN_SET_PATH)
+
+    misses = [
+        (question.id, check.id)
+        for question in golden.questions
+        for check in score_answer(question.reference_answer, question).points
+        if not check.matched
+    ]
+
+    assert misses == []
 
 
 def test_parse_golden_set_accepts_euler_concepts() -> None:

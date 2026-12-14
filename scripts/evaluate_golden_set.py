@@ -30,7 +30,7 @@ import time
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import httpx2 as httpx
 
@@ -58,29 +58,29 @@ from atlas.golden_set import (
     score_answer,
     validate_references,
 )
-from atlas.scopes import COURSE_CODES
+from atlas.scopes import COURSE_CODES, Course
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_COURSE = "ada"
+DEFAULT_COURSE: Course = "ada"
 PROMPT_FILES = ("AGENTS.md", "SOUL.md", "IDENTITY.md")
 GATEWAY_CONFIG = ROOT / "docker" / "openclaw.json"
 HARNESS_VERSION = 1
 TRANSIENT_STATUS = {429, 500, 502, 503, 504}
 
 
-def golden_set_path(course: str) -> Path:
+def golden_set_path(course: Course) -> Path:
     return ROOT / "evals" / course / "golden-set.yaml"
 
 
-def runs_dir_for(course: str) -> Path:
+def runs_dir_for(course: Course) -> Path:
     return ROOT / "evals" / course / "runs"
 
 
-def tutor_workspace(course: str) -> Path:
+def tutor_workspace(course: Course) -> Path:
     return ROOT / "docker" / "openclaw" / f"workspace-{course}"
 
 
-def gateway_agent_model(course: str) -> str:
+def gateway_agent_model(course: Course) -> str:
     return f"openclaw/{course}"
 
 
@@ -119,7 +119,7 @@ def sha256_file(path: Path) -> str | None:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def prompt_metadata(course: str) -> dict[str, Any]:
+def prompt_metadata(course: Course) -> dict[str, Any]:
     """Hash every file OpenClaw loads as the tutor prompt, in load order."""
 
     workspace = tutor_workspace(course)
@@ -345,7 +345,7 @@ def ask_gateway(
     return "", f"gateway returned {last_status}: {last_body[:800]}", attempts
 
 
-def read_audit_events(course: str, start_epoch: float, end_epoch: float) -> list[AuditEvent]:
+def read_audit_events(course: Course, start_epoch: float, end_epoch: float) -> list[AuditEvent]:
     sql = (
         "select coalesce(json_agg(row_to_json(t)), '[]'::json)::text from ("
         "select extract(epoch from created_at) as created_at, actor, "
@@ -376,7 +376,7 @@ def read_audit_events(course: str, start_epoch: float, end_epoch: float) -> list
     return parse_audit_events(result.stdout.strip() or "[]")
 
 
-def read_observed_models(course: str, run_id: str) -> dict[str, Any]:
+def read_observed_models(course: Course, run_id: str) -> dict[str, Any]:
     result = run_process(
         "exec",
         "-T",
@@ -751,7 +751,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "report":
             return report_command(args)
 
-        golden_path = args.golden_set or golden_set_path(args.course or DEFAULT_COURSE)
+        golden_path = args.golden_set or golden_set_path(
+            cast(Course, args.course) if args.course is not None else DEFAULT_COURSE
+        )
         golden = load_golden_set(golden_path)
         if args.course is not None and args.course != golden.course:
             fail(

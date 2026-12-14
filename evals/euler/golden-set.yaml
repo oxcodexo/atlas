@@ -36,8 +36,11 @@ questions:
         any_of:
           - "dérivée de x^2 est 2x"
           - "derivee de x^2 est 2x"
+          - "la dérivée est 2x"
+          - "la valeur est 2x"
           - "derivative of x^2 is 2x"
-          - "2x"
+          - "the derivative is 2x"
+          - "the value is 2x"
     citations:
       - source_title: "Mathématiques Appliquées à l'IA — Notes de cours"
         page: 1
@@ -138,6 +141,7 @@ questions:
           - "direction opposée au gradient"
           - "direction opposee au gradient"
           - "opposite the gradient"
+          - "opposite to the gradient"
           - "opposite direction to the gradient"
       - id: K2
         text: The update is theta = theta - alpha * gradient.
@@ -175,9 +179,9 @@ questions:
         text: Too large a rate diverges; too small a rate slows convergence.
         any_of:
           - "taux trop grand fait diverger"
-          - "too large"
-          - "diverger"
-          - "diverge"
+          - "taux d'apprentissage trop grand diverge"
+          - "too large a learning rate diverges"
+          - "learning rate too large diverges"
           - "ralentit la convergence"
           - "slows convergence"
     citations:
@@ -198,7 +202,7 @@ questions:
     tags: [gradient-descent, calculation]
     reference_answer: >
       Le gradient vaut 2 theta, donc 2 pour theta = 1. La mise à jour donne
-      theta = 1 - 0.1 * 2 = 0.8.
+      theta = 1 - 0.1 * 2. La nouvelle valeur est 0.8.
     key_points:
       - id: K1
         text: The gradient of theta^2 is 2 theta.
@@ -209,8 +213,10 @@ questions:
       - id: K2
         text: The new value is 0.8.
         any_of:
-          - "0.8"
-          - "0,8"
+          - "nouvelle valeur est 0.8"
+          - "nouvelle valeur est 0,8"
+          - "new value is 0.8"
+          - "new value is 0,8"
     citations:
       - source_title: "Mathématiques Appliquées à l'IA — Notes de cours"
         page: 2
@@ -360,11 +366,13 @@ questions:
       - id: K2
         text: The probabilities of all possible outcomes sum to 1.
         any_of:
-          - "somme des probabilités"
-          - "somme des probabilites"
-          - "sum of probabilities"
-          - "vaut 1"
-          - "sum to 1"
+          - "somme des probabilités de tous les résultats possibles vaut 1"
+          - "somme des probabilités vaut 1"
+          - "somme des probabilités égale 1"
+          - "somme des probabilites vaut 1"
+          - "sum of the probabilities of all possible outcomes equals 1"
+          - "sum of probabilities equals 1"
+          - "probabilities sum to 1"
     citations:
       - source_title: "Mathématiques Appliquées à l'IA — Notes de cours"
         page: 4
@@ -463,7 +471,8 @@ questions:
           - "variance vaut 8/3"
           - "variance is 8/3"
           - "variance est 8/3"
-          - "8/3"
+          - "variance égale 8/3"
+          - "variance equals 8/3"
     citations:
       - source_title: "Mathématiques Appliquées à l'IA — Notes de cours"
         page: 5
@@ -505,11 +514,12 @@ questions:
       - id: K1
         text: About 68 percent of values lie within one standard deviation.
         any_of:
-          - "68 pour cent"
-          - "68 percent"
-          - "68%"
-          - "environ 68"
-          - "about 68"
+          - "environ 68 pour cent des valeurs"
+          - "68 pour cent des valeurs"
+          - "about 68 percent of values"
+          - "68 percent of values"
+          - "68% des valeurs"
+          - "68% of values"
     citations:
       - source_title: "Mathématiques Appliquées à l'IA — Notes de cours"
         page: 5

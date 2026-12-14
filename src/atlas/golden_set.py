@@ -19,7 +19,7 @@ from urllib.parse import parse_qs, urlparse
 
 import yaml
 
-from atlas.scopes import COURSE_CODES
+from atlas.scopes import COURSE_CODES, Course
 from atlas.sensitivity import COURSE_SENSITIVITY, may_leave_machine
 from atlas.wiki import PAGE_ID_RE
 
@@ -67,7 +67,7 @@ class GoldenQuestion:
 @dataclass(frozen=True)
 class GoldenSet:
     schema: str
-    course: str
+    course: Course
     version: int
     updated_at: str
     questions: tuple[GoldenQuestion, ...]
@@ -124,13 +124,13 @@ def parse_golden_set(
         errors.append(f"schema must be {GOLDEN_SET_SCHEMA}")
 
     course = _text(root.get("course"))
-    valid_course: str | None = None
+    valid_course: Course | None = None
     if course is None:
         errors.append("course must be a non-empty string")
     elif course not in COURSE_CODES:
         errors.append(f"course must be one of {', '.join(COURSE_CODES)}")
     else:
-        valid_course = course
+        valid_course = cast(Course, course)
 
     version = root.get("version")
     if not isinstance(version, int) or isinstance(version, bool) or version < 1:
@@ -164,10 +164,11 @@ def parse_golden_set(
 
     if errors:
         raise GoldenSetError(errors)
+    assert valid_course is not None
 
     return GoldenSet(
         schema=GOLDEN_SET_SCHEMA,
-        course=valid_course or "",
+        course=valid_course,
         version=version,
         updated_at=updated_at,
         questions=tuple(questions),
@@ -193,7 +194,7 @@ def _reject_duplicate_question_ids(raw_questions: list[Any], errors: list[str]) 
 def _parse_question(
     raw: object,
     index: int,
-    course: str | None,
+    course: Course | None,
     errors: list[str],
 ) -> GoldenQuestion | None:
     context = f"questions[{index}]"

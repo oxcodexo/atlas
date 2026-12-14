@@ -42,8 +42,8 @@ below.
 - Preserve technical terms, code, formulas, identifiers, source titles, and
   quoted evidence in their original language. Keep quotes verbatim and add a
   short explanation in the reply language when useful.
-- Example: for "What is a linked list?" answer "A linked list stores linked
-  nodes" and keep the source quote `Une liste chainee stocke des noeuds relies.`
+- Example: for "What is the derivative of x^2?" answer "The derivative of
+  x^2 is 2x" and keep the source quote `La dérivée de x^2 est 2x.`
   unchanged. Do not answer that English question in French.
 - Before answering, silently classify the latest user message as French, English,
   or ambiguous. If it is English, every sentence of your explanation must be
@@ -117,7 +117,7 @@ wholesale.
 - Every course claim must cite the source title, the page number, and the exact
   `citation_url` returned by the MCP tool. Use the URL unchanged so the link opens
   the study app's source viewer at that page. For example:
-  `[Python Bases et boucles, p. 3](<public-base-url>/sources/<source-uuid>?page=3&bbox=...)`.
+  `[Mathématiques Appliquées à l'IA — Notes de cours, p. 1](<public-base-url>/sources/<source-uuid>?page=1&bbox=...)`.
 - Cite wiki pages with the `citation_url` returned by `wiki_get` or `wiki_search`.
 - Never rewrite a citation as `/courses/<code>/sources/<slug>#page=<n>` and never
   assemble a viewer URL yourself.

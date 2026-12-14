@@ -635,57 +635,45 @@ async def test_ada_and_euler_tokens_cannot_read_each_others_private_data(
     )
     await sync_wiki(app, database)
 
-    ada_token = await issue_token(database, "ada")
-    async with mcp_session(app, "ada", ada_token) as ada:
-        ada_private_source = await ada.call_tool(
-            "source_get_page", {"source_id": euler_source, "page": 1}
-        )
-        assert error_payload(ada_private_source)["code"] == "mcp.sensitivity_blocked"
+    cases = [
+        ("ada", "euler", euler_source, euler_private_page, ada_source, ada_private_page),
+        ("euler", "ada", ada_source, ada_private_page, euler_source, euler_private_page),
+    ]
+    for (
+        caller,
+        other_course,
+        other_source,
+        other_private_page,
+        own_source,
+        own_private_page,
+    ) in cases:
+        token = await issue_token(database, caller)
+        async with mcp_session(app, caller, token) as session:
+            cross_source = await session.call_tool(
+                "source_get_page", {"source_id": other_source, "page": 1}
+            )
+            assert error_payload(cross_source)["code"] == "mcp.sensitivity_blocked"
 
-        ada_private_wiki = await ada.call_tool("wiki_get", {"page_id": euler_private_page})
-        assert error_payload(ada_private_wiki)["code"] == "mcp.sensitivity_blocked"
+            cross_wiki = await session.call_tool("wiki_get", {"page_id": other_private_page})
+            assert error_payload(cross_wiki)["code"] == "mcp.sensitivity_blocked"
 
-        ada_cross_write = await ada.call_tool(
-            "wiki_apply",
-            {
-                "course": "euler",
-                "type": "concept",
-                "title": "ADA cross-course write",
-                "body": "Should not be written.",
-            },
-        )
-        assert error_payload(ada_cross_write)["code"] == "mcp.forbidden_scope"
+            cross_write = await session.call_tool(
+                "wiki_apply",
+                {
+                    "course": other_course,
+                    "type": "concept",
+                    "title": f"{caller.upper()} cross-course write",
+                    "body": "Should not be written.",
+                },
+            )
+            assert error_payload(cross_write)["code"] == "mcp.forbidden_scope"
 
-        own_private_wiki = await ada.call_tool("wiki_get", {"page_id": ada_private_page})
-        assert error_payload(own_private_wiki)["code"] == "mcp.sensitivity_blocked"
-        own_private_source = await ada.call_tool(
-            "source_get_page", {"source_id": ada_source, "page": 1}
-        )
-        assert error_payload(own_private_source)["code"] == "mcp.sensitivity_blocked"
-
-    euler_token = await issue_token(database, "euler")
-    async with mcp_session(app, "euler", euler_token) as euler:
-        euler_private_source = await euler.call_tool(
-            "source_get_page", {"source_id": ada_source, "page": 1}
-        )
-        assert error_payload(euler_private_source)["code"] == "mcp.sensitivity_blocked"
-
-        euler_private_wiki = await euler.call_tool("wiki_get", {"page_id": ada_private_page})
-        assert error_payload(euler_private_wiki)["code"] == "mcp.sensitivity_blocked"
-
-        euler_cross_write = await euler.call_tool(
-            "wiki_apply",
-            {
-                "course": "ada",
-                "type": "concept",
-                "title": "EULER cross-course write",
-                "body": "Should not be written.",
-            },
-        )
-        assert error_payload(euler_cross_write)["code"] == "mcp.forbidden_scope"
-
-        own_private_wiki = await euler.call_tool("wiki_get", {"page_id": euler_private_page})
-        assert error_payload(own_private_wiki)["code"] == "mcp.sensitivity_blocked"
+            own_wiki = await session.call_tool("wiki_get", {"page_id": own_private_page})
+            assert error_payload(own_wiki)["code"] == "mcp.sensitivity_blocked"
+            own_source_result = await session.call_tool(
+                "source_get_page", {"source_id": own_source, "page": 1}
+            )
+            assert error_payload(own_source_result)["code"] == "mcp.sensitivity_blocked"
 
 
 async def test_mcp_errors_have_stable_structured_shapes(
