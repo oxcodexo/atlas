@@ -421,8 +421,10 @@ def test_each_tutor_workspace_states_the_course_contract(agent_id: str) -> None:
     assert course["en"] in prompt
     # Prompt examples use the course's own starter source, never another course's.
     assert course["source_title"] in agents_md
+    for other_id, other_course in COURSES.items():
+        if other_id != agent_id:
+            assert other_course["source_title"] not in agents_md
     if agent_id != "ada":
-        assert "Python Bases et boucles" not in prompt
         assert "What is a linked list?" not in prompt
     required_words = {
         "citation_url",

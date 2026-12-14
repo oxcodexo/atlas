@@ -8,7 +8,7 @@ import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
-from typing import Any, cast
+from typing import Any, NamedTuple, cast
 
 import httpx2
 import pytest
@@ -598,10 +598,16 @@ async def test_mcp_source_search_and_page_reads_exclude_sensitive_sources(
         assert row.details["page"] == 1
 
 
+class PrivateCourseData(NamedTuple):
+    restricted_source: str
+    personal_page: str
+    draft_page: str
+
+
 async def test_course_tokens_cannot_read_or_write_each_others_private_data(
     app: Any, database: Database
 ) -> None:
-    private: dict[str, tuple[str, str, str]] = {}
+    private: dict[str, PrivateCourseData] = {}
     for course in COURSE_CODES:
         source_id, _ = await seed_source(
             database,
@@ -628,22 +634,22 @@ async def test_course_tokens_cannot_read_or_write_each_others_private_data(
             body=f"A draft {course.upper()} note.",
             status="draft",
         )
-        private[course] = (source_id, private_page, draft_page)
+        private[course] = PrivateCourseData(source_id, private_page, draft_page)
     await sync_wiki(app, database)
 
     for caller in COURSE_CODES:
         token = await issue_token(database, caller)
         async with mcp_session(app, caller, token) as session:
             for other in COURSE_CODES:
-                other_source, other_private_page, other_draft_page = private[other]
+                other_data = private[other]
                 if other != caller:
                     cross_source = await session.call_tool(
-                        "source_get_page", {"source_id": other_source, "page": 1}
+                        "source_get_page", {"source_id": other_data.restricted_source, "page": 1}
                     )
                     assert error_payload(cross_source)["code"] == "mcp.sensitivity_blocked"
 
                     cross_wiki = await session.call_tool(
-                        "wiki_get", {"page_id": other_private_page}
+                        "wiki_get", {"page_id": other_data.personal_page}
                     )
                     assert error_payload(cross_wiki)["code"] == "mcp.sensitivity_blocked"
 
@@ -660,15 +666,15 @@ async def test_course_tokens_cannot_read_or_write_each_others_private_data(
 
                     cross_update = await session.call_tool(
                         "wiki_apply",
-                        {"page_id": other_draft_page, "body": "Should not be written."},
+                        {"page_id": other_data.draft_page, "body": "Should not be written."},
                     )
                     assert error_payload(cross_update)["code"] == "mcp.forbidden_scope"
 
-            own_source, own_private_page, _own_draft_page = private[caller]
-            own_wiki = await session.call_tool("wiki_get", {"page_id": own_private_page})
+            own_data = private[caller]
+            own_wiki = await session.call_tool("wiki_get", {"page_id": own_data.personal_page})
             assert error_payload(own_wiki)["code"] == "mcp.sensitivity_blocked"
             own_source_result = await session.call_tool(
-                "source_get_page", {"source_id": own_source, "page": 1}
+                "source_get_page", {"source_id": own_data.restricted_source, "page": 1}
             )
             assert error_payload(own_source_result)["code"] == "mcp.sensitivity_blocked"
 

@@ -36,7 +36,7 @@ make golden-set-check COURSE=euler
 The PDF is generated from source text:
 
 ```bash
-uv run python scripts/generate_euler_starter_source.py
+uv run python scripts/generate_starter_sources.py --course euler
 ```
 
 Regenerating changes the file hash. Re-ingest it as a new version and re-run the

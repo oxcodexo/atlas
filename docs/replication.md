@@ -261,13 +261,15 @@ the ticket close-out at `.scratch/atlas/issues/27-replicate-euler.md`.
 
 The four remaining courses were verified against the local Compose stack on
 2026-12-14. Each course ingested its synthetic starter source to `ready`, its
-source wiki page was published and approved, a cited concept page was authored
-through `wiki_apply` and approved with resolved evidence, the tutor answered a
-course question through the gateway with the source title, page, and an
-unchanged `citation_url`, a quiz was generated, graded, and reflected in
-mastery, and `make golden-set-check COURSE=<code>` matched every reference
-citation. Bidirectional isolation for all six courses is covered by the unit
-tests and was checked live for source, wiki, quiz, progress, and mastery reads
-and writes. The IDs, answers, attempts, and mastery values are recorded in the
-ticket close-out at `.scratch/atlas/issues/28-replicate-remaining-courses.md`.
-No migration or schema change was made.
+source wiki page (`<code>.source.*`) was published and approved, a cited
+concept page (`<code>.concept.*`) was authored through `wiki_apply` and
+approved with resolved evidence, the tutor answered a course question through
+the gateway with the source title, page, and an unchanged `citation_url`, a
+quiz was generated, graded, and reflected in mastery, and
+`make golden-set-check COURSE=<code>` matched every reference citation.
+Bidirectional quiz, progress, mastery, and cross-course wiki-write isolation
+was probed live for every ordered pair of the six courses; private source,
+wiki-page, review, and proposal isolation is covered by all-six unit tests. The
+IDs, answers, attempts, and mastery values are recorded in the ticket close-out
+at `.scratch/atlas/issues/28-replicate-remaining-courses.md`. No migration or
+schema change was made.

@@ -18,10 +18,10 @@ from atlas.golden_set import (
     score_answer,
     validate_references,
 )
+from atlas.scopes import COURSE_CODES
 from atlas.wiki import PAGE_ID_RE
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-COURSES = ("ada", "euler", "turing", "codd", "shannon", "berners")
 GOLDEN_SET_PATH = REPO_ROOT / "evals" / "ada" / "golden-set.yaml"
 EULER_GOLDEN_SET_PATH = REPO_ROOT / "evals" / "euler" / "golden-set.yaml"
 SOURCE_ID = "7e27a6ba-8adf-4fc9-a9b6-86966d86484e"
@@ -105,7 +105,7 @@ def catalog() -> SourceCatalog:
     ("path", "course"),
     [
         pytest.param(REPO_ROOT / "evals" / course / "golden-set.yaml", course, id=course)
-        for course in COURSES
+        for course in COURSE_CODES
     ],
 )
 def test_repository_golden_set_has_twenty_complete_questions(path: Path, course: str) -> None:
@@ -137,7 +137,7 @@ def test_repository_golden_set_has_twenty_complete_questions(path: Path, course:
     "path",
     [
         pytest.param(REPO_ROOT / "evals" / course / "golden-set.yaml", id=course)
-        for course in COURSES
+        for course in COURSE_CODES
     ],
 )
 def test_repository_golden_set_reference_answers_score(path: Path) -> None:
@@ -153,7 +153,7 @@ def test_repository_golden_set_reference_answers_score(path: Path) -> None:
     assert misses == []
 
 
-@pytest.mark.parametrize("course", [course for course in COURSES if course != "ada"])
+@pytest.mark.parametrize("course", [course for course in COURSE_CODES if course != "ada"])
 def test_each_replicated_course_ships_a_starter_source_asset(course: str) -> None:
     sources_dir = REPO_ROOT / "evals" / course / "sources"
 

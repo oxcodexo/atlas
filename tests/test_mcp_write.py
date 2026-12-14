@@ -8,6 +8,7 @@ from sqlalchemy import select
 
 from atlas.db import Database
 from atlas.models import AuditLog, ReviewItem
+from atlas.scopes import COURSE_CODES
 from tests.test_mcp import (
     error_payload,
     issue_token,
@@ -491,6 +492,65 @@ async def test_review_submit_creates_a_tiered_item_and_review_status_respects_sc
         )
     assert {row.actor for row in audits} == {"ada", "atlas"}
     assert {row.details["scope"] for row in audits} == {"ada", "atlas"}
+
+
+async def test_review_and_proposal_isolation_covers_every_course_pair(
+    app: Any, database: Database
+) -> None:
+    pages: dict[str, str] = {}
+    for course in COURSE_CODES:
+        pages[course] = seed_wiki_page(
+            app,
+            course=course,
+            page_type="concept",
+            slug=f"review-isolation-{course}",
+            title=f"{course.upper()} review isolation",
+            body=f"Approved {course.upper()} body.",
+            status="approved",
+        )
+    await sync_wiki(app, database)
+
+    review_items: dict[str, str] = {}
+    for course in COURSE_CODES:
+        token = await issue_token(database, course)
+        async with mcp_session(app, course, token) as session:
+            submitted = await call_tool(
+                session,
+                "review_submit",
+                {
+                    "kind": "quiz_item",
+                    "target_id": f"{course}-isolation-quiz",
+                    "title": f"{course.upper()} isolation quiz",
+                    "proposal": {"question": "Isolation check."},
+                },
+            )
+            review_items[course] = submitted["review_item"]["id"]
+
+    for caller in COURSE_CODES:
+        token = await issue_token(database, caller)
+        async with mcp_session(app, caller, token) as session:
+            own = await call_tool(
+                session, "review_status", {"review_item_id": review_items[caller]}
+            )
+            assert [item["id"] for item in own["items"]] == [review_items[caller]]
+            for other in COURSE_CODES:
+                if other == caller:
+                    continue
+                hidden = await session.call_tool(
+                    "review_status", {"review_item_id": review_items[other]}
+                )
+                assert error_payload(hidden)["code"] == "mcp.forbidden_scope"
+
+                cross_submit = await session.call_tool(
+                    "review_submit", {"kind": "wiki_page", "target_id": pages[other]}
+                )
+                assert error_payload(cross_submit)["code"] == "mcp.forbidden_scope"
+
+                cross_propose = await session.call_tool(
+                    "wiki_propose",
+                    {"page_id": pages[other], "body": "Cross-course proposal."},
+                )
+                assert error_payload(cross_propose)["code"] == "mcp.forbidden_scope"
 
 
 async def test_wiki_propose_scope_allows_tutor_own_course_and_atlas_syntheses_only(

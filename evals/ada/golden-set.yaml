@@ -1,7 +1,7 @@
 schema: atlas/golden-set/v1
 course: ada
-version: 5
-updated_at: "2026-12-13"
+version: 6
+updated_at: "2026-12-14"
 notes: |
   Starter ADA golden set grounded in the ingested course sources
   "Python Bases et boucles" and "TP2 Python Fonctions Modules".
