@@ -626,6 +626,8 @@ class SandboxRunInput(_Input):
         pattern=EXERCISE_ID_PATTERN.pattern,
         description="A registered exercise ID; the token's course is enforced.",
     )
+    # The runner enforces a 20,000-character transport guard; this tool also
+    # enforces the configurable byte limit before calling it.
     code: str = Field(min_length=1, max_length=20000)
 
 
@@ -2766,8 +2768,12 @@ class MCPEndpoint:
             "status": status,
             **_audit_target(arguments),
         }
-        if params.name == "sandbox_run" and scope in COURSE_CODES:
-            details["course"] = scope
+        if params.name == "sandbox_run":
+            exercise_id = arguments.get("exercise_id")
+            if isinstance(exercise_id, str):
+                exercise = get_code_exercise(exercise_id)
+                if exercise is not None:
+                    details["course"] = exercise.course
         if error_code is not None:
             details["error_code"] = error_code
         if output is not None and params.name in {"source_search", "wiki_search", "wiki_get"}:

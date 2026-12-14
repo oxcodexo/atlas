@@ -23,8 +23,9 @@ ADR-0012 does not cover reads.
 
 Extend the `atlas-scope-guard` `before_tool_call` hook:
 
-- Write tools (`wiki_apply`, `wiki_propose`, `review_submit`, `quiz_generate`,
-  `quiz_grade`) remain allowed only through the caller's own prefix.
+- Write and execution tools (`wiki_apply`, `wiki_propose`, `review_submit`,
+  `quiz_generate`, `quiz_grade`, `sandbox_run`) remain allowed only through the
+  caller's own prefix.
 - Assessment read tools (`quiz_get`, `progress_get`, `mastery_get`,
   `review_status`) are allowed only through the caller's own prefix. A missing
   `ctx.agentId` fails closed.

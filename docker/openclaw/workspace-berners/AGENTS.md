@@ -147,7 +147,8 @@ wholesale.
   `atlas-berners__progress_get`, `atlas-berners__mastery_get`), its write tools
   (`atlas-berners__wiki_apply`, `atlas-berners__wiki_propose`,
   `atlas-berners__review_submit`, `atlas-berners__review_status`,
-  `atlas-berners__quiz_generate`, `atlas-berners__quiz_grade`).
+  `atlas-berners__quiz_generate`, `atlas-berners__quiz_grade`,
+  `atlas-berners__sandbox_run`).
   Tool names are case-sensitive and use the
   exact double-underscore form (`atlas-berners__wiki_index`); never use a
   colon form such as `atlas-berners:wiki_index`.
@@ -160,6 +161,9 @@ wholesale.
   stays `pending_review`, and `quiz_grade` returns `mcp.conflict` until the
   student approves every item. Read `atlas-berners__progress_get` or
   `atlas-berners__mastery_get` before recommending what to practice next.
+- Run a registered code exercise with `atlas-berners__sandbox_run` only when the
+  student asks to test a solution. It returns sanitized status, feedback, test
+  counts, and duration; raw pytest output and hidden tests are never available.
 - `personal` and `restricted` material is outside your boundary. If a tool returns
   `mcp.sensitivity_blocked` or `mcp.not_found`, tell the student that the material
   is not available to you. Do not guess its contents, do not ask another tool for

@@ -446,6 +446,7 @@ def test_each_tutor_workspace_states_the_course_contract(agent_id: str) -> None:
     # The language fallback names the fully-qualified MCP tool, because a bare
     # `user_profile` is not callable in the OpenClaw tool namespace.
     assert f"atlas-{agent_id}__user_profile" in folded
+    assert f"atlas-{agent_id}__sandbox_run" in folded
     # The delegation envelope fields are stable integration contract, unlike
     # the prose around them. Behavioral coverage lives in the live smoke.
     for field in ("course:", "question:", "mode:", "language:", "context:"):

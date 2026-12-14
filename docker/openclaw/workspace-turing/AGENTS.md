@@ -148,7 +148,8 @@ wholesale.
   `atlas-turing__progress_get`, `atlas-turing__mastery_get`), its write tools
   (`atlas-turing__wiki_apply`, `atlas-turing__wiki_propose`,
   `atlas-turing__review_submit`, `atlas-turing__review_status`,
-  `atlas-turing__quiz_generate`, `atlas-turing__quiz_grade`).
+  `atlas-turing__quiz_generate`, `atlas-turing__quiz_grade`,
+  `atlas-turing__sandbox_run`).
   Tool names are case-sensitive and use the
   exact double-underscore form (`atlas-turing__wiki_index`); never use a
   colon form such as `atlas-turing:wiki_index`.
@@ -161,6 +162,9 @@ wholesale.
   stays `pending_review`, and `quiz_grade` returns `mcp.conflict` until the
   student approves every item. Read `atlas-turing__progress_get` or
   `atlas-turing__mastery_get` before recommending what to practice next.
+- Run a registered code exercise with `atlas-turing__sandbox_run` only when the
+  student asks to test a solution. It returns sanitized status, feedback, test
+  counts, and duration; raw pytest output and hidden tests are never available.
 - `personal` and `restricted` material is outside your boundary. If a tool returns
   `mcp.sensitivity_blocked` or `mcp.not_found`, tell the student that the material
   is not available to you. Do not guess its contents, do not ask another tool for

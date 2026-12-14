@@ -278,7 +278,8 @@ with no network, a read-only root, non-executable tmpfs workspaces, uid/gid
 65534, all capabilities dropped, `no-new-privileges`, and CPU, memory, PID, and
 wall-clock limits. The defaults are 15 s of execution, 256 MB of memory, 0.5
 CPU, 64 PIDs, and 8 KB of source code; Compose exposes them as
-`ATLAS_SANDBOX_*` settings.
+`ATLAS_SANDBOX_*` settings. Tutor agents reach the same runner through the
+own-course `sandbox_run` MCP tool and receive only the sanitized result.
 
 Check the runner from inside the sandbox network:
 
@@ -566,11 +567,11 @@ prefix. Two layers keep writes and assessment reads scoped:
   access to quizzes, progress, mastery, and review items; ATLAS can read all
   progress and review items;
 - the `atlas-scope-guard` gateway plugin's `before_tool_call` hook blocks write
-  tools (`wiki_apply`, `wiki_propose`, `review_submit`, `quiz_generate`,
-  `quiz_grade`) and assessment reads (`quiz_get`, `progress_get`, `mastery_get`,
-  `review_status`) when the prefix does not match the calling agent. ATLAS
-  writes only `atlas-atlas__*` (synthesis); each tutor writes and reads
-  assessments only in its own course.
+  and execution tools (`wiki_apply`, `wiki_propose`, `review_submit`,
+  `quiz_generate`, `quiz_grade`, `sandbox_run`) and assessment reads (`quiz_get`,
+  `progress_get`, `mastery_get`, `review_status`) when the prefix does not match
+  the calling agent. ATLAS writes only `atlas-atlas__*` (synthesis); each tutor
+  writes, runs exercises, and reads assessments only in its own course.
 
 1. Configure a provider and tool-capable models in 9Router, then create an API
    key and set `ATLAS_ROUTER_API_KEY` in `.env`.
@@ -643,9 +644,10 @@ docker compose exec -T db psql -U atlas -d atlas -c \
 
 The gateway records agent runs and native tools; the study service records every
 MCP call at its own boundary. `mcp.tool_call` rows include the tool, scope,
-status, source/page and quiz targets, and `mcp.sensitivity_blocked` errors, but
-never search text, prompts, credentials, or tool output. `mcp.quiz_generate` and
-`mcp.quiz_grade` rows add the course, quiz, attempt, and grading result.
+status, source/page, quiz, and exercise targets, and `mcp.sensitivity_blocked`
+errors, but never search text, prompts, credentials, or tool output.
+`mcp.quiz_generate` and `mcp.quiz_grade` rows add the course, quiz, attempt, and
+grading result.
 `mcp.sandbox_run` rows add the course, exercise ID, status, test counts, and
 duration without storing the submitted source. `sensitivity.blocked` rows remain
 the hard-boundary audit trail.

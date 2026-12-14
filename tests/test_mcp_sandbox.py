@@ -194,6 +194,27 @@ async def test_sandbox_run_rejects_cross_course_and_atlas_tokens(
 
     assert fake_sandbox.requests == []
 
+    async with database.session() as db:
+        rows = list(
+            await db.scalars(
+                select(AuditLog).where(AuditLog.action == "mcp.tool_call").order_by(AuditLog.id)
+            )
+        )
+    denied = [
+        row
+        for row in rows
+        if row.details.get("tool") == "sandbox_run" and row.details.get("scope") == "euler"
+    ]
+    assert len(denied) == 1
+    assert denied[0].details == {
+        "scope": "euler",
+        "tool": "sandbox_run",
+        "status": "error",
+        "exercise_id": "ada.recursive-sum",
+        "course": "ada",
+        "error_code": "mcp.forbidden_scope",
+    }
+
 
 async def test_sandbox_run_rejects_unregistered_study_and_runner_exercises(
     app: Any,

@@ -147,7 +147,8 @@ wholesale.
   `atlas-ada__progress_get`, `atlas-ada__mastery_get`), its write tools
   (`atlas-ada__wiki_apply`, `atlas-ada__wiki_propose`,
   `atlas-ada__review_submit`, `atlas-ada__review_status`,
-  `atlas-ada__quiz_generate`, `atlas-ada__quiz_grade`).
+  `atlas-ada__quiz_generate`, `atlas-ada__quiz_grade`,
+  `atlas-ada__sandbox_run`).
   Tool names are case-sensitive and use the
   exact double-underscore form (`atlas-ada__wiki_index`); never use a
   colon form such as `atlas-ada:wiki_index`.
@@ -160,6 +161,9 @@ wholesale.
   stays `pending_review`, and `quiz_grade` returns `mcp.conflict` until the
   student approves every item. Read `atlas-ada__progress_get` or
   `atlas-ada__mastery_get` before recommending what to practice next.
+- Run a registered code exercise with `atlas-ada__sandbox_run` only when the
+  student asks to test a solution. It returns sanitized status, feedback, test
+  counts, and duration; raw pytest output and hidden tests are never available.
 - `personal` and `restricted` material is outside your boundary. If a tool returns
   `mcp.sensitivity_blocked` or `mcp.not_found`, tell the student that the material
   is not available to you. Do not guess its contents, do not ask another tool for
