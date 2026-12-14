@@ -2,17 +2,23 @@ import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import {
+  getAudit,
+  getBackups,
   getDoctor,
   getHealth,
+  getUsage,
   runDoctor,
+  type AuditEntry,
+  type BackupSnapshot,
   type DoctorCheck,
   type DoctorSnapshot,
   type HealthSnapshot,
   type ServiceHealth,
+  type UsageSummary,
 } from "../api";
 import { TechnicalDetails } from "../components/TechnicalDetails";
 import { translateApiError, translateCode } from "../errors";
-import { formatDate, formatNumber } from "../format";
+import { formatBytes, formatDate, formatNumber } from "../format";
 import { hasTranslation } from "../i18n";
 
 const SERVICE_ORDER = ["api", "database", "worker", "gateway", "router"];
@@ -28,6 +34,11 @@ export function SystemPage() {
   const [doctor, setDoctor] = useState<DoctorSnapshot | null>(null);
   const [doctorError, setDoctorError] = useState<string | null>(null);
   const [runningDoctor, setRunningDoctor] = useState(false);
+
+  const [backups, setBackups] = useState<BackupSnapshot | null>(null);
+  const [audit, setAudit] = useState<AuditEntry[]>([]);
+  const [usage, setUsage] = useState<UsageSummary | null>(null);
+  const [operationsError, setOperationsError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -51,14 +62,34 @@ export function SystemPage() {
     }
   }, [t]);
 
+  const loadOperations = useCallback(async () => {
+    try {
+      const [backupSnapshot, auditResponse, usageSnapshot] = await Promise.all([
+        getBackups(),
+        getAudit(10),
+        getUsage(30),
+      ]);
+      setBackups(backupSnapshot);
+      setAudit(auditResponse.items);
+      setUsage(usageSnapshot);
+      setOperationsError(null);
+    } catch (caught) {
+      setOperationsError(
+        translateApiError(caught, t, "system.operationsLoadFailed"),
+      );
+    }
+  }, [t]);
+
   useEffect(() => {
     void load();
     void loadDoctor();
+    void loadOperations();
     const timer = window.setInterval(() => {
       void load();
+      void loadOperations();
     }, 15_000);
     return () => window.clearInterval(timer);
-  }, [load, loadDoctor]);
+  }, [load, loadDoctor, loadOperations]);
 
   async function handleRunDoctor() {
     setRunningDoctor(true);
@@ -236,6 +267,161 @@ export function SystemPage() {
             </div>
           </>
         ) : null}
+      </section>
+
+      <section className="backup-section" data-testid="backups-panel">
+        <header className="page-heading">
+          <div>
+            <p className="eyebrow">{t("system.recoveryEyebrow")}</p>
+            <h2>{t("system.backupsTitle")}</h2>
+            <p className="muted">{t("system.backupsLead")}</p>
+          </div>
+        </header>
+
+        {operationsError ? (
+          <p className="form-error" role="alert">
+            {operationsError}
+          </p>
+        ) : null}
+
+        {backups === null ? (
+          <p className="muted">{t("system.backupsLoading")}</p>
+        ) : null}
+
+        {backups !== null && backups.latest === null ? (
+          <article className="panel note">
+            <p className="muted">{t("system.backupsNone")}</p>
+          </article>
+        ) : null}
+
+        {backups?.latest ? (
+          <>
+            <div
+              className={`overall-banner ${
+                backups.latest.status === "succeeded"
+                  ? "ok"
+                  : backups.latest.status === "failed"
+                    ? "down"
+                    : "degraded"
+              }`}
+            >
+              <div>
+                <span className="status-dot" aria-hidden="true" />
+                <strong data-testid="backup-status">
+                  {t("system.lastBackup", {
+                    status: t(`system.backupStatus.${backups.latest.status}`),
+                  })}
+                </strong>
+              </div>
+              <span data-testid="backup-timestamp">
+                {formatDate(backups.latest.finished_at ?? backups.latest.created_at, i18n.language)}
+              </span>
+            </div>
+
+            <div className="grid two">
+              <article className="panel">
+                <h3>{t("system.backupDetails")}</h3>
+                <dl className="service-meta">
+                  <dt>{t("system.backupSize")}</dt>
+                  <dd data-testid="backup-size">
+                    {backups.latest.size_bytes === null
+                      ? t("system.unknown")
+                      : formatBytes(backups.latest.size_bytes, i18n.language, t)}
+                  </dd>
+                  <dt>{t("system.backupTrigger")}</dt>
+                  <dd>{backups.latest.trigger}</dd>
+                  <dt>{t("system.backupRetention")}</dt>
+                  <dd>
+                    {t("system.retentionPolicy", {
+                      daily: formatNumber(backups.retention.daily, i18n.language),
+                      weekly: formatNumber(backups.retention.weekly, i18n.language),
+                      monthly: formatNumber(backups.retention.monthly, i18n.language),
+                    })}
+                  </dd>
+                  <dt>{t("system.backupConfigured")}</dt>
+                  <dd>
+                    {backups.configured
+                      ? t("system.configuredYes")
+                      : t("system.configuredNo")}
+                  </dd>
+                </dl>
+                {backups.latest.error ? (
+                  <p className="form-error">{backups.latest.error}</p>
+                ) : null}
+              </article>
+
+              <article className="panel">
+                <h3>{t("system.lastRestoreTest")}</h3>
+                {backups.last_restore_test ? (
+                  <dl className="service-meta">
+                    <dt>{t("system.restoreStatus")}</dt>
+                    <dd data-testid="restore-test-status">
+                      {t(
+                        `system.restoreStatusValue.${backups.last_restore_test.status}`,
+                      )}
+                    </dd>
+                    <dt>{t("system.restoreWhen")}</dt>
+                    <dd>
+                      {formatDate(
+                        backups.last_restore_test.finished_at ??
+                          backups.last_restore_test.created_at,
+                        i18n.language,
+                      )}
+                    </dd>
+                  </dl>
+                ) : (
+                  <p className="muted">{t("system.restoreTestNone")}</p>
+                )}
+              </article>
+            </div>
+          </>
+        ) : null}
+
+        <div className="grid two">
+          <article className="panel">
+            <h3>{t("system.usageTitle")}</h3>
+            {usage ? (
+              <dl className="service-meta">
+                <dt>{t("system.usageCalls")}</dt>
+                <dd>{formatNumber(usage.summary.calls, i18n.language)}</dd>
+                <dt>{t("system.usageTokens")}</dt>
+                <dd>{formatNumber(usage.summary.total_tokens, i18n.language)}</dd>
+                <dt>{t("system.usageLatency")}</dt>
+                <dd>
+                  {formatNumber(usage.summary.average_latency_ms, i18n.language)} ms
+                </dd>
+                <dt>{t("system.usageCost")}</dt>
+                <dd data-testid="usage-cost">
+                  {usage.summary.estimated_cost_usd === null
+                    ? t("system.costUnavailable")
+                    : `$${usage.summary.estimated_cost_usd.toFixed(4)}`}
+                </dd>
+              </dl>
+            ) : (
+              <p className="muted">{t("system.usageLoading")}</p>
+            )}
+          </article>
+
+          <article className="panel">
+            <h3>{t("system.auditTitle")}</h3>
+            {audit.length === 0 ? (
+              <p className="muted">{t("system.auditEmpty")}</p>
+            ) : (
+              <ul className="plain-list">
+                {audit.map((entry) => (
+                  <li key={entry.id}>
+                    <strong>{entry.action}</strong>{" "}
+                    <span className="muted">{entry.actor}</span>
+                    <br />
+                    <span className="muted">
+                      {formatDate(entry.created_at, i18n.language)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </article>
+        </div>
       </section>
     </section>
   );

@@ -12,12 +12,44 @@ from sqlalchemy.orm import selectinload
 from atlas.config import Settings
 from atlas.errors import InvalidCredentialsError, RateLimitedError
 from atlas.language import UserLanguage
-from atlas.models import AuthSession, LoginAttempt, User
+from atlas.models import AuditLog, AuthSession, LoginAttempt, User
 from atlas.security import Security
 
 
 def _now() -> datetime:
     return datetime.now(UTC)
+
+
+async def record_auth_audit(
+    db: AsyncSession,
+    *,
+    actor: str,
+    action: str,
+    ip_address: str | None = None,
+    details: dict[str, object] | None = None,
+    commit: bool = False,
+) -> None:
+    """Add one authentication event to the local audit trail.
+
+    Passwords, session tokens, CSRF tokens, and hashes never enter this row.
+    """
+
+    payload: dict[str, object] = {}
+    if ip_address:
+        payload["ip_address"] = ip_address
+    if details:
+        payload.update(details)
+    db.add(
+        AuditLog(
+            actor=actor[:64],
+            action=action,
+            target_type="auth",
+            target_id=actor[:200],
+            details=payload,
+        )
+    )
+    if commit:
+        await db.commit()
 
 
 async def ensure_admin_user(
@@ -65,6 +97,12 @@ async def set_user_password(
     user.password_hash = security.hash_password(password)
     # A password change signs out every existing browser session.
     await db.execute(delete(AuthSession).where(AuthSession.user_id == user.id))
+    await record_auth_audit(
+        db,
+        actor=user.username,
+        action="auth.password_change",
+        details={"source": "cli"},
+    )
     await db.commit()
     await db.refresh(user)
     return user
@@ -157,18 +195,48 @@ async def authenticate(
 ) -> tuple[User, str, str]:
     retry_after = await check_login_rate_limit(db, settings, username, ip_address)
     if retry_after is not None:
+        await record_auth_audit(
+            db,
+            actor=username,
+            action="auth.rate_limited",
+            ip_address=ip_address,
+            details={"retry_after": retry_after},
+            commit=True,
+        )
         raise RateLimitedError(retry_after)
 
     user = await db.scalar(select(User).where(User.username == username))
     if user is None:
         security.verify_dummy_password(password)
         await record_login_attempt(db, username, ip_address, succeeded=False)
+        await record_auth_audit(
+            db,
+            actor=username,
+            action="auth.login_failed",
+            ip_address=ip_address,
+            details={"reason": "unknown_user"},
+            commit=True,
+        )
         raise InvalidCredentialsError()
 
     if not security.verify_password(user.password_hash, password):
         await record_login_attempt(db, username, ip_address, succeeded=False)
+        await record_auth_audit(
+            db,
+            actor=username,
+            action="auth.login_failed",
+            ip_address=ip_address,
+            details={"reason": "bad_password"},
+            commit=True,
+        )
         raise InvalidCredentialsError()
 
     await record_login_attempt(db, username, ip_address, succeeded=True)
+    await record_auth_audit(
+        db,
+        actor=username,
+        action="auth.login",
+        ip_address=ip_address,
+    )
     session_token, csrf_token = await create_session(db, settings, user)
     return user, session_token, csrf_token

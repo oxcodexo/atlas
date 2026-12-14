@@ -215,6 +215,95 @@ export async function runDoctor(): Promise<DoctorSnapshot> {
   return request<DoctorSnapshot>("/api/system/doctor", { method: "POST" });
 }
 
+export type BackupStatus = "running" | "succeeded" | "failed";
+export type RestoreTestStatus = "running" | "succeeded" | "failed";
+
+export interface BackupRun {
+  id: string;
+  trigger: string;
+  status: BackupStatus;
+  snapshot_id: string | null;
+  size_bytes: number | null;
+  database_bytes: number | null;
+  wiki_bytes: number | null;
+  sources_bytes: number | null;
+  config_bytes: number | null;
+  error: string | null;
+  created_at: string;
+  finished_at: string | null;
+  pruned_at: string | null;
+}
+
+export interface RestoreTest {
+  id: string;
+  backup_run_id: string | null;
+  status: RestoreTestStatus;
+  details: Record<string, unknown>;
+  error: string | null;
+  duration_ms: number | null;
+  created_at: string;
+  finished_at: string | null;
+}
+
+export interface BackupSnapshot {
+  configured: boolean;
+  latest: BackupRun | null;
+  items: BackupRun[];
+  last_restore_test: RestoreTest | null;
+  restore_tests: RestoreTest[];
+  retention: { daily: number; weekly: number; monthly: number };
+}
+
+export interface AuditEntry {
+  id: number;
+  actor: string;
+  action: string;
+  target_type: string;
+  target_id: string;
+  details: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface UsageSummary {
+  days: number;
+  summary: {
+    calls: number;
+    prompt_tokens: number;
+    completion_tokens: number;
+    total_tokens: number;
+    average_latency_ms: number;
+    estimated_cost_usd: number | null;
+  };
+  items: UsageEvent[];
+}
+
+export interface UsageEvent {
+  id: number;
+  actor: string;
+  task: string;
+  model: string;
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+  latency_ms: number;
+  estimated_cost_usd: number | null;
+  request_id: string | null;
+  details: Record<string, unknown>;
+  created_at: string;
+}
+
+export async function getBackups(): Promise<BackupSnapshot> {
+  return request<BackupSnapshot>("/api/system/backups");
+}
+
+export async function getAudit(limit = 10): Promise<{ items: AuditEntry[] }> {
+  return request<{ items: AuditEntry[] }>(`/api/system/audit?limit=${limit}`);
+}
+
+export async function getUsage(days = 30): Promise<UsageSummary> {
+  return request<UsageSummary>(`/api/system/usage?days=${days}`);
+}
+
 export type SourceStatus =
   | "queued"
   | "processing"

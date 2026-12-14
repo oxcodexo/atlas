@@ -17,6 +17,7 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
+from atlas.backups import BackupError, BackupService, backup_due
 from atlas.config import Settings, get_settings
 from atlas.conversion import DoclingConverter
 from atlas.db import Database
@@ -24,13 +25,15 @@ from atlas.embeddings import EMBEDDING_JOB_KIND, EmbeddingService
 from atlas.ingestion import IngestionService
 from atlas.llamaparse import LlamaParseClient
 from atlas.logging import configure_logging
-from atlas.models import Job, WorkerHeartbeat
+from atlas.models import BackupRun, Job, WorkerHeartbeat
 from atlas.runtime_settings import (
     IngestionRuntimeSettings,
     resolve_ingestion_settings,
 )
 
 logger = logging.getLogger("atlas.worker")
+
+BACKUP_JOB_KIND = "system.backup"
 
 
 def _now() -> datetime:
@@ -75,6 +78,7 @@ class Worker:
 
     async def run_once(self) -> bool:
         await self.heartbeat()
+        await self._schedule_backup_if_due()
         job = await self._claim_job()
         if job is None:
             return False
@@ -107,6 +111,48 @@ class Worker:
                 await asyncio.wait_for(stop.wait(), timeout=self.settings.worker_heartbeat_seconds)
             except TimeoutError:
                 continue
+
+    async def _schedule_backup_if_due(self) -> None:
+        if not self.settings.backup_configured:
+            return
+        now = _now()
+        async with self.db.session() as session:
+            active = await session.scalar(
+                select(Job.id)
+                .where(
+                    Job.kind == BACKUP_JOB_KIND,
+                    Job.status.in_(("queued", "running")),
+                )
+                .limit(1)
+            )
+            if active is not None:
+                return
+            latest = await session.scalar(
+                select(BackupRun).order_by(BackupRun.created_at.desc()).limit(1)
+            )
+            if latest is None:
+                due = True
+            elif latest.status == "failed":
+                due = backup_due(
+                    latest.finished_at or latest.created_at,
+                    now=now,
+                    interval_hours=min(self.settings.backup_interval_hours, 1.0),
+                )
+            else:
+                due = backup_due(
+                    latest.finished_at or latest.created_at,
+                    now=now,
+                    interval_hours=self.settings.backup_interval_hours,
+                )
+            if not due:
+                return
+            session.add(
+                Job(
+                    kind=BACKUP_JOB_KIND,
+                    payload={"trigger": "scheduled"},
+                )
+            )
+            await session.commit()
 
     async def _claim_job(self) -> Job | None:
         now = _now()
@@ -179,7 +225,22 @@ class Worker:
             "noop": self._handle_noop,
             "source.ingest": self._handle_source_ingest,
             EMBEDDING_JOB_KIND: self._handle_reembed,
+            BACKUP_JOB_KIND: self._handle_backup,
         }
+
+    async def _handle_backup(self, job: Job) -> None:
+        service = BackupService(self.settings, self.db)
+        payload = job.payload or {}
+        trigger = payload.get("trigger")
+        await service.run(trigger=trigger if isinstance(trigger, str) else "scheduled")
+        if not self.settings.backup_restore_test:
+            return
+        try:
+            await service.test_restore()
+        except BackupError:
+            # The backup itself is still usable. The restore-test row records
+            # the failure so the system page can surface it.
+            logger.exception("restore rehearsal failed")
 
     async def _handle_noop(self, job: Job) -> None:
         await asyncio.sleep(0)

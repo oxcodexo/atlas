@@ -21,10 +21,14 @@ load_secret() {
 load_secret ATLAS_DB_PASSWORD
 load_secret ATLAS_SECRET_KEY
 load_secret ATLAS_ADMIN_PASSWORD
+load_secret ATLAS_BACKUP_RESTIC_PASSWORD
 
 if [ "$(id -u)" = "0" ]; then
-    mkdir -p /home/atlas/.cache /data/sources /data/wiki
-    chown -R atlas:atlas /home/atlas/.cache /data/sources /data/wiki
+    mkdir -p /home/atlas/.cache /data/sources /data/wiki /app/backups
+    chown -R atlas:atlas /home/atlas/.cache /data/sources /data/wiki /app/backups
+    if [ -d /app/restored-config ]; then
+        chown -R atlas:atlas /app/restored-config
+    fi
     exec gosu atlas "$@"
 fi
 

@@ -8,17 +8,19 @@ import getpass
 import json
 import sys
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 import httpx
 from sqlalchemy import desc, select
 
 from atlas.auth_service import set_user_password
+from atlas.backups import BackupError, BackupService
 from atlas.config import Settings, get_settings
 from atlas.db import Database
 from atlas.doctor import DoctorRunner
 from atlas.mcp_tokens import McpTokenError, rotate_mcp_token, token_status
-from atlas.models import WorkerHeartbeat
+from atlas.models import BackupRun, RestoreTest, WorkerHeartbeat
 from atlas.scopes import MCP_SCOPES
 from atlas.security import Security
 
@@ -69,6 +71,40 @@ def main(argv: list[str] | None = None) -> None:
     )
     status.add_argument("--json", action="store_true", dest="as_json")
 
+    backup_run = subparsers.add_parser(
+        "backup-run",
+        help="create an encrypted backup now",
+    )
+    backup_run.add_argument("--trigger", default="manual")
+    backup_run.add_argument(
+        "--test-restore",
+        action="store_true",
+        help="also rehearse a restore into a scratch database",
+    )
+
+    backup_list = subparsers.add_parser("backup-list", help="list recent backups")
+    backup_list.add_argument("--limit", type=int, default=20)
+    backup_list.add_argument("--json", action="store_true", dest="as_json")
+
+    backup_restore = subparsers.add_parser(
+        "backup-restore",
+        help="restore the latest backup (or one backup ID) over the live stack",
+    )
+    backup_restore.add_argument("--backup-id")
+    backup_restore.add_argument(
+        "--target",
+        type=Path,
+        help="root directory for restored configuration (default: ATLAS_BACKUP_CONFIG_ROOT)",
+    )
+    backup_restore.add_argument("--skip-database", action="store_true")
+    backup_restore.add_argument("--skip-files", action="store_true")
+
+    restore_test = subparsers.add_parser(
+        "backup-test-restore",
+        help="rehearse a restore without touching the live database",
+    )
+    restore_test.add_argument("--backup-id")
+
     subparsers.add_parser("version", help="print the version")
 
     args = parser.parse_args(argv)
@@ -84,6 +120,34 @@ def main(argv: list[str] | None = None) -> None:
         raise SystemExit(asyncio.run(_rotate_tokens(settings, args.scope, args.token)))
     elif args.command == "mcp-token-status":
         raise SystemExit(asyncio.run(_print_token_status(settings, as_json=args.as_json)))
+    elif args.command == "backup-run":
+        raise SystemExit(
+            asyncio.run(
+                _backup_run(
+                    settings,
+                    trigger=args.trigger,
+                    test_restore=args.test_restore,
+                )
+            )
+        )
+    elif args.command == "backup-list":
+        raise SystemExit(
+            asyncio.run(_backup_list(settings, limit=args.limit, as_json=args.as_json))
+        )
+    elif args.command == "backup-restore":
+        raise SystemExit(
+            asyncio.run(
+                _backup_restore(
+                    settings,
+                    run_id=args.backup_id,
+                    target=args.target,
+                    restore_database=not args.skip_database,
+                    restore_files=not args.skip_files,
+                )
+            )
+        )
+    elif args.command == "backup-test-restore":
+        raise SystemExit(asyncio.run(_backup_test_restore(settings, run_id=args.backup_id)))
     elif args.command == "version":
         print(settings.version)
 
@@ -174,6 +238,154 @@ async def _print_token_status(settings: Settings, *, as_json: bool) -> int:
             f"{row['rotated_at'] or '-'}"
         )
     return 0
+
+
+async def _backup_run(
+    settings: Settings,
+    *,
+    trigger: str,
+    test_restore: bool,
+) -> int:
+    db = Database(settings.database_dsn)
+    try:
+        service = BackupService(settings, db)
+        run = await service.run(trigger=trigger)
+        print(json.dumps(_backup_body(run), ensure_ascii=False, indent=2))
+        if not test_restore:
+            return 0
+        test = await service.test_restore()
+        print(json.dumps(_restore_test_body(test), ensure_ascii=False, indent=2))
+        return 0 if test.status == "succeeded" else 1
+    except BackupError as exc:
+        print(f"{exc.code}: {exc.message}", file=sys.stderr)
+        return 1
+    finally:
+        await db.dispose()
+
+
+async def _backup_list(settings: Settings, *, limit: int, as_json: bool) -> int:
+    db = Database(settings.database_dsn)
+    try:
+        async with db.session() as session:
+            rows = list(
+                await session.scalars(
+                    select(BackupRun).order_by(BackupRun.created_at.desc()).limit(limit)
+                )
+            )
+    finally:
+        await db.dispose()
+    bodies = [_backup_body(row) for row in rows]
+    if as_json:
+        print(json.dumps(bodies, ensure_ascii=False, indent=2))
+        return 0
+    print("CREATED AT                  STATUS     SIZE       SNAPSHOT")
+    for body in bodies:
+        print(
+            f"{body['created_at'] or '-':<27} "
+            f"{body['status']:<10} "
+            f"{_format_bytes(body['size_bytes']):<10} "
+            f"{body['snapshot_id'] or '-'}"
+        )
+    return 0
+
+
+async def _backup_restore(
+    settings: Settings,
+    *,
+    run_id: str | None,
+    target: Path | None,
+    restore_database: bool,
+    restore_files: bool,
+) -> int:
+    db = Database(settings.database_dsn)
+    try:
+        result = await BackupService(settings, db).restore(
+            target_root=target,
+            run_id=run_id,
+            restore_database=restore_database,
+            restore_files=restore_files,
+        )
+        print(
+            json.dumps(
+                {
+                    "backup_id": str(result.run.id),
+                    "snapshot_id": result.run.snapshot_id,
+                    "database_restored": result.database_restored,
+                    "wiki_restored": result.wiki_restored,
+                    "sources_restored": result.sources_restored,
+                    "config_restored": result.config_restored,
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
+        return 0
+    except BackupError as exc:
+        print(f"{exc.code}: {exc.message}", file=sys.stderr)
+        return 1
+    finally:
+        await db.dispose()
+
+
+async def _backup_test_restore(settings: Settings, *, run_id: str | None) -> int:
+    db = Database(settings.database_dsn)
+    try:
+        test = await BackupService(settings, db).test_restore(run_id)
+        print(json.dumps(_restore_test_body(test), ensure_ascii=False, indent=2))
+        return 0 if test.status == "succeeded" else 1
+    except BackupError as exc:
+        print(f"{exc.code}: {exc.message}", file=sys.stderr)
+        return 1
+    finally:
+        await db.dispose()
+
+
+def _backup_body(run: BackupRun) -> dict[str, Any]:
+    return {
+        "id": str(run.id),
+        "trigger": run.trigger,
+        "status": run.status,
+        "snapshot_id": run.snapshot_id,
+        "size_bytes": run.size_bytes,
+        "database_bytes": run.database_bytes,
+        "wiki_bytes": run.wiki_bytes,
+        "sources_bytes": run.sources_bytes,
+        "config_bytes": run.config_bytes,
+        "error": run.error,
+        "created_at": _iso(run.created_at),
+        "finished_at": _iso(run.finished_at),
+        "pruned_at": _iso(run.pruned_at),
+    }
+
+
+def _restore_test_body(test: RestoreTest) -> dict[str, Any]:
+    return {
+        "id": str(test.id),
+        "backup_run_id": str(test.backup_run_id) if test.backup_run_id else None,
+        "status": test.status,
+        "details": test.details or {},
+        "error": test.error,
+        "duration_ms": test.duration_ms,
+        "created_at": _iso(test.created_at),
+        "finished_at": _iso(test.finished_at),
+    }
+
+
+def _iso(moment: datetime | None) -> str | None:
+    if moment is None:
+        return None
+    return moment.astimezone(UTC).isoformat().replace("+00:00", "Z")
+
+
+def _format_bytes(size: int | None) -> str:
+    if size is None:
+        return "-"
+    value = float(size)
+    for unit in ("B", "KiB", "MiB", "GiB"):
+        if value < 1024 or unit == "GiB":
+            return f"{value:.1f} {unit}"
+        value /= 1024
+    return f"{value:.1f} GiB"
 
 
 async def run_doctor_cli(

@@ -130,6 +130,7 @@ class FakeUpstream:
         self.embedding_fn: Callable[[str], list[float]] | None = None
         self.embedding_inputs: list[list[str]] = []
         self.chat_requests: list[dict[str, Any]] = []
+        self.chat_usage: dict[str, Any] | None = None
         self.chat_response_model = "openai/gpt-4o-mini"
         self.embedding_response_model = "openai/text-embedding-3-small"
         self.requests: list[httpx.Request] = []
@@ -195,6 +196,9 @@ class FakeUpstream:
             status,
             json={"error": {"message": f"erreur simulée HTTP {status}"}},
         )
+
+    def _usage_payload(self) -> dict[str, Any]:
+        return {"usage": self.chat_usage} if self.chat_usage is not None else {}
 
     def _chat(self) -> httpx.Response:
         return httpx.Response(
@@ -308,6 +312,7 @@ class FakeUpstream:
                 "id": "chatcmpl-draft",
                 "object": "chat.completion",
                 "model": self.chat_response_model,
+                **self._usage_payload(),
                 "choices": [
                     {
                         "index": 0,
@@ -334,6 +339,7 @@ class FakeUpstream:
                 "id": "chatcmpl-quiz",
                 "object": "chat.completion",
                 "model": self.chat_response_model,
+                **self._usage_payload(),
                 "choices": [
                     {
                         "index": 0,
@@ -482,6 +488,7 @@ class FakeUpstream:
                 "id": "chatcmpl-judge",
                 "object": "chat.completion",
                 "model": self.chat_response_model,
+                **self._usage_payload(),
                 "choices": [
                     {
                         "index": 0,
@@ -626,7 +633,8 @@ async def clean_database(postgres_url: str, settings: Settings) -> AsyncIterator
                 "worker_heartbeats, doctor_runs, system_config, chunks, source_pages, "
                 "sources, concept_edges, concept_mastery, wiki_links, wiki_evidence, "
                 "wiki_pages, embedding_cache, chunk_embeddings, wiki_page_embeddings, "
-                "review_items, quiz_attempts, quiz_items, quizzes, audit_log, mcp_tokens "
+                "review_items, quiz_attempts, quiz_items, quizzes, audit_log, mcp_tokens, "
+                "backup_runs, restore_tests, usage_events "
                 "RESTART IDENTITY CASCADE"
             )
         )

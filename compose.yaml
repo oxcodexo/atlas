@@ -16,6 +16,7 @@ x-database-env: &database-env
 x-app-secrets: &app-secrets
   - db_password
   - secret_key
+  - restic_password
 
 services:
   db:
@@ -97,14 +98,30 @@ services:
       ATLAS_DOCLING_FORMULA_ENRICHMENT: ${ATLAS_DOCLING_FORMULA_ENRICHMENT:-true}
       ATLAS_INGESTION_QUALITY_THRESHOLD: ${ATLAS_INGESTION_QUALITY_THRESHOLD:-0.5}
       ATLAS_LLAMAPARSE_FALLBACK_ENABLED: ${ATLAS_LLAMAPARSE_FALLBACK_ENABLED:-true}
+      ATLAS_BACKUP_ENABLED: ${ATLAS_BACKUP_ENABLED:-true}
+      ATLAS_BACKUP_DIR: /app/backups
+      ATLAS_BACKUP_RESTIC_REPOSITORY: /app/backups/restic
+      ATLAS_BACKUP_RESTIC_PASSWORD_FILE: /run/secrets/restic_password
+      ATLAS_BACKUP_CONFIG_ROOT: /config
       ATLAS_LOG_LEVEL: ${ATLAS_LOG_LEVEL:-INFO}
     secrets:
       - db_password
       - secret_key
       - admin_password
+      - restic_password
     volumes:
       - sources:/data/sources
       - wiki:/data/wiki
+      - backups:/app/backups
+      - ./.env:/config/.env:ro
+      - ./compose.yaml:/config/compose.yaml:ro
+      - ./compose.dev.yaml:/config/compose.dev.yaml:ro
+      - ./alembic.ini:/config/alembic.ini:ro
+      - ./pyproject.toml:/config/pyproject.toml:ro
+      - ./Dockerfile:/config/Dockerfile:ro
+      - ./docker:/config/docker:ro
+      - ./scripts:/config/scripts:ro
+      - ./restored-config:/app/restored-config
     ports:
       - "127.0.0.1:8000:8000"
     networks:
@@ -156,12 +173,26 @@ services:
       ATLAS_DOCLING_FORMULA_ENRICHMENT: ${ATLAS_DOCLING_FORMULA_ENRICHMENT:-true}
       ATLAS_INGESTION_QUALITY_THRESHOLD: ${ATLAS_INGESTION_QUALITY_THRESHOLD:-0.5}
       ATLAS_LLAMAPARSE_FALLBACK_ENABLED: ${ATLAS_LLAMAPARSE_FALLBACK_ENABLED:-true}
+      ATLAS_BACKUP_ENABLED: ${ATLAS_BACKUP_ENABLED:-true}
+      ATLAS_BACKUP_DIR: /app/backups
+      ATLAS_BACKUP_RESTIC_REPOSITORY: /app/backups/restic
+      ATLAS_BACKUP_RESTIC_PASSWORD_FILE: /run/secrets/restic_password
+      ATLAS_BACKUP_CONFIG_ROOT: /config
       LLAMA_CLOUD_API_KEY: ${LLAMA_CLOUD_API_KEY:-}
       ATLAS_LOG_LEVEL: ${ATLAS_LOG_LEVEL:-INFO}
     secrets: *app-secrets
     volumes:
       - sources:/data/sources
       - wiki:/data/wiki
+      - backups:/app/backups
+      - ./.env:/config/.env:ro
+      - ./compose.yaml:/config/compose.yaml:ro
+      - ./compose.dev.yaml:/config/compose.dev.yaml:ro
+      - ./alembic.ini:/config/alembic.ini:ro
+      - ./pyproject.toml:/config/pyproject.toml:ro
+      - ./Dockerfile:/config/Dockerfile:ro
+      - ./docker:/config/docker:ro
+      - ./scripts:/config/scripts:ro
       - docling-cache:/home/atlas/.cache
     networks:
       - data
@@ -342,6 +373,7 @@ volumes:
   openclaw-state:
   sources:
   wiki:
+  backups:
   docling-cache:
 
 secrets:
@@ -351,3 +383,5 @@ secrets:
     file: ./secrets/secret_key.txt
   admin_password:
     file: ./secrets/admin_password.txt
+  restic_password:
+    file: ./secrets/restic_password.txt

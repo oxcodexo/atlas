@@ -139,6 +139,11 @@ async def logout(
     settings: SettingsDep,
     session: Annotated[AuthSession, Depends(require_session_csrf)],
 ) -> Response:
+    await auth_service.record_auth_audit(
+        db,
+        actor=session.user.username,
+        action="auth.logout",
+    )
     await auth_service.revoke_session(db, session)
     response.delete_cookie(settings.session_cookie_name, path="/")
     response.delete_cookie(settings.csrf_cookie_name, path="/")

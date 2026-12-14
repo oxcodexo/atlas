@@ -291,6 +291,7 @@ can mount as files are stored under `secrets/` (directory mode `700`, files mode
 | `secrets/db_password.txt` | `db` (`POSTGRES_PASSWORD_FILE`) and `study`/`worker`/`migrate` |
 | `secrets/secret_key.txt` | `study`, `worker`, `migrate` — application secret reserved for signing/encryption as features land |
 | `secrets/admin_password.txt` | first-run local account bootstrap |
+| `secrets/restic_password.txt` | `study` and `worker` — restic repository encryption |
 
 The gateway token and 9Router credentials stay in `.env` because those images
 read them from environment variables. `.env`, `secrets/`, and generated
@@ -304,6 +305,39 @@ chmod 600 secrets/* .env
 Configuration is validated at boot. The stack refuses to start if the database
 password or a 32+ character `ATLAS_SECRET_KEY`/`ATLAS_SECRET_KEY_FILE` is
 missing.
+
+## Backups and restore
+
+The worker creates a daily backup when `ATLAS_BACKUP_ENABLED` is set and a
+restic password is configured. Each run stages a PostgreSQL custom-format dump,
+a Git bundle of the wiki, a tarball of the sources, and a tarball of the
+configuration listed in `ATLAS_BACKUP_CONFIG_PATHS` and
+`ATLAS_BACKUP_CONFIG_DIRS`, then stores them in the encrypted restic repository.
+Retention keeps the newest snapshot in each of the last
+`ATLAS_BACKUP_KEEP_DAILY` days, `ATLAS_BACKUP_KEEP_WEEKLY` weeks, and
+`ATLAS_BACKUP_KEEP_MONTHLY` months.
+
+The system page shows the latest run, its size and status, and the last
+successful restore rehearsal. Rehearsals run after each scheduled backup unless
+`ATLAS_BACKUP_RESTORE_TEST=false`; they restore the dump into a scratch database
+and verify the wiki bundle and archives without touching live data.
+
+To rebuild the stack from the latest backup:
+
+```bash
+scripts/restore.sh
+```
+
+The script stops `study` and `worker`, restores the database, wiki, and sources,
+and writes configuration files to `restored-config/` for review before copying
+them back into the repository. Set `ATLAS_RESTORE_CONFIG_TARGET` to choose a
+different host directory. Manual operations are also available inside the study
+container:
+
+```bash
+docker compose run --rm --no-deps study atlas backup-run --test-restore
+docker compose run --rm --no-deps study atlas backup-list
+```
 
 ## Development
 

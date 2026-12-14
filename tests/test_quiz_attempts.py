@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import httpx
 import pytest
+from sqlalchemy import select
 
 from atlas.db import Database
+from atlas.models import AuditLog
 from tests.test_drafting import publish_source
 from tests.test_quizzes import quiz_body
 from tests.test_sources import authenticate
@@ -102,6 +104,20 @@ async def test_multiple_choice_attempt_is_graded_with_feedback_and_citations(
     assert stored[0]["score"] == 1.0
     assert stored[0]["duration_seconds"] == 42
     assert stored[0]["answers"][0]["item_id"] == item["id"]
+
+    async with database.session() as session:
+        audits = list(
+            await session.scalars(
+                select(AuditLog).where(
+                    AuditLog.action == "quiz.attempt",
+                    AuditLog.target_id == quiz["id"],
+                )
+            )
+        )
+    assert len(audits) == 1
+    assert audits[0].actor == "student"
+    assert audits[0].details["score"] == 1.0
+    assert audits[0].details["attempt_id"] == attempt["id"]
 
 
 async def test_incorrect_multiple_choice_is_scored_zero_with_the_correct_answer(

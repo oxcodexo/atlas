@@ -22,6 +22,7 @@ import json
 import logging
 import math
 import re
+import time
 import uuid
 from dataclasses import dataclass
 from typing import Any, Literal, cast
@@ -41,6 +42,7 @@ from atlas.progress import record_attempt as record_mastery_attempt
 from atlas.review import ReviewService
 from atlas.sandbox import SandboxClient, SandboxError
 from atlas.sensitivity import may_leave_machine
+from atlas.usage import record_response_usage
 from atlas.wiki import (
     OFFICIAL_SOURCE_KINDS,
     PAGE_ID_RE,
@@ -656,6 +658,8 @@ class QuizService:
         for attempt in range(1, QUIZ_MAX_ATTEMPTS + 1):
             try:
                 content = await self._generate(
+                    session=session,
+                    actor=actor,
                     course=course,
                     concepts=concepts,
                     mode=mode,
@@ -868,8 +872,10 @@ class QuizService:
             citations = await self._item_citations(row, resolver)
             graded.append(
                 await self._grade_item(
+                    session,
                     row,
                     submitted_by_id[str(row.id)],
+                    actor=actor,
                     citations=citations,
                     language=cast(UserLanguage, quiz.language),
                 )
@@ -986,9 +992,11 @@ class QuizService:
 
     async def _grade_item(
         self,
+        session: AsyncSession,
         item: QuizItem,
         submitted: SubmittedAnswer,
         *,
+        actor: str,
         citations: list[dict[str, Any]],
         language: UserLanguage,
     ) -> dict[str, Any]:
@@ -1057,8 +1065,10 @@ class QuizService:
             is_correct = abs(value - expected) <= tolerance
         elif item.mode == SHORT_ANSWER:
             return await self._grade_short_answer(
+                session,
                 item,
                 submitted,
+                actor=actor,
                 citations=citations,
                 language=language,
             )
@@ -1168,9 +1178,11 @@ class QuizService:
 
     async def _grade_short_answer(
         self,
+        session: AsyncSession,
         item: QuizItem,
         submitted: SubmittedAnswer,
         *,
+        actor: str,
         citations: list[dict[str, Any]],
         language: UserLanguage,
     ) -> dict[str, Any]:
@@ -1218,7 +1230,9 @@ class QuizService:
             )
 
         judged = await self._judge_answer(
+            session,
             item,
+            actor=actor,
             answer=answer,
             reference_answer=reference_answer.strip(),
             rubric=rubric,
@@ -1263,8 +1277,10 @@ class QuizService:
 
     async def _judge_answer(
         self,
+        session: AsyncSession,
         item: QuizItem,
         *,
+        actor: str,
         answer: str,
         reference_answer: str,
         rubric: list[dict[str, Any]],
@@ -1277,7 +1293,9 @@ class QuizService:
         validation_issues: list[dict[str, Any]] = []
         for attempt in range(1, JUDGE_MAX_ATTEMPTS + 1):
             content = await self._call_judge(
+                session,
                 item,
+                actor=actor,
                 answer=answer,
                 reference_answer=reference_answer,
                 rubric=rubric,
@@ -1312,8 +1330,10 @@ class QuizService:
 
     async def _call_judge(
         self,
+        session: AsyncSession,
         item: QuizItem,
         *,
+        actor: str,
         answer: str,
         reference_answer: str,
         rubric: list[dict[str, Any]],
@@ -1381,6 +1401,7 @@ class QuizService:
         headers: dict[str, str] = {}
         if self.settings.router_api_key is not None:
             headers["Authorization"] = f"Bearer {self.settings.router_api_key.get_secret_value()}"
+        started = time.perf_counter()
         try:
             async with httpx.AsyncClient(
                 timeout=self.settings.quiz_generation_timeout_seconds,
@@ -1430,6 +1451,17 @@ class QuizService:
             body = response.json()
         except ValueError:
             return ""
+        try:
+            await record_response_usage(
+                session,
+                body=body,
+                actor=actor,
+                task="quiz.judge",
+                fallback_model=self.settings.chat_model,
+                latency_ms=int((time.perf_counter() - started) * 1000),
+            )
+        except Exception:  # pragma: no cover - accounting must not lose the grade
+            logger.exception("quiz judge usage recording failed")
         choices = body.get("choices") if isinstance(body, dict) else None
         if not isinstance(choices, list) or not choices:
             return ""
@@ -2237,6 +2269,8 @@ class QuizService:
     async def _generate(
         self,
         *,
+        session: AsyncSession,
+        actor: str,
         course: str,
         concepts: list[str],
         mode: str,
@@ -2312,6 +2346,7 @@ class QuizService:
         headers: dict[str, str] = {}
         if self.settings.router_api_key is not None:
             headers["Authorization"] = f"Bearer {self.settings.router_api_key.get_secret_value()}"
+        started = time.perf_counter()
         try:
             async with httpx.AsyncClient(
                 timeout=self.settings.quiz_generation_timeout_seconds,
@@ -2364,6 +2399,18 @@ class QuizService:
             body = response.json()
         except ValueError:
             return ""
+        try:
+            await record_response_usage(
+                session,
+                body=body,
+                actor=actor,
+                task="quiz.generate",
+                fallback_model=self.settings.chat_model,
+                latency_ms=int((time.perf_counter() - started) * 1000),
+                details={"mode": mode, "count": count},
+            )
+        except Exception:  # pragma: no cover - accounting must not lose the quiz
+            logger.exception("quiz generation usage recording failed")
         choices = body.get("choices") if isinstance(body, dict) else None
         if not isinstance(choices, list) or not choices:
             return ""

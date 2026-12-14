@@ -55,6 +55,7 @@ ensure_env_secret ROUTER_JWT_SECRET
 ensure_secret_file secrets/db_password.txt 24
 ensure_secret_file secrets/secret_key.txt 32
 ensure_secret_file secrets/admin_password.txt 24
+ensure_secret_file secrets/restic_password.txt 32
 
 chmod 600 .env secrets/*
 
@@ -66,6 +67,7 @@ Local secrets are ready.
   secrets/db_password.txt    mode 600
   secrets/secret_key.txt     mode 600
   secrets/admin_password.txt mode 600
+  secrets/restic_password.txt mode 600
 
 The initial local account is `student`; its password is in
 secrets/admin_password.txt. Change it after first login with:

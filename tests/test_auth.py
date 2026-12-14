@@ -4,7 +4,7 @@ import httpx
 from sqlalchemy import select
 
 from atlas.db import Database
-from atlas.models import User
+from atlas.models import AuditLog, User
 from tests.conftest import TEST_PASSWORD
 
 
@@ -184,3 +184,57 @@ async def test_password_is_hashed_with_argon2id(
     assert password_hash is not None
     assert password_hash.startswith("$argon2id$")
     assert TEST_PASSWORD not in password_hash
+
+
+async def test_auth_events_are_audited_without_credentials(
+    client: httpx.AsyncClient, database: Database, login
+) -> None:
+    token = (await client.get("/api/auth/csrf")).json()["csrf_token"]
+    failed = await client.post(
+        "/api/auth/login",
+        json={"username": "student", "password": "wrong-password"},
+        headers={"X-CSRF-Token": token},
+    )
+    assert failed.status_code == 401
+    assert (await login(client)).status_code == 200
+    logout = await client.post(
+        "/api/auth/logout",
+        headers={"X-CSRF-Token": client.cookies.get("atlas_csrf")},
+    )
+    assert logout.status_code == 204
+
+    async with database.session() as session:
+        rows = list(
+            await session.scalars(
+                select(AuditLog).where(AuditLog.target_type == "auth").order_by(AuditLog.id)
+            )
+        )
+
+    assert [row.action for row in rows] == [
+        "auth.login_failed",
+        "auth.login",
+        "auth.logout",
+    ]
+    assert {row.actor for row in rows} == {"student"}
+    serialized = " ".join(str(row.details) for row in rows)
+    assert TEST_PASSWORD not in serialized
+    assert "wrong-password" not in serialized
+    assert client.cookies.get("atlas_session") is None
+
+
+async def test_system_audit_endpoint_lists_auth_events(
+    client: httpx.AsyncClient, database: Database, login
+) -> None:
+    assert (await login(client)).status_code == 200
+    headers = {"X-CSRF-Token": client.cookies.get("atlas_csrf")}
+
+    response = await client.get(
+        "/api/system/audit?action=auth.login",
+        headers=headers,
+    )
+    assert response.status_code == 200, response.text
+    items = response.json()["items"]
+    assert len(items) == 1
+    assert items[0]["action"] == "auth.login"
+    assert items[0]["actor"] == "student"
+    assert items[0]["target_type"] == "auth"

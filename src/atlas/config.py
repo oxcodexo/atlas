@@ -97,6 +97,30 @@ class Settings(BaseSettings):
     worker_poll_seconds: float = 1.0
     worker_id: str | None = None
 
+    # Encrypted backups. Restic owns the encrypted repository; the study
+    # service stages a dump, wiki bundle, sources, and configuration into it.
+    backup_enabled: bool = True
+    backup_dir: Path = Field(default=Path("backups"))
+    backup_interval_hours: float = 24.0
+    backup_keep_daily: int = 7
+    backup_keep_weekly: int = 4
+    backup_keep_monthly: int = 3
+    backup_restic_repository: Path | None = None
+    backup_restic_password: SecretStr | None = None
+    backup_restic_password_file: Path | None = None
+    backup_command_timeout_seconds: float = 3600.0
+    backup_restore_test: bool = True
+    backup_restore_test_database: bool = True
+    backup_pg_dump: str = "pg_dump"
+    backup_pg_restore: str = "pg_restore"
+    backup_restic: str = "restic"
+    backup_psql: str = "psql"
+    backup_config_root: Path = Field(default=Path("."))
+    backup_config_paths: str = (
+        ".env,compose.yaml,compose.dev.yaml,alembic.ini,pyproject.toml,Dockerfile"
+    )
+    backup_config_dirs: str = "docker,scripts"
+
     source_dir: Path = Field(default=Path("sources"))
     wiki_dir: Path = Field(default=Path("wiki"))
     wiki_stale_draft_days: int = 30
@@ -150,6 +174,12 @@ class Settings(BaseSettings):
             secret = getattr(self, field)
             if secret is not None and not secret.get_secret_value().strip():
                 setattr(self, field, None)
+
+        if (
+            self.backup_restic_password is not None
+            and not self.backup_restic_password.get_secret_value().strip()
+        ):
+            self.backup_restic_password = None
 
         if (
             self.llama_cloud_api_key is not None
@@ -236,6 +266,18 @@ class Settings(BaseSettings):
             raise ValueError("ATLAS_HYBRID_CANDIDATE_LIMIT must be at least 1")
         if not 0 <= self.hybrid_max_cosine_distance <= 2:
             raise ValueError("ATLAS_HYBRID_MAX_COSINE_DISTANCE must be between 0 and 2")
+        if self.backup_interval_hours <= 0:
+            raise ValueError("ATLAS_BACKUP_INTERVAL_HOURS must be positive")
+        if self.backup_keep_daily < 1:
+            raise ValueError("ATLAS_BACKUP_KEEP_DAILY must be at least 1")
+        if self.backup_keep_weekly < 1:
+            raise ValueError("ATLAS_BACKUP_KEEP_WEEKLY must be at least 1")
+        if self.backup_keep_monthly < 1:
+            raise ValueError("ATLAS_BACKUP_KEEP_MONTHLY must be at least 1")
+        if self.backup_command_timeout_seconds <= 0:
+            raise ValueError("ATLAS_BACKUP_COMMAND_TIMEOUT_SECONDS must be positive")
+        if not str(self.backup_dir).strip():
+            raise ValueError("ATLAS_BACKUP_DIR must not be empty")
         return self
 
     @property
@@ -251,6 +293,24 @@ class Settings(BaseSettings):
     @property
     def gateway_health_url(self) -> str:
         return f"{self.gateway_url}/"
+
+    @property
+    def restic_repository(self) -> Path:
+        return self.backup_restic_repository or (self.backup_dir / "restic")
+
+    @property
+    def backup_configured(self) -> bool:
+        return self.backup_enabled and (
+            self.backup_restic_password is not None or self.backup_restic_password_file is not None
+        )
+
+    @property
+    def backup_config_path_list(self) -> list[str]:
+        return [item.strip() for item in self.backup_config_paths.split(",") if item.strip()]
+
+    @property
+    def backup_config_dir_list(self) -> list[str]:
+        return [item.strip() for item in self.backup_config_dirs.split(",") if item.strip()]
 
 
 def _read_secret(path: Path) -> str:
