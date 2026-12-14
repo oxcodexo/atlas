@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import quote
 
 from pydantic import AliasChoices, Field, SecretStr, field_validator, model_validator
@@ -33,7 +33,11 @@ class Settings(BaseSettings):
 
     public_base_url: str = "http://127.0.0.1:8000"
     extra_allowed_origins: str = ""
-    cookie_secure: bool = False
+    # ``auto`` marks cookies Secure only when the request arrives over HTTPS,
+    # so direct loopback HTTP keeps working while a TLS-terminating reverse
+    # proxy such as Tailscale Serve gets Secure cookies. ``true``/``false``
+    # force the class of service.
+    cookie_secure: bool | Literal["auto"] = "auto"
 
     # Database: either a complete URL or the individual parts. The password may
     # come from a Docker secret file.
@@ -153,6 +157,12 @@ class Settings(BaseSettings):
             if origin.strip()
         )
         return origins
+
+    def cookie_secure_for(self, scheme: str) -> bool:
+        """Whether cookies on a request with this URL scheme need ``Secure``."""
+        if isinstance(self.cookie_secure, bool):
+            return self.cookie_secure
+        return scheme.lower() == "https"
 
     @field_validator("embedding_dimension", mode="before")
     @classmethod

@@ -142,6 +142,7 @@ FORBIDDEN_TOOL_NAMES = {
 }
 EXPECTED_ENV = {
     "ATLAS_ROUTER_API_KEY": "router-key",
+    "ATLAS_TAILSCALE_CONTROL_UI_ORIGIN": "https://atlas-test.tailnet.ts.net:8443",
     **{f"ATLAS_{scope.upper()}_MCP_TOKEN": f"{scope}-mcp-token" for scope in AGENT_IDS},
     **{f"OPENCLAW_{agent_id.upper()}_MODEL": f"{agent_id}-model" for agent_id in AGENT_IDS},
 }
@@ -178,6 +179,17 @@ def test_openclaw_config_is_json_and_only_references_known_env() -> None:
 
     assert references
     assert references <= set(EXPECTED_ENV)
+
+
+def test_control_ui_allows_configured_loopback_and_tailnet_origins() -> None:
+    origins = config()["gateway"]["controlUi"]["allowedOrigins"]
+
+    assert "http://localhost:18789" in origins
+    # The Compose default resolves this to http://127.0.0.1:18789, so the
+    # loopback UI keeps working. The Tailscale Serve script switches it to the
+    # tailnet HTTPS origin without editing the versioned gateway config.
+    assert EXPECTED_ENV["ATLAS_TAILSCALE_CONTROL_UI_ORIGIN"] in origins
+    assert "127.0.0.1:18789" not in " ".join(origins)
 
 
 def test_provider_declares_one_budgeted_model_connection_per_agent() -> None:
@@ -458,6 +470,10 @@ def test_compose_passes_every_agent_secret_and_mounts_the_scope_guard() -> None:
     volumes = gateway["volumes"]
 
     assert environment["ATLAS_ROUTER_API_KEY"] == "${ATLAS_ROUTER_API_KEY:-}"
+    assert (
+        environment["ATLAS_TAILSCALE_CONTROL_UI_ORIGIN"]
+        == "${ATLAS_TAILSCALE_CONTROL_UI_ORIGIN:-http://127.0.0.1:18789}"
+    )
     for scope in AGENT_IDS:
         key = f"ATLAS_{scope.upper()}_MCP_TOKEN"
         assert environment[key] == f"${{{key}:-}}"
@@ -482,6 +498,8 @@ def test_env_example_documents_every_agent_secret() -> None:
         assert f"ATLAS_{scope.upper()}_MCP_TOKEN=" in env_example
     for agent_id, model in DEFAULT_MODEL_ENV.items():
         assert f"{agent_id}={model}" in env_example
+    assert "ATLAS_TAILSCALE_CONTROL_UI_ORIGIN=http://127.0.0.1:18789" in env_example
+    assert "ATLAS_COOKIE_SECURE=auto" in env_example
 
 
 def test_smoke_routes_one_question_per_course_and_checks_the_delegation_audit() -> None:

@@ -56,11 +56,12 @@ class CsrfResponse(BaseModel):
 
 @router.get("/csrf", response_model=CsrfResponse)
 async def issue_csrf_token(
+    request: Request,
     response: Response,
     settings: SettingsDep,
 ) -> CsrfResponse:
     token = Security.new_token()
-    _set_csrf_cookie(response, settings, token)
+    _set_csrf_cookie(request, response, settings, token)
     return CsrfResponse(csrf_token=token)
 
 
@@ -82,8 +83,8 @@ async def login(
         password=payload.password,
         ip_address=client_ip,
     )
-    _set_session_cookie(response, settings, session_token)
-    _set_csrf_cookie(response, settings, csrf_token)
+    _set_session_cookie(request, response, settings, session_token)
+    _set_csrf_cookie(request, response, settings, csrf_token)
     auth_session = await auth_service.get_active_session(db, session_token)
     assert auth_session is not None
     return SessionResponse(
@@ -109,7 +110,7 @@ async def read_session(
     else:
         csrf_token = Security.new_token()
         await auth_service.rotate_csrf_token(db, session, csrf_token)
-        _set_csrf_cookie(response, settings, csrf_token)
+        _set_csrf_cookie(request, response, settings, csrf_token)
 
     return SessionResponse(
         user=UserResponse(
@@ -134,6 +135,7 @@ async def update_me(
 
 @router.post("/logout", status_code=204)
 async def logout(
+    request: Request,
     response: Response,
     db: Db,
     settings: SettingsDep,
@@ -145,25 +147,40 @@ async def logout(
         action="auth.logout",
     )
     await auth_service.revoke_session(db, session)
-    response.delete_cookie(settings.session_cookie_name, path="/")
-    response.delete_cookie(settings.csrf_cookie_name, path="/")
+    secure = settings.cookie_secure_for(request.url.scheme)
+    response.delete_cookie(
+        settings.session_cookie_name,
+        path="/",
+        secure=secure,
+        httponly=True,
+        samesite="lax",
+    )
+    response.delete_cookie(
+        settings.csrf_cookie_name,
+        path="/",
+        secure=secure,
+        httponly=False,
+        samesite="lax",
+    )
     response.status_code = 204
     return response
 
 
-def _set_session_cookie(response: Response, settings: Settings, token: str) -> None:
+def _set_session_cookie(
+    request: Request, response: Response, settings: Settings, token: str
+) -> None:
     response.set_cookie(
         key=settings.session_cookie_name,
         value=token,
         max_age=settings.session_ttl_hours * 3600,
         httponly=True,
         samesite="lax",
-        secure=settings.cookie_secure,
+        secure=settings.cookie_secure_for(request.url.scheme),
         path="/",
     )
 
 
-def _set_csrf_cookie(response: Response, settings: Settings, token: str) -> None:
+def _set_csrf_cookie(request: Request, response: Response, settings: Settings, token: str) -> None:
     # Readable by the SPA on purpose: the token is echoed in the request header.
     response.set_cookie(
         key=settings.csrf_cookie_name,
@@ -171,6 +188,6 @@ def _set_csrf_cookie(response: Response, settings: Settings, token: str) -> None
         max_age=settings.session_ttl_hours * 3600,
         httponly=False,
         samesite="lax",
-        secure=settings.cookie_secure,
+        secure=settings.cookie_secure_for(request.url.scheme),
         path="/",
     )

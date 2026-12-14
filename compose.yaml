@@ -66,7 +66,11 @@ services:
       <<: *database-env
       ATLAS_ENVIRONMENT: local
       ATLAS_PUBLIC_BASE_URL: ${ATLAS_PUBLIC_BASE_URL:-http://127.0.0.1:8000}
-      ATLAS_COOKIE_SECURE: ${ATLAS_COOKIE_SECURE:-false}
+      ATLAS_COOKIE_SECURE: ${ATLAS_COOKIE_SECURE:-auto}
+      # The study port is published on 127.0.0.1 only. Trust forwarded headers
+      # from the local Tailscale Serve proxy and Compose peers so HTTPS scheme
+      # and client IP reach the app. Never publish a non-loopback port.
+      FORWARDED_ALLOW_IPS: "*"
       ATLAS_SECRET_KEY_FILE: /run/secrets/secret_key
       ATLAS_ADMIN_USERNAME: ${ATLAS_ADMIN_USERNAME:-student}
       ATLAS_ADMIN_PASSWORD_FILE: /run/secrets/admin_password
@@ -273,6 +277,9 @@ services:
       OPENCLAW_GATEWAY_PORT: "18789"
       OPENCLAW_GATEWAY_BIND: lan
       OPENCLAW_GATEWAY_TOKEN: ${OPENCLAW_GATEWAY_TOKEN:?set OPENCLAW_GATEWAY_TOKEN in .env}
+      # Browser origin of the Control UI. The Tailscale Serve script sets this
+      # to https://<host>.<tailnet>.ts.net:8443 for tailnet access.
+      ATLAS_TAILSCALE_CONTROL_UI_ORIGIN: ${ATLAS_TAILSCALE_CONTROL_UI_ORIGIN:-http://127.0.0.1:18789}
       OPENCLAW_DISABLE_BONJOUR: "1"
       OPENCLAW_TZ: ${ATLAS_TIMEZONE:-Europe/Paris}
       # 9Router provider and the scoped MCP credentials for ATLAS and the six

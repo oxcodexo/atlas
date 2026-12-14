@@ -132,8 +132,134 @@ outbound HTTPS. `sandbox` is also internal and holds only the runner and the
 study service; the runner starts exercise containers with no network at all.
 Only the runner mounts `/var/run/docker.sock`; the study API, worker, gateway,
 and router never do. Only loopback ports are published. Do not change these
-mappings to `0.0.0.0` for convenience; remote access will use Tailscale Serve
-later.
+mappings to `0.0.0.0` for convenience; remote access uses Tailscale Serve (see
+[Remote access with Tailscale](#remote-access-with-tailscale)).
+
+## Remote access with Tailscale
+
+The default Compose stack publishes only `127.0.0.1` ports, so nothing is
+reachable from another device until Tailscale Serve is deliberately enabled.
+Serve exposes the study app and OpenClaw Control UI over HTTPS to the tailnet
+only. It never enables Funnel and opens no public port.
+
+### Prerequisites
+
+- Tailscale is installed, signed in, and connected on the Docker host.
+- HTTPS certificates are enabled for the tailnet in the Tailscale admin console
+  (DNS page). Serve uses the automatic `<host>.<tailnet>.ts.net` certificate.
+- The operator can run `tailscale serve`. On Linux, grant that once with
+  `sudo tailscale set --operator="$USER"` if plain `tailscale status` works but
+  Serve commands ask for root.
+- The stack has been initialized with `make init` and started with `make up` or
+  `make dev`.
+
+### Enable
+
+```bash
+./scripts/tailscale-serve.sh enable
+```
+
+The script serves:
+
+| Tailnet URL | Loopback target |
+|---|---|
+| `https://<host>.<tailnet>.ts.net/` | `http://127.0.0.1:8000` |
+| `https://<host>.<tailnet>.ts.net:8443/` | `http://127.0.0.1:18789` |
+
+It then writes these values to `.env` and recreates `gateway` and `study`:
+
+```text
+ATLAS_PUBLIC_BASE_URL=https://<host>.<tailnet>.ts.net
+ATLAS_COOKIE_SECURE=auto
+ATLAS_TAILSCALE_CONTROL_UI_ORIGIN=https://<host>.<tailnet>.ts.net:8443
+```
+
+`ATLAS_PUBLIC_BASE_URL` makes citation links point at the tailnet origin.
+`ATLAS_COOKIE_SECURE=auto` marks the session and CSRF cookies `Secure` when the
+request arrives over HTTPS; direct loopback HTTP keeps non-Secure cookies.
+Uvicorn trusts forwarded headers from the loopback-published port, so
+Tailscale's `X-Forwarded-Proto: https` produces the HTTPS scheme. The gateway
+adds the tailnet Control UI origin to `controlUi.allowedOrigins` through
+`ATLAS_TAILSCALE_CONTROL_UI_ORIGIN`.
+
+The dashboard's Control UI link follows the browser host: loopback opens
+`http://127.0.0.1:18789` or `http://localhost:18789`, while an HTTPS tailnet
+origin opens port `8443`. The 9Router dashboard link is shown only on loopback;
+9Router is not exposed remotely by this script.
+
+### Remote verification checklist
+
+Run this from a second device that is signed in to the same tailnet, not from
+the Docker host:
+
+- [ ] Open `https://<host>.<tailnet>.ts.net/` and confirm the study login page
+      loads over HTTPS with a valid certificate.
+- [ ] Log in and confirm the dashboard appears. In browser devtools, the
+      `atlas_session` cookie is `Secure`, `HttpOnly`, and `SameSite=Lax`; the
+      `atlas_csrf` cookie is `Secure` and readable by the page.
+- [ ] Open **Sources**, upload or open an existing source, and use the
+      source viewer to page through the document.
+- [ ] Follow a citation deep link and confirm the source page opens with the
+      quoted box highlighted.
+- [ ] Open **Wiki**, browse a course index and a page, and run lint.
+- [ ] Generate or open a quiz, submit an attempt, and read the graded feedback
+      and attempt history.
+- [ ] Open the Control UI at
+      `https://<host>.<tailnet>.ts.net:8443/`, paste
+      `OPENCLAW_GATEWAY_TOKEN`, and send a Control UI chat message; confirm the
+      answer and citation render.
+- [ ] On the host, open `http://127.0.0.1:8000` and confirm the local workflow
+      still logs in and loads sources, wiki, and quizzes.
+
+### Disable
+
+```bash
+./scripts/tailscale-serve.sh disable
+```
+
+The script removes only the two ATLAS Serve routes, restores
+`ATLAS_PUBLIC_BASE_URL=http://127.0.0.1:8000` and the loopback Control UI
+origin in `.env`, and recreates `gateway` and `study`. The default local
+workflow is unchanged.
+
+Use `tailscale serve reset` only as an emergency escape hatch: it removes every
+Serve mount on the host, not just ATLAS. After a reset, run
+`./scripts/tailscale-serve.sh disable` to restore the `.env` and service
+settings, or re-enable remote access.
+
+### Audit
+
+```bash
+./scripts/tailscale-serve.sh status
+tailscale serve status
+tailscale funnel status
+docker compose port study 8000
+docker compose port gateway 18789
+```
+
+The audit must show:
+
+- `tailscale serve status` routes marked `(tailnet only)`, never `(Funnel on)`.
+- `tailscale funnel status` with no public Funnel route.
+- `docker compose port` output beginning with `127.0.0.1:`. If either mapping
+  starts with `0.0.0.0` or a LAN address, stop and restore the loopback
+  mapping before continuing.
+- `.env` with the tailnet `ATLAS_PUBLIC_BASE_URL`, `ATLAS_COOKIE_SECURE=auto`,
+  and the tailnet `ATLAS_TAILSCALE_CONTROL_UI_ORIGIN`.
+
+Tailnet ACLs still decide which devices and users may reach this host. The
+OpenClaw Control UI still requires `OPENCLAW_GATEWAY_TOKEN`, and the study app
+still requires its own login. Remote access adds no bypass around either.
+
+### Troubleshooting
+
+| Symptom | Check |
+|---|---|
+| `tailscale serve` says HTTPS is disabled | Enable HTTPS certificates for the tailnet in the admin console, then retry. |
+| Study login loops back to the login page | Confirm the stack was recreated after the `.env` change and that `ATLAS_COOKIE_SECURE` is `auto` or `true`. Inspect the `Set-Cookie` header and the request scheme. |
+| Control UI says the origin is not allowed | Confirm `ATLAS_TAILSCALE_CONTROL_UI_ORIGIN` is the full `https://<host>:8443` origin, recreate `gateway`, and reload the tab. |
+| Serve port already in use | Another Serve route owns HTTPS 443 or 8443. Merge or stop it first; `disable` only removes the ATLAS mounts. |
+| Certificate warning | Confirm the tailnet HTTPS certificates are issued and the device is on the tailnet. Never switch to Funnel to work around a certificate problem. |
 
 ## Code sandbox
 
@@ -797,9 +923,9 @@ non-loopback address.
 
 ## Out of scope for this slice
 
-Tailscale and the mastery UI arrive in later tickets. The health page, model
-doctor, source storage, ingestion pipeline, full-text and hybrid source and wiki
-search, wiki notes and Git history, review queue, quiz generation, code sandbox,
-quiz runner and grading UI, scoped MCP read and write surface, worker heartbeat,
-encrypted backups, restore rehearsals, audit, and usage accounting are the
-operational hooks those features will extend.
+The mastery UI arrives in a later ticket. The health page, model doctor, source
+storage, ingestion pipeline, full-text and hybrid source and wiki search, wiki
+notes and Git history, review queue, quiz generation, code sandbox, quiz runner
+and grading UI, scoped MCP read and write surface, worker heartbeat, encrypted
+backups, restore rehearsals, audit, usage accounting, and the optional
+Tailscale Serve deployment are the operational hooks those features extend.

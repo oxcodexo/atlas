@@ -29,7 +29,9 @@ published port so Docling can download its OCR models and LlamaParse can be
 reached when a key is configured. The `sandbox` runner has no internet access
 and is the only service with the Docker socket; it starts code-exercise
 containers with no network, a read-only root, tmpfs workspaces, and a non-root
-user.
+user. To reach the study app and Control UI from another device on a Tailscale
+tailnet, opt in with [Tailscale Serve](#remote-access-with-tailscale); no public
+port is opened.
 
 ## Requirements
 
@@ -70,6 +72,28 @@ To change the local password:
 ```bash
 docker compose run --rm study atlas user-set-password
 ```
+
+### Remote access with Tailscale
+
+The default stack is loopback-only. To reach the study app and OpenClaw Control
+UI from another device on your tailnet, with no public port:
+
+```bash
+./scripts/tailscale-serve.sh enable
+```
+
+The script serves `https://<host>.<tailnet>.ts.net/` for the study app and
+`https://<host>.<tailnet>.ts.net:8443/` for the Control UI, points citation
+links at the tailnet origin, marks cookies `Secure` on HTTPS, and adds the
+tailnet Control UI origin to the gateway allowlist. It recreates `gateway` and
+`study`; the local `http://127.0.0.1:8000` workflow keeps working.
+
+Verify from a second tailnet device: login and the Secure session cookie, source
+viewing and citation deep links, the wiki, a quiz attempt, and a Control UI chat
+with the gateway token. Audit with `./scripts/tailscale-serve.sh status` and
+disable with `./scripts/tailscale-serve.sh disable`. The full enable, disable,
+audit, and remote verification checklist is in the
+[operations guide](docs/operations.md#remote-access-with-tailscale).
 
 ### MCP surface
 
@@ -487,6 +511,8 @@ compose.yaml        loopback-only local stack
 
 ## Out of scope for this ticket
 
-Tailscale arrives in a later ticket. The schema and service boundaries here are
-deliberately small so that feature can land without reshaping auth, the worker,
-the source pipeline, the wiki write path, or the MCP read surface.
+The mastery UI arrives in a later ticket. The schema and service boundaries here
+are deliberately small so that feature can land without reshaping auth, the
+worker, the source pipeline, the wiki write path, or the MCP read surface.
+Optional remote access is provided by `scripts/tailscale-serve.sh`; it does not
+change the loopback-only defaults.

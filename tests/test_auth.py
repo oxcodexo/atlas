@@ -51,6 +51,7 @@ async def test_login_sets_httponly_samesite_cookie_and_opens_session(
     lowered = session_cookie.lower()
     assert "httponly" in lowered
     assert "samesite=lax" in lowered
+    assert "secure" not in lowered
     assert client.cookies.get("atlas_session")
 
     csrf_cookie = next(
@@ -64,6 +65,39 @@ async def test_login_sets_httponly_samesite_cookie_and_opens_session(
     assert session.status_code == 200
     assert session.json()["user"]["username"] == "student"
     assert session.json()["csrf_token"]
+
+
+async def test_https_login_sets_secure_session_and_csrf_cookies(app) -> None:
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(
+        transport=transport,
+        base_url="https://atlas-test.tailnet.ts.net",
+    ) as secure_client:
+        csrf_response = await secure_client.get("/api/auth/csrf")
+        csrf_cookie = next(
+            header
+            for header in csrf_response.headers.get_list("set-cookie")
+            if header.startswith("atlas_csrf=")
+        )
+        assert "secure" in csrf_cookie.lower()
+
+        response = await secure_client.post(
+            "/api/auth/login",
+            json={"username": "student", "password": TEST_PASSWORD},
+            headers={
+                "X-CSRF-Token": csrf_response.json()["csrf_token"],
+                "Origin": "https://atlas-test.tailnet.ts.net",
+            },
+        )
+        assert response.status_code == 200
+        assert "secure" in _session_set_cookie(response).lower()
+        secure_csrf = next(
+            header
+            for header in response.headers.get_list("set-cookie")
+            if header.startswith("atlas_csrf=")
+        )
+        assert "secure" in secure_csrf.lower()
+        assert (await secure_client.get("/api/auth/session")).status_code == 200
 
 
 async def test_state_changing_requests_require_csrf(client: httpx.AsyncClient, login) -> None:

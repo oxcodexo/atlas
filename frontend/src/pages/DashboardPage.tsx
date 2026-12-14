@@ -3,9 +3,25 @@ import { Link } from "react-router-dom";
 
 import { useAuth } from "../auth";
 
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1"]);
+
+/**
+ * The Control UI uses the same host as the study app: direct loopback keeps
+ * port 18789 over HTTP, while a Tailscale Serve HTTPS origin uses port 8443.
+ * The Tailscale Serve deployment contract pins that second port.
+ */
+function controlUiUrl(): string {
+  const { protocol, hostname } = window.location;
+  return protocol === "https:"
+    ? `https://${hostname}:8443`
+    : `http://${hostname}:18789`;
+}
+
 export function DashboardPage() {
   const { t } = useTranslation();
   const { user } = useAuth();
+  const hostname = window.location.hostname.replace(/^\[(.*)\]$/, "$1");
+  const showRouter = LOOPBACK_HOSTS.has(hostname);
 
   return (
     <section className="page-section">
@@ -41,12 +57,14 @@ export function DashboardPage() {
             {t("sensitivity.chatWarning")}
           </p>
           <div className="link-stack">
-            <a href="http://127.0.0.1:18789" target="_blank" rel="noreferrer">
+            <a href={controlUiUrl()} target="_blank" rel="noreferrer">
               {t("dashboard.openControl")}
             </a>
-            <a href="http://127.0.0.1:20128" target="_blank" rel="noreferrer">
-              {t("dashboard.openRouter")}
-            </a>
+            {showRouter ? (
+              <a href="http://127.0.0.1:20128" target="_blank" rel="noreferrer">
+                {t("dashboard.openRouter")}
+              </a>
+            ) : null}
           </div>
         </article>
       </div>

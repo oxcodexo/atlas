@@ -42,4 +42,8 @@ ENV ATLAS_STATIC_DIR=/app/static
 
 EXPOSE 8000
 ENTRYPOINT ["atlas-entrypoint"]
-CMD ["uvicorn", "atlas.asgi:app", "--host", "0.0.0.0", "--port", "8000"]
+# Only loopback host ports are published. Trust forwarded headers from the
+# local Tailscale Serve proxy (and Compose peers) so X-Forwarded-Proto yields
+# an HTTPS request scheme and Secure cookies. Never publish a non-loopback
+# host port for this service.
+CMD ["uvicorn", "atlas.asgi:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips", "*"]
