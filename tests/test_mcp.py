@@ -42,6 +42,7 @@ WRITE_TOOLS = {
     "review_status",
     "quiz_generate",
     "quiz_grade",
+    "sandbox_run",
 }
 
 
@@ -340,6 +341,7 @@ async def test_mcp_exposes_stable_write_tool_schemas(app: Any, database: Databas
     assert tools["review_status"].annotations.read_only_hint is True
     assert tools["quiz_generate"].annotations.read_only_hint is False
     assert tools["quiz_grade"].annotations.read_only_hint is False
+    assert tools["sandbox_run"].annotations.read_only_hint is False
     assert tools["quiz_get"].annotations.read_only_hint is True
     assert tools["progress_get"].annotations.read_only_hint is True
     assert tools["mastery_get"].annotations.read_only_hint is True
@@ -351,6 +353,7 @@ async def test_mcp_exposes_stable_write_tool_schemas(app: Any, database: Databas
     assert tools["quiz_generate"].input_schema["required"] == ["concept_ids"]
     assert tools["quiz_get"].input_schema["required"] == ["quiz_id"]
     assert tools["quiz_grade"].input_schema["required"] == ["quiz_id", "answers"]
+    assert tools["sandbox_run"].input_schema["required"] == ["exercise_id", "code"]
     assert tools["progress_get"].input_schema.get("required", []) == []
     assert tools["mastery_get"].input_schema.get("required", []) == []
     assert "review_item" in tools["wiki_propose"].output_schema["properties"]
@@ -359,6 +362,13 @@ async def test_mcp_exposes_stable_write_tool_schemas(app: Any, database: Databas
     assert "attempt" in tools["quiz_grade"].output_schema["properties"]
     assert "concepts" in tools["progress_get"].output_schema["properties"]
     assert "concept" in tools["mastery_get"].output_schema["properties"]
+    assert set(tools["sandbox_run"].output_schema["properties"]) == {
+        "status",
+        "feedback",
+        "tests_passed",
+        "tests_failed",
+        "duration_ms",
+    }
 
 
 async def test_mcp_reads_across_courses_but_filters_sensitive_pages(
@@ -702,10 +712,10 @@ async def test_mcp_errors_have_stable_structured_shapes(
         assert missing_error["code"] == "mcp.not_found"
         assert missing_error["details"] == {"page_id": "ada.concept.missing"}
 
-        unsupported = await session.call_tool("sandbox_run", {})
+        unsupported = await session.call_tool("exec", {})
         unsupported_error = error_payload(unsupported)
         assert unsupported_error["code"] == "mcp.unsupported_tool"
-        assert unsupported_error["details"] == {"tool": "sandbox_run"}
+        assert unsupported_error["details"] == {"tool": "exec"}
 
         async def fail(_arguments: Any) -> Any:
             raise RuntimeError("simulated failure")

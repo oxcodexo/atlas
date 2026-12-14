@@ -96,6 +96,7 @@ TUTOR_WRITE_TOOLS = {
     "review_status",
     "quiz_generate",
     "quiz_grade",
+    "sandbox_run",
 }
 ATLAS_WRITE_TOOLS = {
     "wiki_apply",
@@ -108,6 +109,7 @@ MCP_WRITE_TOOLS = {
     "review_submit",
     "quiz_generate",
     "quiz_grade",
+    "sandbox_run",
 }
 ASSESSMENT_READ_TOOLS = {
     "quiz_get",

@@ -646,7 +646,9 @@ MCP call at its own boundary. `mcp.tool_call` rows include the tool, scope,
 status, source/page and quiz targets, and `mcp.sensitivity_blocked` errors, but
 never search text, prompts, credentials, or tool output. `mcp.quiz_generate` and
 `mcp.quiz_grade` rows add the course, quiz, attempt, and grading result.
-`sensitivity.blocked` rows remain the hard-boundary audit trail.
+`mcp.sandbox_run` rows add the course, exercise ID, status, test counts, and
+duration without storing the submitted source. `sensitivity.blocked` rows remain
+the hard-boundary audit trail.
 
 Common tutor failures:
 

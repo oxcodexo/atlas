@@ -128,8 +128,11 @@ items. Tutors see only their own course in `review_status`; ATLAS sees every
 course. `quiz_generate` and `quiz_grade` are tutor-only and use the token's
 course; `quiz_get` reads a quiz only inside that course. Exam-critical quizzes
 remain `pending_review` and `quiz_grade` refuses them until a human approves
-every item. `progress_get` and `mastery_get` read mastery for a tutor's own
-course and for every course when called with the ATLAS token. At the gateway,
+every item. `sandbox_run` is tutor-only and runs one registered exercise from
+the token's course; it returns only sanitized status, feedback, test counts, and
+duration, never raw pytest output or hidden tests. `progress_get` and
+`mastery_get` read mastery for a tutor's own course and for every course when
+called with the ATLAS token. At the gateway,
 assessment reads (`quiz_get`, `progress_get`, `mastery_get`, and
 `review_status`) are bound to the caller's own prefix; wiki and source reads
 stay cross-course. Every write is audited, and `wiki_apply` also updates the

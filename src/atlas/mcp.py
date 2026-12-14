@@ -11,6 +11,7 @@ from __future__ import annotations
 import contextlib
 import json
 import logging
+import re
 import uuid
 from collections.abc import Awaitable, Callable, Iterator
 from datetime import UTC, datetime
@@ -28,6 +29,7 @@ from starlette.responses import JSONResponse
 from starlette.types import Receive, Scope, Send
 
 from atlas.chunking import WHOLE_PAGE_BBOX
+from atlas.code_exercises import get_code_exercise
 from atlas.config import Settings
 from atlas.embeddings import EmbeddingError, EmbeddingService
 from atlas.evidence import citation_anchor
@@ -65,6 +67,7 @@ from atlas.retrieval import (
     wiki_signals,
 )
 from atlas.review import ReviewService
+from atlas.sandbox import SandboxClient, SandboxError, SandboxStatus
 from atlas.scopes import COURSE_CODES, MCP_SCOPES, Course, SourceKind
 from atlas.search import reciprocal_rank_fusion
 from atlas.sensitivity import (
@@ -111,6 +114,7 @@ WikiOrigin = Literal["official", "external", "student", "ai", "mixed"]
 ReviewKind = Literal["wiki_page", "quiz_item", "short_answer_grade", "exam_simulation"]
 ReviewTier = Literal["normal", "exam-critical"]
 ReviewStatus = Literal["pending", "approved", "rejected", "changes_requested"]
+EXERCISE_ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9.-]{0,80}$")
 
 
 class _Input(BaseModel):
@@ -615,6 +619,24 @@ class QuizGradeOutput(_Output):
     attempt: QuizAttemptDetail
 
 
+class SandboxRunInput(_Input):
+    exercise_id: str = Field(
+        min_length=1,
+        max_length=81,
+        pattern=EXERCISE_ID_PATTERN.pattern,
+        description="A registered exercise ID; the token's course is enforced.",
+    )
+    code: str = Field(min_length=1, max_length=20000)
+
+
+class SandboxRunOutput(_Output):
+    status: SandboxStatus
+    feedback: str
+    tests_passed: int
+    tests_failed: int
+    duration_ms: int
+
+
 class ProgressGetInput(_Input):
     course: Course | None = None
     recent: int = Field(default=10, ge=1, le=50)
@@ -748,6 +770,9 @@ def _audit_target(arguments: dict[str, Any]) -> dict[str, Any]:
     if isinstance(quiz_id, str):
         with contextlib.suppress(ValueError):
             target["quiz_id"] = str(uuid.UUID(quiz_id))
+    exercise_id = arguments.get("exercise_id")
+    if isinstance(exercise_id, str) and EXERCISE_ID_PATTERN.fullmatch(exercise_id):
+        target["exercise_id"] = exercise_id
     page = arguments.get("page")
     if isinstance(page, int) and not isinstance(page, bool) and page >= 1:
         target["page"] = page
@@ -929,6 +954,18 @@ TOOL_DEFINITIONS = [
         ),
         input_schema=QuizGradeInput.model_json_schema(),
         output_schema=QuizGradeOutput.model_json_schema(),
+        annotations=WRITE_ANNOTATIONS,
+    ),
+    types.Tool(
+        name="sandbox_run",
+        title="Run a registered code exercise",
+        description=(
+            "Run one registered code exercise in the isolated sandbox and return "
+            "sanitized pass/fail feedback. A tutor can run only exercises in its "
+            "own course; raw pytest output and hidden tests are never returned."
+        ),
+        input_schema=SandboxRunInput.model_json_schema(),
+        output_schema=SandboxRunOutput.model_json_schema(),
         annotations=WRITE_ANNOTATIONS,
     ),
     types.Tool(
@@ -1318,6 +1355,7 @@ class MCPTools:
             "quiz_generate": (QuizGenerateInput, self._quiz_generate),
             "quiz_get": (QuizGetInput, self._quiz_get),
             "quiz_grade": (QuizGradeInput, self._quiz_grade),
+            "sandbox_run": (SandboxRunInput, self._sandbox_run),
             "progress_get": (ProgressGetInput, self._progress_get),
             "mastery_get": (MasteryGetInput, self._mastery_get),
         }
@@ -2322,6 +2360,12 @@ class MCPTools:
             sandbox_transport=getattr(self.app.state, "sandbox_transport", None),
         )
 
+    def _sandbox(self) -> SandboxClient:
+        return SandboxClient(
+            self.settings,
+            transport=getattr(self.app.state, "sandbox_transport", None),
+        )
+
     async def _local_user(self, session: AsyncSession) -> User:
         # This deployment serves one local account; the MCP token identifies the
         # scope, not a separate user, so the account row owns language, attempts,
@@ -2462,6 +2506,87 @@ class MCPTools:
                 },
             )
         return QuizGradeOutput(attempt=QuizAttemptDetail.model_validate(attempt))
+
+    async def _sandbox_run(self, arguments: SandboxRunInput, scope: str) -> SandboxRunOutput:
+        course = _require_tutor(scope, action="sandbox_run")
+        exercise = get_code_exercise(arguments.exercise_id)
+        if exercise is None:
+            raise MCPToolError(
+                "mcp.not_found",
+                "The requested code exercise was not found.",
+                details={"exercise_id": arguments.exercise_id},
+            )
+        if exercise.course != course:
+            raise _forbidden_scope(
+                scope,
+                "This token cannot run exercises outside its course.",
+                action="sandbox_run",
+                course=exercise.course,
+                exercise_id=exercise.id,
+            )
+
+        code = arguments.code
+        if not code.strip():
+            raise MCPToolError(
+                "mcp.validation_error",
+                "The code submission must not be empty.",
+                details={"exercise_id": exercise.id},
+            )
+        if len(code.encode("utf-8")) > self.settings.sandbox_max_code_bytes:
+            raise MCPToolError(
+                "mcp.validation_error",
+                "The code submission is too large for the sandbox.",
+                details={
+                    "exercise_id": exercise.id,
+                    "max_bytes": self.settings.sandbox_max_code_bytes,
+                },
+            )
+
+        try:
+            result = await self._sandbox().run(exercise_id=exercise.id, code=code)
+        except SandboxError as exc:
+            if exc.status_code == 409:
+                raise MCPToolError(
+                    "mcp.not_found",
+                    "This code exercise is no longer registered in the sandbox.",
+                    details={"exercise_id": exercise.id},
+                ) from exc
+            if exc.status_code == 422:
+                raise MCPToolError(
+                    "mcp.validation_error",
+                    "The sandbox rejected this submission.",
+                    details={"exercise_id": exercise.id},
+                ) from exc
+            raise MCPToolError(
+                "mcp.internal_error",
+                "The code sandbox is unavailable right now.",
+                details={"exercise_id": exercise.id},
+            ) from exc
+
+        async with self.app.state.db.session() as session:
+            await _audit_write(
+                session,
+                actor=scope,
+                action="mcp.sandbox_run",
+                target_type="code_exercise",
+                target_id=exercise.id,
+                details={
+                    "scope": scope,
+                    "course": course,
+                    "exercise_id": exercise.id,
+                    "status": result.status,
+                    "tests_passed": result.tests_passed,
+                    "tests_failed": result.tests_failed,
+                    "duration_ms": result.duration_ms,
+                },
+            )
+        return SandboxRunOutput(
+            status=result.status,
+            feedback=result.feedback,
+            tests_passed=result.tests_passed,
+            tests_failed=result.tests_failed,
+            duration_ms=result.duration_ms,
+        )
 
     async def _progress_get(self, arguments: ProgressGetInput, scope: str) -> ProgressGetOutput:
         course = _read_course_scope(scope, arguments.course, action="progress_get")
@@ -2641,6 +2766,8 @@ class MCPEndpoint:
             "status": status,
             **_audit_target(arguments),
         }
+        if params.name == "sandbox_run" and scope in COURSE_CODES:
+            details["course"] = scope
         if error_code is not None:
             details["error_code"] = error_code
         if output is not None and params.name in {"source_search", "wiki_search", "wiki_get"}:

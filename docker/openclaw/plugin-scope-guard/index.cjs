@@ -18,6 +18,7 @@ const WRITE_TOOLS = new Set([
   "review_submit",
   "quiz_generate",
   "quiz_grade",
+  "sandbox_run",
 ]);
 const ASSESSMENT_READ_TOOLS = new Set([
   "quiz_get",

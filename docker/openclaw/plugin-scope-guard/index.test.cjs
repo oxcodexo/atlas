@@ -40,6 +40,7 @@ test("allows an agent to write through its own prefix", () => {
     "review_submit",
     "quiz_generate",
     "quiz_grade",
+    "sandbox_run",
   ]) {
     assert.equal(call(`atlas-ada__${tool}`, "ada"), undefined);
   }
@@ -61,6 +62,7 @@ test("blocks every scoped write through another agent's prefix", () => {
     "review_submit",
     "quiz_generate",
     "quiz_grade",
+    "sandbox_run",
   ]) {
     const result = call(`atlas-codd__${tool}`, "ada");
     assert.equal(result.block, true);
