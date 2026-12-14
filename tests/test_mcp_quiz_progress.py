@@ -11,6 +11,7 @@ from sqlalchemy import select
 from atlas.db import Database
 from atlas.models import AuditLog, User
 from atlas.review import ReviewService
+from atlas.scopes import COURSE_CODES
 from tests.test_drafting import publish_source
 from tests.test_mcp import error_payload, issue_token, mcp_session
 from tests.test_quizzes import quiz_body
@@ -304,6 +305,94 @@ async def test_quiz_scope_isolation_and_atlas_progress_access(
         )
         assert euler_mastery["concept"]["course"] == "euler"
         assert euler_mastery["concept"]["band"] == "developing"
+
+
+async def test_quiz_progress_and_mastery_are_isolated_across_all_six_courses(
+    app: Any,
+    database: Database,
+    fake_upstream: Any,
+) -> None:
+    for course in COURSE_CODES:
+        await publish_source(
+            app,
+            database,
+            course=course,
+            title=f"{course.upper()} slides",
+            text=f"Le concept central du cours {course.upper()} est cité ici.",
+        )
+    fake_upstream.quiz_contents = [
+        quiz_body(concepts=[f"{course}.concept.core"]) for course in COURSE_CODES
+    ]
+
+    quizzes: dict[str, dict[str, Any]] = {}
+    for course in COURSE_CODES:
+        token = await issue_token(database, course)
+        async with mcp_session(app, course, token) as session:
+            generated = await generate_quiz(session, concepts=[f"{course}.concept.core"])
+            item = generated["quiz"]["items"][0]
+            assert generated["quiz"]["course"] == course
+            graded = await call_tool(
+                session,
+                "quiz_grade",
+                {
+                    "quiz_id": generated["quiz"]["id"],
+                    "answers": [{"item_id": item["id"], "choice_id": "A"}],
+                    "duration_seconds": 10,
+                },
+            )
+            assert graded["attempt"]["course"] == course
+            assert graded["attempt"]["score"] == 1.0
+            quizzes[course] = {"quiz": generated["quiz"], "item": item}
+
+    for caller in COURSE_CODES:
+        token = await issue_token(database, caller)
+        async with mcp_session(app, caller, token) as session:
+            own_progress = await call_tool(session, "progress_get", {})
+            assert own_progress["course"] == caller
+            assert {item["course"] for item in own_progress["concepts"]} == {caller}
+            assert {item["course"] for item in own_progress["recent_attempts"]} == {caller}
+
+            own_mastery = await call_tool(session, "mastery_get", {})
+            assert own_mastery["course"] == caller
+            assert {item["course"] for item in own_mastery["concepts"]} == {caller}
+
+            for other in COURSE_CODES:
+                if other == caller:
+                    continue
+                other_quiz = quizzes[other]["quiz"]
+                other_item = quizzes[other]["item"]
+                other_concept = f"{other}.concept.core"
+
+                foreign_get = await session.call_tool("quiz_get", {"quiz_id": other_quiz["id"]})
+                assert error_payload(foreign_get)["code"] == "mcp.forbidden_scope"
+
+                foreign_grade = await session.call_tool(
+                    "quiz_grade",
+                    {
+                        "quiz_id": other_quiz["id"],
+                        "answers": [{"item_id": other_item["id"], "choice_id": "A"}],
+                        "duration_seconds": 10,
+                    },
+                )
+                assert error_payload(foreign_grade)["code"] == "mcp.forbidden_scope"
+
+                foreign_generate = await session.call_tool(
+                    "quiz_generate",
+                    {
+                        "course": other,
+                        "concept_ids": [other_concept],
+                        "count": 1,
+                    },
+                )
+                assert error_payload(foreign_generate)["code"] == "mcp.forbidden_scope"
+
+                foreign_progress = await session.call_tool("progress_get", {"course": other})
+                assert error_payload(foreign_progress)["code"] == "mcp.forbidden_scope"
+
+                foreign_mastery = await session.call_tool(
+                    "mastery_get", {"concept_id": other_concept}
+                )
+                assert error_payload(foreign_mastery)["code"] == "mcp.forbidden_scope"
 
 
 async def test_exam_critical_quiz_is_blocked_until_every_item_is_approved(

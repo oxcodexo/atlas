@@ -707,10 +707,10 @@ questions:
     concept_ids: [ada.concept.scope, ada.concept.functions]
     tags: [scope, global, side-effects]
     reference_answer: >
-      On écrit def ajouter(total, n): return total + n, puis
-      total = ajouter(total, 3) et total = ajouter(total, 4). Cette version
-      évite l'état global caché, rend le flux des données explicite et réduit
-      les effets de bord.
+      On écrit def ajouter(total, n): return total + n, en passant total en
+      paramètre, puis total = ajouter(total, 3) et total = ajouter(total, 4).
+      Cette version évite l'état global caché, rend le flux des données explicite
+      et réduit les effets de bord.
     key_points:
       - id: K1
         text: The function returns total + n.

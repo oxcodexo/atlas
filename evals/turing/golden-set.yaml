@@ -1,0 +1,585 @@
+schema: atlas/golden-set/v1
+course: turing
+version: 1
+updated_at: "2026-12-14"
+notes: |
+  Starter TURING golden set grounded in the synthetic ingested course source
+  "Fondements de l'IA et du Machine Learning — Notes de cours" (six pages,
+  committed at evals/turing/sources/fondements-ia-machine-learning.pdf). The
+  source is a small reproducible substitute for a full course pack; replace it
+  with the real course material when available.
+
+  Ingest the PDF with the exact title above, course `turing`, kind `slides`, and
+  `course` sensitivity, then run `make golden-set-check COURSE=turing`. The check
+  verifies every source title, page, and quote against the live stack without
+  calling a model. `make golden-set COURSE=turing` runs the questions through the
+  TURING tutor and saves a report under evals/turing/runs/.
+
+  `any_of` entries are matched accent-insensitively and case-insensitively.
+  List the phrasings a correct answer may use in French or English. Review the
+  reference answers, citations, and difficulty labels before treating a run as a
+  baseline.
+questions:
+  - id: turing-gs-01
+    question: >
+      Selon la source « Fondements de l'IA et du Machine Learning — Notes de
+      cours », qu'est-ce que l'intelligence artificielle ?
+    language: fr
+    difficulty: easy
+    concept_ids: [turing.concept.artificial-intelligence]
+    tags: [ai, definition]
+    reference_answer: >
+      L'intelligence artificielle regroupe les techniques qui permettent à une
+      machine de réaliser des tâches qui demandent habituellement l'intelligence
+      humaine.
+    key_points:
+      - id: K1
+        text: AI groups techniques that let a machine perform tasks usually requiring human intelligence.
+        any_of:
+          - "regroupe les techniques qui permettent à une machine"
+          - "regroupe les techniques qui permettent a une machine"
+          - "tâches qui demandent habituellement l'intelligence humaine"
+          - "taches qui demandent habituellement l'intelligence humaine"
+          - "techniques that allow a machine"
+          - "tasks that usually require human intelligence"
+    citations:
+      - source_title: "Fondements de l'IA et du Machine Learning — Notes de cours"
+        page: 1
+        quote: "L'intelligence artificielle regroupe les techniques qui permettent à une machine de réaliser des tâches qui demandent habituellement l'intelligence humaine."
+
+  - id: turing-gs-02
+    question: >
+      What is machine learning according to the TURING course notes?
+    language: en
+    difficulty: easy
+    concept_ids: [turing.concept.machine-learning]
+    tags: [machine-learning, definition]
+    reference_answer: >
+      Machine learning is a branch of AI where the model learns patterns from
+      data instead of following only hand-written rules.
+    key_points:
+      - id: K1
+        text: Machine learning lets the model learn patterns from data instead of only hand-written rules.
+        any_of:
+          - "branche de l'IA où le modèle apprend des régularités à partir de données"
+          - "branche de l'ia ou le modele apprend des regularites a partir de donnees"
+          - "branch of AI where the model learns patterns from data"
+          - "learns patterns from data"
+          - "apprend des régularités à partir de données"
+    citations:
+      - source_title: "Fondements de l'IA et du Machine Learning — Notes de cours"
+        page: 1
+        quote: "L'apprentissage automatique, ou machine learning, est une branche de l'IA où le modèle apprend des régularités à partir de données au lieu de suivre uniquement des règles écrites à la main."
+
+  - id: turing-gs-03
+    question: >
+      Qu'est-ce que l'apprentissage supervisé et sur quels exemples s'appuie-t-il ?
+    language: fr
+    difficulty: easy
+    concept_ids: [turing.concept.supervised-learning]
+    tags: [supervised-learning, labels]
+    reference_answer: >
+      L'apprentissage supervisé utilise des exemples étiquetés, c'est-à-dire des
+      paires entrée-réponse.
+    key_points:
+      - id: K1
+        text: Supervised learning uses labeled examples, that is, input-output pairs.
+        any_of:
+          - "utilise des exemples étiquetés"
+          - "utilise des exemples etiquetes"
+          - "uses labeled examples"
+          - "paires entrée-réponse"
+          - "paires entree-reponse"
+          - "input-output pairs"
+    citations:
+      - source_title: "Fondements de l'IA et du Machine Learning — Notes de cours"
+        page: 1
+        quote: "L'apprentissage supervisé utilise des exemples étiquetés, c'est-à-dire des paires entrée-réponse."
+
+  - id: turing-gs-04
+    question: >
+      Comment fonctionne l'apprentissage par renforcement selon les notes TURING ?
+    language: fr
+    difficulty: easy
+    concept_ids: [turing.concept.reinforcement-learning]
+    tags: [reinforcement-learning, rewards]
+    reference_answer: >
+      L'apprentissage par renforcement apprend par essais et erreurs à partir de
+      récompenses et de pénalités.
+    key_points:
+      - id: K1
+        text: Reinforcement learning learns by trial and error from rewards and penalties.
+        any_of:
+          - "apprend par essais et erreurs"
+          - "par essais et erreurs"
+          - "learns by trial and error"
+          - "trial and error"
+          - "récompenses et de pénalités"
+          - "recompenses et de penalites"
+          - "rewards and penalties"
+    citations:
+      - source_title: "Fondements de l'IA et du Machine Learning — Notes de cours"
+        page: 1
+        quote: "L'apprentissage par renforcement apprend par essais et erreurs à partir de récompenses et de pénalités."
+
+  - id: turing-gs-05
+    question: >
+      Qu'est-ce qu'un perceptron ?
+    language: fr
+    difficulty: easy
+    concept_ids: [turing.concept.perceptron]
+    tags: [perceptron, linear-classifier]
+    reference_answer: >
+      Un perceptron est un classifieur linéaire qui sépare les données par une
+      frontière linéaire.
+    key_points:
+      - id: K1
+        text: A perceptron is a linear classifier that separates data with a linear boundary.
+        any_of:
+          - "classifieur linéaire"
+          - "linear classifier"
+          - "sépare les données par une frontière linéaire"
+          - "separe les donnees par une frontiere lineaire"
+          - "separates the data with a linear boundary"
+    citations:
+      - source_title: "Fondements de l'IA et du Machine Learning — Notes de cours"
+        page: 2
+        quote: "Un perceptron est un classifieur linéaire qui sépare les données par une frontière linéaire."
+
+  - id: turing-gs-06
+    question: >
+      Comment le perceptron calcule-t-il sa sortie à partir de ses entrées ?
+    language: fr
+    difficulty: medium
+    concept_ids: [turing.concept.perceptron]
+    tags: [perceptron, threshold]
+    reference_answer: >
+      Chaque entrée est multipliée par un poids, puis les produits sont
+      additionnés et un biais est ajouté. La sortie vaut 1 si la somme pondérée
+      dépasse un seuil, et 0 sinon.
+    key_points:
+      - id: K1
+        text: Each input is multiplied by a weight, then the products are summed.
+        any_of:
+          - "multipliée par un poids"
+          - "multipliee par un poids"
+          - "multiplied by a weight"
+          - "les produits sont additionnés"
+          - "les produits sont additionnes"
+          - "products are summed"
+      - id: K2
+        text: A bias is added to the weighted sum.
+        any_of:
+          - "biais est ajouté"
+          - "biais est ajoute"
+          - "bias is added"
+          - "ajout d'un biais"
+      - id: K3
+        text: The output is 1 if the weighted sum exceeds a threshold, otherwise 0.
+        any_of:
+          - "somme pondérée dépasse un seuil"
+          - "somme ponderee depasse un seuil"
+          - "weighted sum exceeds a threshold"
+          - "sortie vaut 1"
+          - "output is 1"
+    citations:
+      - source_title: "Fondements de l'IA et du Machine Learning — Notes de cours"
+        page: 2
+        quote: "Chaque entrée est multipliée par un poids, puis les produits sont additionnés et un biais est ajouté."
+      - source_title: "Fondements de l'IA et du Machine Learning — Notes de cours"
+        page: 2
+        quote: "La sortie du perceptron vaut 1 si la somme pondérée dépasse un seuil, et 0 sinon."
+
+  - id: turing-gs-07
+    question: >
+      Why does a neural network need a non-linear activation function?
+    language: en
+    difficulty: medium
+    concept_ids: [turing.concept.activation-function]
+    tags: [activation, non-linearity]
+    reference_answer: >
+      A non-linear activation function lets a neural network learn non-linear
+      relationships.
+    key_points:
+      - id: K1
+        text: A non-linear activation function lets a neural network learn non-linear relationships.
+        any_of:
+          - "non-linear activation function"
+          - "fonction d'activation non linéaire"
+          - "fonction d'activation non lineaire"
+          - "learn non-linear relationships"
+          - "apprendre des relations non linéaires"
+          - "apprendre des relations non lineaires"
+    citations:
+      - source_title: "Fondements de l'IA et du Machine Learning — Notes de cours"
+        page: 2
+        quote: "Une fonction d'activation non linéaire permet à un réseau de neurones d'apprendre des relations non linéaires."
+
+  - id: turing-gs-08
+    question: >
+      Que mesure la fonction de perte pendant l'entraînement ?
+    language: fr
+    difficulty: easy
+    concept_ids: [turing.concept.loss-function]
+    tags: [loss, training]
+    reference_answer: >
+      La fonction de perte mesure l'écart entre la prédiction du modèle et la
+      réponse attendue.
+    key_points:
+      - id: K1
+        text: The loss function measures the difference between the model prediction and the expected answer.
+        any_of:
+          - "mesure l'écart entre la prédiction du modèle et la réponse attendue"
+          - "mesure l'ecart entre la prediction du modele et la reponse attendue"
+          - "measures the difference between the model prediction and the expected answer"
+          - "écart entre la prédiction"
+          - "difference between the prediction"
+    citations:
+      - source_title: "Fondements de l'IA et du Machine Learning — Notes de cours"
+        page: 3
+        quote: "La fonction de perte mesure l'écart entre la prédiction du modèle et la réponse attendue."
+
+  - id: turing-gs-09
+    question: >
+      Dans quelle direction la descente de gradient met-elle à jour les poids ?
+    language: fr
+    difficulty: medium
+    concept_ids: [turing.concept.gradient-descent]
+    tags: [gradient-descent, optimization]
+    reference_answer: >
+      La descente de gradient met à jour les poids dans la direction opposée au
+      gradient de la perte.
+    key_points:
+      - id: K1
+        text: Gradient descent updates the weights in the direction opposite to the loss gradient.
+        any_of:
+          - "direction opposée au gradient"
+          - "direction opposee au gradient"
+          - "opposite direction to the gradient"
+          - "opposite the gradient of the loss"
+          - "met à jour les poids"
+          - "updates the weights"
+    citations:
+      - source_title: "Fondements de l'IA et du Machine Learning — Notes de cours"
+        page: 3
+        quote: "La descente de gradient met à jour les poids dans la direction opposée au gradient de la perte."
+
+  - id: turing-gs-10
+    question: >
+      What does the learning rate control during training?
+    language: en
+    difficulty: medium
+    concept_ids: [turing.concept.learning-rate]
+    tags: [learning-rate, training]
+    reference_answer: >
+      The learning rate controls the size of the step of each update.
+    key_points:
+      - id: K1
+        text: The learning rate controls the size of the step of each update.
+        any_of:
+          - "controls the size of the step"
+          - "size of the step of each update"
+          - "taille du pas"
+          - "contrôle la taille du pas"
+          - "controle la taille du pas"
+    citations:
+      - source_title: "Fondements de l'IA et du Machine Learning — Notes de cours"
+        page: 3
+        quote: "Le taux d'apprentissage, ou learning rate, contrôle la taille du pas de chaque mise à jour."
+
+  - id: turing-gs-11
+    question: >
+      Qu'est-ce qu'une époque et qu'est-ce que la taille de lot ?
+    language: fr
+    difficulty: medium
+    concept_ids: [turing.concept.epoch, turing.concept.batch-size]
+    tags: [epoch, batch-size, training]
+    reference_answer: >
+      Une époque correspond à un passage complet sur l'ensemble des données
+      d'entraînement. La taille de lot est le nombre d'exemples utilisés pour
+      calculer une mise à jour.
+    key_points:
+      - id: K1
+        text: An epoch is one complete pass over the training data.
+        any_of:
+          - "passage complet sur l'ensemble des données d'entraînement"
+          - "passage complet sur l'ensemble des donnees d'entrainement"
+          - "complete pass over the training data"
+          - "one full pass over the training dataset"
+      - id: K2
+        text: The batch size is the number of examples used to compute one update.
+        any_of:
+          - "nombre d'exemples utilisés pour calculer une mise à jour"
+          - "nombre d'exemples utilises pour calculer une mise a jour"
+          - "number of examples used to compute an update"
+          - "number of examples used for one update"
+    citations:
+      - source_title: "Fondements de l'IA et du Machine Learning — Notes de cours"
+        page: 3
+        quote: "Une époque, ou epoch, correspond à un passage complet sur l'ensemble des données d'entraînement."
+      - source_title: "Fondements de l'IA et du Machine Learning — Notes de cours"
+        page: 3
+        quote: "La taille de lot, ou batch size, est le nombre d'exemples utilisés pour calculer une mise à jour."
+
+  - id: turing-gs-12
+    question: >
+      Pourquoi sépare-t-on les données en ensemble d'entraînement et ensemble de
+      test ?
+    language: fr
+    difficulty: easy
+    concept_ids: [turing.concept.train-test-split]
+    tags: [train-test-split, generalization]
+    reference_answer: >
+      On sépare les données en un ensemble d'entraînement et un ensemble de test
+      pour mesurer la généralisation.
+    key_points:
+      - id: K1
+        text: The data is split into a training set and a test set to measure generalization.
+        any_of:
+          - "ensemble d'entraînement et un ensemble de test"
+          - "ensemble d'entrainement et un ensemble de test"
+          - "training set and a test set"
+          - "mesurer la généralisation"
+          - "mesurer la generalisation"
+          - "measure generalization"
+    citations:
+      - source_title: "Fondements de l'IA et du Machine Learning — Notes de cours"
+        page: 3
+        quote: "On sépare les données en un ensemble d'entraînement et un ensemble de test pour mesurer la généralisation."
+
+  - id: turing-gs-13
+    question: >
+      Que mesure l'exactitude, et pourquoi une haute exactitude peut-elle être
+      trompeuse sur un jeu de données déséquilibré ?
+    language: fr
+    difficulty: medium
+    concept_ids: [turing.concept.accuracy]
+    tags: [accuracy, class-imbalance]
+    reference_answer: >
+      L'exactitude est la proportion de prédictions correctes sur l'ensemble
+      évalué. Sur un jeu de données déséquilibré, une haute exactitude peut
+      cacher de mauvaises performances sur la classe minoritaire.
+    key_points:
+      - id: K1
+        text: Accuracy is the proportion of correct predictions on the evaluated set.
+        any_of:
+          - "proportion de prédictions correctes sur l'ensemble évalué"
+          - "proportion de predictions correctes sur l'ensemble evalue"
+          - "proportion of correct predictions"
+          - "proportion of predictions that are correct"
+      - id: K2
+        text: On an imbalanced dataset, high accuracy can hide poor performance on the minority class.
+        any_of:
+          - "jeu de données déséquilibré"
+          - "jeu de donnees desequilibre"
+          - "imbalanced dataset"
+          - "classe minoritaire"
+          - "minority class"
+          - "haute exactitude peut cacher"
+          - "high accuracy can hide"
+    citations:
+      - source_title: "Fondements de l'IA et du Machine Learning — Notes de cours"
+        page: 4
+        quote: "L'exactitude, ou accuracy, est la proportion de prédictions correctes sur l'ensemble évalué."
+      - source_title: "Fondements de l'IA et du Machine Learning — Notes de cours"
+        page: 4
+        quote: "Sur un jeu de données déséquilibré, une haute exactitude peut cacher de mauvaises performances sur la classe minoritaire."
+
+  - id: turing-gs-14
+    question: >
+      What is the difference between precision and recall?
+    language: en
+    difficulty: medium
+    concept_ids: [turing.concept.precision, turing.concept.recall]
+    tags: [precision, recall, evaluation]
+    reference_answer: >
+      Precision measures the proportion of positive predictions that are correct.
+      Recall measures the proportion of actual positive cases that are detected.
+    key_points:
+      - id: K1
+        text: Precision measures the proportion of positive predictions that are correct.
+        any_of:
+          - "proportion of positive predictions that are correct"
+          - "proportion de prédictions positives qui sont correctes"
+          - "proportion de predictions positives qui sont correctes"
+      - id: K2
+        text: Recall measures the proportion of actual positive cases that are detected.
+        any_of:
+          - "proportion of actual positive cases that are detected"
+          - "proportion de cas positifs réels qui sont détectés"
+          - "proportion de cas positifs reels qui sont detectes"
+          - "actual positive cases that are detected"
+    citations:
+      - source_title: "Fondements de l'IA et du Machine Learning — Notes de cours"
+        page: 4
+        quote: "La précision, ou precision, mesure la proportion de prédictions positives qui sont correctes."
+      - source_title: "Fondements de l'IA et du Machine Learning — Notes de cours"
+        page: 4
+        quote: "Le rappel, ou recall, mesure la proportion de cas positifs réels qui sont détectés."
+
+  - id: turing-gs-15
+    question: >
+      Comment le score F1 est-il défini à partir de la précision et du rappel ?
+    language: fr
+    difficulty: medium
+    concept_ids: [turing.concept.f1-score]
+    tags: [f1-score, evaluation]
+    reference_answer: >
+      Le score F1 est la moyenne harmonique de la précision et du rappel :
+      F1 = 2 * precision * recall / (precision + recall).
+    key_points:
+      - id: K1
+        text: The F1 score is the harmonic mean of precision and recall.
+        any_of:
+          - "moyenne harmonique de la précision et du rappel"
+          - "moyenne harmonique de la precision et du rappel"
+          - "harmonic mean of precision and recall"
+          - "F1 = 2 * precision * recall / (precision + recall)"
+    citations:
+      - source_title: "Fondements de l'IA et du Machine Learning — Notes de cours"
+        page: 4
+        quote: "Le score F1 est la moyenne harmonique de la précision et du rappel : F1 = 2 * precision * recall / (precision + recall)."
+
+  - id: turing-gs-16
+    question: >
+      What does a confusion matrix show?
+    language: en
+    difficulty: easy
+    concept_ids: [turing.concept.confusion-matrix]
+    tags: [confusion-matrix, evaluation]
+    reference_answer: >
+      A confusion matrix crosses the actual classes and the predicted classes.
+    key_points:
+      - id: K1
+        text: A confusion matrix crosses the actual classes and the predicted classes.
+        any_of:
+          - "crosses the actual classes and the predicted classes"
+          - "croise les classes réelles et les classes prédites"
+          - "croise les classes reelles et les classes predites"
+          - "actual classes and predicted classes"
+    citations:
+      - source_title: "Fondements de l'IA et du Machine Learning — Notes de cours"
+        page: 4
+        quote: "La matrice de confusion croise les classes réelles et les classes prédites."
+
+  - id: turing-gs-17
+    question: >
+      Comment l'algorithme k-means partitionne-t-il les données ?
+    language: fr
+    difficulty: easy
+    concept_ids: [turing.concept.k-means]
+    tags: [clustering, k-means]
+    reference_answer: >
+      L'algorithme k-means partitionne les données en k groupes en minimisant la
+      distance entre chaque point et le centre de son groupe.
+    key_points:
+      - id: K1
+        text: K-means partitions the data into k groups while minimizing the distance between each point and its group center.
+        any_of:
+          - "partitionne les données en k groupes"
+          - "partitionne les donnees en k groupes"
+          - "partitions the data into k groups"
+          - "minimisant la distance entre chaque point et le centre de son groupe"
+          - "minimizing the distance between each point and its group center"
+    citations:
+      - source_title: "Fondements de l'IA et du Machine Learning — Notes de cours"
+        page: 5
+        quote: "L'algorithme k-means partitionne les données en k groupes en minimisant la distance entre chaque point et le centre de son groupe."
+
+  - id: turing-gs-18
+    question: >
+      What does principal component analysis (PCA) do?
+    language: en
+    difficulty: medium
+    concept_ids: [turing.concept.pca]
+    tags: [pca, dimensionality-reduction]
+    reference_answer: >
+      PCA projects the data onto orthogonal axes that maximize the explained
+      variance.
+    key_points:
+      - id: K1
+        text: PCA projects data onto orthogonal axes that maximize explained variance.
+        any_of:
+          - "projects the data onto orthogonal axes"
+          - "projette les données sur des axes orthogonaux"
+          - "projette les donnees sur des axes orthogonaux"
+          - "maximize the explained variance"
+          - "maximisent la variance expliquée"
+          - "maximisent la variance expliquee"
+    citations:
+      - source_title: "Fondements de l'IA et du Machine Learning — Notes de cours"
+        page: 5
+        quote: "L'analyse en composantes principales, ou PCA, projette les données sur des axes orthogonaux qui maximisent la variance expliquée."
+
+  - id: turing-gs-19
+    question: >
+      Quels risques un biais dans les données d'entraînement peut-il créer, et
+      que cherche à apporter l'explicabilité ?
+    language: fr
+    difficulty: hard
+    concept_ids: [turing.concept.ai-ethics]
+    tags: [bias, explainability, ethics]
+    reference_answer: >
+      Un biais dans les données d'entraînement peut conduire à des prédictions
+      injustes envers certains groupes. L'explicabilité cherche à rendre
+      compréhensibles les raisons d'une décision d'un modèle.
+    key_points:
+      - id: K1
+        text: Training-data bias can lead to unfair predictions for some groups.
+        any_of:
+          - "biais dans les données d'entraînement"
+          - "biais dans les donnees d'entrainement"
+          - "bias in the training data"
+          - "prédictions injustes envers certains groupes"
+          - "predictions injustes envers certains groupes"
+          - "unfair predictions for some groups"
+      - id: K2
+        text: Explainability makes the reasons behind a model decision understandable.
+        any_of:
+          - "rendre compréhensibles les raisons d'une décision"
+          - "rendre comprehensibles les raisons d'une decision"
+          - "make the reasons for a model decision understandable"
+          - "explicabilité cherche"
+          - "explainability seeks"
+    citations:
+      - source_title: "Fondements de l'IA et du Machine Learning — Notes de cours"
+        page: 6
+        quote: "Un biais dans les données d'entraînement peut conduire à des prédictions injustes envers certains groupes."
+      - source_title: "Fondements de l'IA et du Machine Learning — Notes de cours"
+        page: 6
+        quote: "L'explicabilité cherche à rendre compréhensibles les raisons d'une décision d'un modèle."
+
+  - id: turing-gs-20
+    question: >
+      Why is a low training error not enough to prove that a model generalizes,
+      and what is overfitting?
+    language: en
+    difficulty: hard
+    concept_ids: [turing.concept.overfitting, turing.concept.generalization]
+    tags: [overfitting, generalization]
+    reference_answer: >
+      Overfitting gives a low error on the training data but high error on the
+      test set. A model evaluated only on its training data does not prove its
+      ability to generalize.
+    key_points:
+      - id: K1
+        text: Overfitting gives a low error on training data but high error on the test set.
+        any_of:
+          - "overfitting gives a low error on the training data but high error on the test set"
+          - "erreur faible sur l'entraînement mais élevée sur le test"
+          - "erreur faible sur l'entrainement mais elevee sur le test"
+          - "low error on training data but high error on the test set"
+      - id: K2
+        text: A model evaluated only on training data does not prove its ability to generalize.
+        any_of:
+          - "does not prove its ability to generalize"
+          - "ne prouve pas sa capacité de généralisation"
+          - "ne prouve pas sa capacite de generalisation"
+          - "training data alone does not prove generalization"
+    citations:
+      - source_title: "Fondements de l'IA et du Machine Learning — Notes de cours"
+        page: 4
+        quote: "Le surapprentissage, ou overfitting, donne une erreur faible sur l'entraînement mais élevée sur le test."
+      - source_title: "Fondements de l'IA et du Machine Learning — Notes de cours"
+        page: 6
+        quote: "Un modèle évalué seulement sur ses données d'entraînement ne prouve pas sa capacité de généralisation."

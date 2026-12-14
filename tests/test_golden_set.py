@@ -21,6 +21,7 @@ from atlas.golden_set import (
 from atlas.wiki import PAGE_ID_RE
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+COURSES = ("ada", "euler", "turing", "codd", "shannon", "berners")
 GOLDEN_SET_PATH = REPO_ROOT / "evals" / "ada" / "golden-set.yaml"
 EULER_GOLDEN_SET_PATH = REPO_ROOT / "evals" / "euler" / "golden-set.yaml"
 SOURCE_ID = "7e27a6ba-8adf-4fc9-a9b6-86966d86484e"
@@ -103,8 +104,8 @@ def catalog() -> SourceCatalog:
 @pytest.mark.parametrize(
     ("path", "course"),
     [
-        pytest.param(GOLDEN_SET_PATH, "ada", id="ada"),
-        pytest.param(EULER_GOLDEN_SET_PATH, "euler", id="euler"),
+        pytest.param(REPO_ROOT / "evals" / course / "golden-set.yaml", course, id=course)
+        for course in COURSES
     ],
 )
 def test_repository_golden_set_has_twenty_complete_questions(path: Path, course: str) -> None:
@@ -132,8 +133,15 @@ def test_repository_golden_set_has_twenty_complete_questions(path: Path, course:
         assert all(citation.quote.strip() for citation in question.citations)
 
 
-def test_repository_euler_golden_set_reference_answers_score() -> None:
-    golden = load_golden_set(EULER_GOLDEN_SET_PATH)
+@pytest.mark.parametrize(
+    "path",
+    [
+        pytest.param(REPO_ROOT / "evals" / course / "golden-set.yaml", id=course)
+        for course in COURSES
+    ],
+)
+def test_repository_golden_set_reference_answers_score(path: Path) -> None:
+    golden = load_golden_set(path)
 
     misses = [
         (question.id, check.id)
@@ -143,6 +151,16 @@ def test_repository_euler_golden_set_reference_answers_score() -> None:
     ]
 
     assert misses == []
+
+
+@pytest.mark.parametrize("course", [course for course in COURSES if course != "ada"])
+def test_each_replicated_course_ships_a_starter_source_asset(course: str) -> None:
+    sources_dir = REPO_ROOT / "evals" / course / "sources"
+
+    assert (sources_dir / "README.md").is_file()
+    pdfs = list(sources_dir.glob("*.pdf"))
+    assert len(pdfs) == 1
+    assert pdfs[0].stat().st_size > 0
 
 
 def test_parse_golden_set_accepts_euler_concepts() -> None:

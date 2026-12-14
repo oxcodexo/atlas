@@ -19,7 +19,7 @@ from sqlalchemy import select
 from atlas.db import Database
 from atlas.mcp_tokens import rotate_mcp_token
 from atlas.models import AuditLog, Chunk, McpToken, Source, SourcePage, User
-from atlas.scopes import MCP_SCOPES
+from atlas.scopes import COURSE_CODES, MCP_SCOPES
 from atlas.security import Security
 from atlas.wiki import WikiPageRecord, isoformat, page_id_for, page_path_for
 
@@ -598,76 +598,73 @@ async def test_mcp_source_search_and_page_reads_exclude_sensitive_sources(
         assert row.details["page"] == 1
 
 
-async def test_ada_and_euler_tokens_cannot_read_each_others_private_data(
+async def test_course_tokens_cannot_read_or_write_each_others_private_data(
     app: Any, database: Database
 ) -> None:
-    ada_source, _ = await seed_source(
-        database,
-        course="ada",
-        sensitivity="restricted",
-        title="ADA restricted recursion key",
-        text="Secret ADA recursion answer",
-    )
-    euler_source, _ = await seed_source(
-        database,
-        course="euler",
-        sensitivity="restricted",
-        title="EULER restricted graph key",
-        text="Secret EULER graph answer",
-    )
-    ada_private_page = seed_wiki_page(
-        app,
-        course="ada",
-        page_type="concept",
-        slug="private-recursion",
-        title="Private ADA recursion",
-        body="A personal ADA recursion note.",
-        sensitivity="personal",
-    )
-    euler_private_page = seed_wiki_page(
-        app,
-        course="euler",
-        page_type="concept",
-        slug="private-graph",
-        title="Private EULER graph",
-        body="A personal EULER graph note.",
-        sensitivity="personal",
-    )
+    private: dict[str, tuple[str, str, str]] = {}
+    for course in COURSE_CODES:
+        source_id, _ = await seed_source(
+            database,
+            course=course,
+            sensitivity="restricted",
+            title=f"{course.upper()} restricted key",
+            text=f"Secret {course.upper()} course answer",
+        )
+        private_page = seed_wiki_page(
+            app,
+            course=course,
+            page_type="concept",
+            slug=f"private-{course}",
+            title=f"Private {course.upper()} page",
+            body=f"A personal {course.upper()} note.",
+            sensitivity="personal",
+        )
+        draft_page = seed_wiki_page(
+            app,
+            course=course,
+            page_type="concept",
+            slug=f"private-draft-{course}",
+            title=f"Private draft {course.upper()} page",
+            body=f"A draft {course.upper()} note.",
+            status="draft",
+        )
+        private[course] = (source_id, private_page, draft_page)
     await sync_wiki(app, database)
 
-    cases = [
-        ("ada", "euler", euler_source, euler_private_page, ada_source, ada_private_page),
-        ("euler", "ada", ada_source, ada_private_page, euler_source, euler_private_page),
-    ]
-    for (
-        caller,
-        other_course,
-        other_source,
-        other_private_page,
-        own_source,
-        own_private_page,
-    ) in cases:
+    for caller in COURSE_CODES:
         token = await issue_token(database, caller)
         async with mcp_session(app, caller, token) as session:
-            cross_source = await session.call_tool(
-                "source_get_page", {"source_id": other_source, "page": 1}
-            )
-            assert error_payload(cross_source)["code"] == "mcp.sensitivity_blocked"
+            for other in COURSE_CODES:
+                other_source, other_private_page, other_draft_page = private[other]
+                if other != caller:
+                    cross_source = await session.call_tool(
+                        "source_get_page", {"source_id": other_source, "page": 1}
+                    )
+                    assert error_payload(cross_source)["code"] == "mcp.sensitivity_blocked"
 
-            cross_wiki = await session.call_tool("wiki_get", {"page_id": other_private_page})
-            assert error_payload(cross_wiki)["code"] == "mcp.sensitivity_blocked"
+                    cross_wiki = await session.call_tool(
+                        "wiki_get", {"page_id": other_private_page}
+                    )
+                    assert error_payload(cross_wiki)["code"] == "mcp.sensitivity_blocked"
 
-            cross_write = await session.call_tool(
-                "wiki_apply",
-                {
-                    "course": other_course,
-                    "type": "concept",
-                    "title": f"{caller.upper()} cross-course write",
-                    "body": "Should not be written.",
-                },
-            )
-            assert error_payload(cross_write)["code"] == "mcp.forbidden_scope"
+                    cross_create = await session.call_tool(
+                        "wiki_apply",
+                        {
+                            "course": other,
+                            "type": "concept",
+                            "title": f"{caller.upper()} cross-course write",
+                            "body": "Should not be written.",
+                        },
+                    )
+                    assert error_payload(cross_create)["code"] == "mcp.forbidden_scope"
 
+                    cross_update = await session.call_tool(
+                        "wiki_apply",
+                        {"page_id": other_draft_page, "body": "Should not be written."},
+                    )
+                    assert error_payload(cross_update)["code"] == "mcp.forbidden_scope"
+
+            own_source, own_private_page, _own_draft_page = private[caller]
             own_wiki = await session.call_tool("wiki_get", {"page_id": own_private_page})
             assert error_payload(own_wiki)["code"] == "mcp.sensitivity_blocked"
             own_source_result = await session.call_tool(

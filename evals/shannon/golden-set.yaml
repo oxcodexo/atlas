@@ -1,0 +1,650 @@
+schema: atlas/golden-set/v1
+course: shannon
+version: 1
+updated_at: "2026-12-14"
+notes: |
+  Starter SHANNON golden set grounded in the synthetic ingested course source
+  "Compétence Numérique & Culture IA — Notes de cours" (six pages, committed at
+  evals/shannon/sources/competence-numerique-culture-ia.pdf). The source is a
+  small reproducible substitute for a full course pack; replace it with the real
+  course material when available.
+
+  Ingest the PDF with the exact title above, course `shannon`, kind `slides`,
+  and `course` sensitivity, then run `make golden-set-check COURSE=shannon`.
+  The check verifies every source title, page, and quote against the live stack
+  without calling a model. `make golden-set COURSE=shannon` runs the questions
+  through the SHANNON tutor and saves a report under evals/shannon/runs/.
+
+  `any_of` entries are matched accent-insensitively and case-insensitively.
+  List the phrasings a correct answer may use in French or English. Review the
+  reference answers, citations, and difficulty labels before treating a run as a
+  baseline.
+questions:
+  - id: shannon-gs-01
+    question: >
+      Selon la source « Compétence Numérique & Culture IA — Notes de cours »,
+      qu'est-ce qu'une donnée personnelle ?
+    language: fr
+    difficulty: easy
+    concept_ids: [shannon.concept.personal-data]
+    tags: [personal-data, privacy]
+    reference_answer: >
+      Une donnée personnelle est toute information qui permet d'identifier une
+      personne, directement ou indirectement.
+    key_points:
+      - id: K1
+        text: Personal data is any information that identifies a person, directly or indirectly.
+        any_of:
+          - "toute information qui permet d'identifier une personne"
+          - "toute information qui permet d identifier une personne"
+          - "any information that identifies a person"
+          - "directement ou indirectement"
+          - "directly or indirectly"
+    citations:
+      - source_title: "Compétence Numérique & Culture IA — Notes de cours"
+        page: 1
+        quote: "Une donnée personnelle est toute information qui permet d'identifier une personne, directement ou indirectement."
+
+  - id: shannon-gs-02
+    question: >
+      What is a digital footprint?
+    language: en
+    difficulty: easy
+    concept_ids: [shannon.concept.digital-footprint]
+    tags: [digital-footprint, privacy]
+    reference_answer: >
+      A digital footprint is the set of traces a person leaves online.
+    key_points:
+      - id: K1
+        text: A digital footprint is the set of traces a person leaves online.
+        any_of:
+          - "set of traces a person leaves online"
+          - "empreinte numérique"
+          - "ensemble des traces laissées par une personne en ligne"
+          - "ensemble des traces laissees par une personne en ligne"
+    citations:
+      - source_title: "Compétence Numérique & Culture IA — Notes de cours"
+        page: 1
+        quote: "L'empreinte numérique, ou digital footprint, est l'ensemble des traces laissées par une personne en ligne."
+
+  - id: shannon-gs-03
+    question: >
+      Que protège le RGPD, et que demande le principe de minimisation ?
+    language: fr
+    difficulty: easy
+    concept_ids: [shannon.concept.rgpd, shannon.concept.data-minimization]
+    tags: [rgpd, data-minimization]
+    reference_answer: >
+      Le règlement général sur la protection des données, ou RGPD, encadre la
+      collecte et l'utilisation des données personnelles en Europe. Le principe
+      de minimisation demande de ne collecter que les données nécessaires à la
+      finalité.
+    key_points:
+      - id: K1
+        text: The GDPR regulates the collection and use of personal data in Europe.
+        any_of:
+          - "encadre la collecte et l'utilisation des données personnelles en Europe"
+          - "encadre la collecte et l utilisation des donnees personnelles en europe"
+          - "regulates the collection and use of personal data in Europe"
+          - "RGPD encadre la collecte"
+      - id: K2
+        text: The minimization principle asks to collect only the data necessary for the purpose.
+        any_of:
+          - "ne collecter que les données nécessaires à la finalité"
+          - "ne collecter que les donnees necessaires a la finalite"
+          - "collect only the data necessary for the purpose"
+          - "principe de minimisation"
+    citations:
+      - source_title: "Compétence Numérique & Culture IA — Notes de cours"
+        page: 1
+        quote: "Le règlement général sur la protection des données, ou RGPD, encadre la collecte et l'utilisation des données personnelles en Europe."
+      - source_title: "Compétence Numérique & Culture IA — Notes de cours"
+        page: 1
+        quote: "Le principe de minimisation demande de ne collecter que les données nécessaires à la finalité."
+
+  - id: shannon-gs-04
+    question: >
+      What is phishing?
+    language: en
+    difficulty: easy
+    concept_ids: [shannon.concept.phishing]
+    tags: [phishing, social-engineering]
+    reference_answer: >
+      Phishing is a social engineering attack that tricks the victim into
+      revealing confidential information.
+    key_points:
+      - id: K1
+        text: Phishing is a social engineering attack that tricks the victim into revealing confidential information.
+        any_of:
+          - "social engineering attack"
+          - "attaque d'ingénierie sociale"
+          - "attaque d ingenierie sociale"
+          - "tricks the victim into revealing confidential information"
+          - "incite la victime à révéler des informations confidentielles"
+          - "incite la victime a reveler des informations confidentielles"
+    citations:
+      - source_title: "Compétence Numérique & Culture IA — Notes de cours"
+        page: 2
+        quote: "Le phishing, ou hameçonnage, est une attaque d'ingénierie sociale qui incite la victime à révéler des informations confidentielles."
+
+  - id: shannon-gs-05
+    question: >
+      Qu'est-ce qu'un mot de passe robuste, et comment un gestionnaire de mots de
+      passe le protège-t-il ?
+    language: fr
+    difficulty: easy
+    concept_ids: [shannon.concept.password]
+    tags: [password, password-manager]
+    reference_answer: >
+      Un mot de passe robuste est long, unique et difficile à deviner. Un
+      gestionnaire de mots de passe stocke les mots de passe dans un coffre
+      chiffré.
+    key_points:
+      - id: K1
+        text: A strong password is long, unique, and hard to guess.
+        any_of:
+          - "long, unique et difficile à deviner"
+          - "long unique et difficile a deviner"
+          - "long, unique, and hard to guess"
+          - "mot de passe robuste"
+      - id: K2
+        text: A password manager stores passwords in an encrypted vault.
+        any_of:
+          - "stocke les mots de passe dans un coffre chiffré"
+          - "stocke les mots de passe dans un coffre chiffre"
+          - "stores passwords in an encrypted vault"
+          - "coffre chiffré"
+    citations:
+      - source_title: "Compétence Numérique & Culture IA — Notes de cours"
+        page: 2
+        quote: "Un mot de passe robuste est long, unique et difficile à deviner."
+      - source_title: "Compétence Numérique & Culture IA — Notes de cours"
+        page: 2
+        quote: "Un gestionnaire de mots de passe stocke les mots de passe dans un coffre chiffré."
+
+  - id: shannon-gs-06
+    question: >
+      What is multi-factor authentication (MFA)?
+    language: en
+    difficulty: medium
+    concept_ids: [shannon.concept.mfa]
+    tags: [mfa, authentication]
+    reference_answer: >
+      Multi-factor authentication (MFA) combines at least two different proofs
+      of identity.
+    key_points:
+      - id: K1
+        text: MFA combines at least two different proofs of identity.
+        any_of:
+          - "combines at least two different proofs of identity"
+          - "combine au moins deux preuves d'identité différentes"
+          - "combine au moins deux preuves d identite differentes"
+          - "at least two different proofs of identity"
+    citations:
+      - source_title: "Compétence Numérique & Culture IA — Notes de cours"
+        page: 2
+        quote: "L'authentification multifacteur, ou MFA, combine au moins deux preuves d'identité différentes."
+
+  - id: shannon-gs-07
+    question: >
+      Qu'est-ce qu'un logiciel malveillant, et pourquoi faut-il installer les
+      mises à jour de sécurité ?
+    language: fr
+    difficulty: easy
+    concept_ids: [shannon.concept.malware]
+    tags: [malware, security-updates]
+    reference_answer: >
+      Un logiciel malveillant, ou malware, est un programme conçu pour nuire,
+      espionner ou prendre le contrôle d'un système. Une mise à jour de sécurité
+      corrige des vulnérabilités connues.
+    key_points:
+      - id: K1
+        text: Malware is a program designed to harm, spy, or take control of a system.
+        any_of:
+          - "programme conçu pour nuire, espionner ou prendre le contrôle"
+          - "programme concu pour nuire espionner ou prendre le controle"
+          - "program designed to harm, spy or take control"
+          - "logiciel malveillant"
+      - id: K2
+        text: A security update fixes known vulnerabilities.
+        any_of:
+          - "mise à jour de sécurité corrige des vulnérabilités connues"
+          - "mise a jour de securite corrige des vulnerabilites connues"
+          - "security update fixes known vulnerabilities"
+          - "corrige des vulnérabilités connues"
+    citations:
+      - source_title: "Compétence Numérique & Culture IA — Notes de cours"
+        page: 2
+        quote: "Un logiciel malveillant, ou malware, est un programme conçu pour nuire, espionner ou prendre le contrôle d'un système."
+      - source_title: "Compétence Numérique & Culture IA — Notes de cours"
+        page: 2
+        quote: "Une mise à jour de sécurité corrige des vulnérabilités connues."
+
+  - id: shannon-gs-08
+    question: >
+      Qu'est-ce que l'intelligence artificielle générative ?
+    language: fr
+    difficulty: easy
+    concept_ids: [shannon.concept.generative-ai]
+    tags: [generative-ai, definition]
+    reference_answer: >
+      L'intelligence artificielle générative produit du texte, des images ou du
+      code à partir de modèles entraînés sur de grands corpus.
+    key_points:
+      - id: K1
+        text: Generative AI produces text, images, or code from models trained on large corpora.
+        any_of:
+          - "produit du texte, des images ou du code"
+          - "produit du texte des images ou du code"
+          - "produces text, images or code"
+          - "modèles entraînés sur de grands corpus"
+          - "modeles entraines sur de grands corpus"
+          - "models trained on large corpora"
+    citations:
+      - source_title: "Compétence Numérique & Culture IA — Notes de cours"
+        page: 3
+        quote: "L'intelligence artificielle générative produit du texte, des images ou du code à partir de modèles entraînés sur de grands corpus."
+
+  - id: shannon-gs-09
+    question: >
+      What is a hallucination in a generative model?
+    language: en
+    difficulty: easy
+    concept_ids: [shannon.concept.hallucination]
+    tags: [hallucination, generative-ai]
+    reference_answer: >
+      A hallucination is a plausible but incorrect answer produced by a
+      generative model.
+    key_points:
+      - id: K1
+        text: A hallucination is a plausible but incorrect answer produced by a generative model.
+        any_of:
+          - "plausible but incorrect answer"
+          - "réponse plausible mais incorrecte"
+          - "reponse plausible mais incorrecte"
+          - "produced by a generative model"
+    citations:
+      - source_title: "Compétence Numérique & Culture IA — Notes de cours"
+        page: 3
+        quote: "Une hallucination est une réponse plausible mais incorrecte produite par un modèle génératif."
+
+  - id: shannon-gs-10
+    question: >
+      Qu'est-ce qu'un prompt et à quoi servent les données d'entraînement ?
+    language: fr
+    difficulty: medium
+    concept_ids: [shannon.concept.prompt, shannon.concept.training-data]
+    tags: [prompt, training-data]
+    reference_answer: >
+      Un prompt est l'instruction fournie à un modèle génératif pour obtenir une
+      réponse. Les données d'entraînement sont les exemples utilisés pour ajuster
+      les paramètres d'un modèle.
+    key_points:
+      - id: K1
+        text: A prompt is the instruction given to a generative model to obtain a response.
+        any_of:
+          - "instruction fournie à un modèle génératif"
+          - "instruction fournie a un modele generatif"
+          - "instruction provided to a generative model"
+          - "prompt est l'instruction"
+      - id: K2
+        text: Training data are the examples used to adjust a model's parameters.
+        any_of:
+          - "exemples utilisés pour ajuster les paramètres d'un modèle"
+          - "exemples utilises pour ajuster les parametres d un modele"
+          - "examples used to adjust a model's parameters"
+          - "ajuster les paramètres d'un modèle"
+    citations:
+      - source_title: "Compétence Numérique & Culture IA — Notes de cours"
+        page: 3
+        quote: "Un prompt est l'instruction fournie à un modèle génératif pour obtenir une réponse."
+      - source_title: "Compétence Numérique & Culture IA — Notes de cours"
+        page: 3
+        quote: "Les données d'entraînement sont les exemples utilisés pour ajuster les paramètres d'un modèle."
+
+  - id: shannon-gs-11
+    question: >
+      When does algorithmic bias appear?
+    language: en
+    difficulty: medium
+    concept_ids: [shannon.concept.algorithmic-bias]
+    tags: [algorithmic-bias, fairness]
+    reference_answer: >
+      Algorithmic bias appears when the data or the model design systematically
+      favors certain groups.
+    key_points:
+      - id: K1
+        text: Algorithmic bias appears when data or model design systematically favors certain groups.
+        any_of:
+          - "data or the model design systematically favors certain groups"
+          - "données ou la conception du modèle favorisent systématiquement certains groupes"
+          - "donnees ou la conception du modele favorisent systematiquement certains groupes"
+          - "systematically favors certain groups"
+    citations:
+      - source_title: "Compétence Numérique & Culture IA — Notes de cours"
+        page: 3
+        quote: "Un biais algorithmique apparaît lorsque les données ou la conception du modèle favorisent systématiquement certains groupes."
+
+  - id: shannon-gs-12
+    question: >
+      Que faut-il faire avant d'utiliser une affirmation d'un modèle génératif
+      dans un travail évalué, et comment pratiquer la transparence ?
+    language: fr
+    difficulty: medium
+    concept_ids: [shannon.concept.responsible-ai]
+    tags: [responsible-ai, transparency]
+    reference_answer: >
+      Il faut vérifier les affirmations d'un modèle génératif avant de les
+      utiliser dans un travail évalué. La transparence consiste à indiquer quand
+      un contenu a été produit avec l'aide de l'IA.
+    key_points:
+      - id: K1
+        text: Verify the claims of a generative model before using them in graded work.
+        any_of:
+          - "vérifier les affirmations d'un modèle génératif"
+          - "verifier les affirmations d un modele generatif"
+          - "verify the claims of a generative model"
+          - "avant de les utiliser dans un travail évalué"
+      - id: K2
+        text: Transparency means indicating when content was produced with AI help.
+        any_of:
+          - "indiquer quand un contenu a été produit avec l'aide de l'IA"
+          - "indiquer quand un contenu a ete produit avec l aide de l IA"
+          - "indicate when content was produced with AI help"
+          - "transparence consiste à indiquer"
+    citations:
+      - source_title: "Compétence Numérique & Culture IA — Notes de cours"
+        page: 4
+        quote: "Il faut vérifier les affirmations d'un modèle génératif avant de les utiliser dans un travail évalué."
+      - source_title: "Compétence Numérique & Culture IA — Notes de cours"
+        page: 4
+        quote: "La transparence consiste à indiquer quand un contenu a été produit avec l'aide de l'IA."
+
+  - id: shannon-gs-13
+    question: >
+      What is the difference between copyright and plagiarism?
+    language: en
+    difficulty: medium
+    concept_ids: [shannon.concept.copyright, shannon.concept.plagiarism]
+    tags: [copyright, plagiarism]
+    reference_answer: >
+      Copyright protects original works and forbids reproducing a text without
+      authorization. Plagiarism consists of presenting someone else's work as
+      one's own.
+    key_points:
+      - id: K1
+        text: Copyright protects original works and forbids reproducing a text without authorization.
+        any_of:
+          - "protects original works"
+          - "protège les œuvres originales"
+          - "protege les oeuvres originales"
+          - "forbids reproducing a text without authorization"
+          - "interdit de reproduire un texte sans autorisation"
+      - id: K2
+        text: Plagiarism means presenting someone else's work as one's own.
+        any_of:
+          - "presenting someone else's work as one's own"
+          - "présenter le travail d'autrui comme le sien"
+          - "presenter le travail d autrui comme le sien"
+          - "plagiarism consists"
+    citations:
+      - source_title: "Compétence Numérique & Culture IA — Notes de cours"
+        page: 4
+        quote: "Le droit d'auteur protège les œuvres originales et interdit de reproduire un texte sans autorisation."
+      - source_title: "Compétence Numérique & Culture IA — Notes de cours"
+        page: 4
+        quote: "Le plagiat consiste à présenter le travail d'autrui comme le sien."
+
+  - id: shannon-gs-14
+    question: >
+      Qu'est-ce qu'un algorithme et qu'est-ce qu'un jeu de données ?
+    language: fr
+    difficulty: easy
+    concept_ids: [shannon.concept.algorithm]
+    tags: [algorithm, dataset]
+    reference_answer: >
+      Un algorithme est une suite finie d'instructions qui transforme des entrées
+      en sorties. Un jeu de données, ou dataset, est un ensemble structuré
+      d'exemples utilisés pour l'analyse ou l'apprentissage.
+    key_points:
+      - id: K1
+        text: An algorithm is a finite sequence of instructions that transforms inputs into outputs.
+        any_of:
+          - "suite finie d'instructions qui transforme des entrées en sorties"
+          - "suite finie d instructions qui transforme des entrees en sorties"
+          - "finite sequence of instructions that transforms inputs into outputs"
+      - id: K2
+        text: A dataset is a structured set of examples used for analysis or learning.
+        any_of:
+          - "ensemble structuré d'exemples utilisés pour l'analyse ou l'apprentissage"
+          - "ensemble structure d exemples utilises pour l analyse ou l apprentissage"
+          - "structured set of examples used for analysis or learning"
+    citations:
+      - source_title: "Compétence Numérique & Culture IA — Notes de cours"
+        page: 5
+        quote: "Un algorithme est une suite finie d'instructions qui transforme des entrées en sorties."
+      - source_title: "Compétence Numérique & Culture IA — Notes de cours"
+        page: 5
+        quote: "Un jeu de données, ou dataset, est un ensemble structuré d'exemples utilisés pour l'analyse ou l'apprentissage."
+
+  - id: shannon-gs-15
+    question: >
+      How does a recommender system work, and what is a filter bubble?
+    language: en
+    difficulty: medium
+    concept_ids: [shannon.concept.recommender-system, shannon.concept.filter-bubble]
+    tags: [recommender-system, filter-bubble]
+    reference_answer: >
+      A recommender system suggests content by estimating its relevance for a
+      user. A filter bubble limits exposure to different opinions.
+    key_points:
+      - id: K1
+        text: A recommender system suggests content by estimating its relevance for a user.
+        any_of:
+          - "suggests content by estimating its relevance for a user"
+          - "propose des contenus en estimant leur pertinence pour un utilisateur"
+          - "propose des contenus en estimant leur pertinence"
+          - "estimating its relevance for a user"
+      - id: K2
+        text: A filter bubble limits exposure to different opinions.
+        any_of:
+          - "limits exposure to different opinions"
+          - "limite l'exposition à des opinions différentes"
+          - "limite l exposition a des opinions differentes"
+          - "filter bubble"
+    citations:
+      - source_title: "Compétence Numérique & Culture IA — Notes de cours"
+        page: 5
+        quote: "Un système de recommandation propose des contenus en estimant leur pertinence pour un utilisateur."
+      - source_title: "Compétence Numérique & Culture IA — Notes de cours"
+        page: 5
+        quote: "Un filtre à bulles, ou filter bubble, limite l'exposition à des opinions différentes."
+
+  - id: shannon-gs-16
+    question: >
+      Que doivent respecter la collecte et la conservation des données
+      personnelles, et qu'est-ce qu'un consentement éclairé ?
+    language: fr
+    difficulty: medium
+    concept_ids: [shannon.concept.data-minimization]
+    tags: [data-collection, consent]
+    reference_answer: >
+      La collecte de données doit respecter la finalité annoncée et la durée de
+      conservation. Le consentement éclairé signifie que la personne comprend
+      quelles données sont collectées et pourquoi.
+    key_points:
+      - id: K1
+        text: Data collection must respect the announced purpose and the retention period.
+        any_of:
+          - "respecter la finalité annoncée et la durée de conservation"
+          - "respecter la finalite annoncee et la duree de conservation"
+          - "respect the announced purpose and retention period"
+          - "finalité annoncée"
+      - id: K2
+        text: Informed consent means the person understands which data is collected and why.
+        any_of:
+          - "consentement éclairé signifie que la personne comprend"
+          - "consentement eclaire signifie que la personne comprend"
+          - "informed consent means that the person understands"
+          - "quelles données sont collectées et pourquoi"
+          - "which data is collected and why"
+    citations:
+      - source_title: "Compétence Numérique & Culture IA — Notes de cours"
+        page: 5
+        quote: "La collecte de données doit respecter la finalité annoncée et la durée de conservation."
+      - source_title: "Compétence Numérique & Culture IA — Notes de cours"
+        page: 1
+        quote: "Le consentement éclairé signifie que la personne comprend quelles données sont collectées et pourquoi."
+
+  - id: shannon-gs-17
+    question: >
+      What is the digital divide, and what is mass surveillance?
+    language: en
+    difficulty: easy
+    concept_ids: [shannon.concept.digital-divide]
+    tags: [digital-divide, surveillance]
+    reference_answer: >
+      The digital divide refers to inequalities in access to digital tools and
+      skills. Mass surveillance consists of systematically observing the
+      activities of a population.
+    key_points:
+      - id: K1
+        text: The digital divide refers to inequalities in access to digital tools and skills.
+        any_of:
+          - "inequalities in access to digital tools and skills"
+          - "inégalités d'accès aux outils numériques et aux compétences associées"
+          - "inegalites d acces aux outils numeriques et aux competences associees"
+          - "digital divide"
+      - id: K2
+        text: Mass surveillance systematically observes the activities of a population.
+        any_of:
+          - "systematically observing the activities of a population"
+          - "observer systématiquement les activités d'une population"
+          - "observer systematiquement les activites d une population"
+          - "mass surveillance"
+    citations:
+      - source_title: "Compétence Numérique & Culture IA — Notes de cours"
+        page: 6
+        quote: "La fracture numérique, ou digital divide, désigne les inégalités d'accès aux outils numériques et aux compétences associées."
+      - source_title: "Compétence Numérique & Culture IA — Notes de cours"
+        page: 6
+        quote: "La surveillance de masse consiste à observer systématiquement les activités d'une population."
+
+  - id: shannon-gs-18
+    question: >
+      Quels avantages et quels risques l'IA présente-t-elle, et que fixe une
+      régulation de l'IA ?
+    language: fr
+    difficulty: medium
+    concept_ids: [shannon.concept.ai-regulation]
+    tags: [ai, regulation, discrimination]
+    reference_answer: >
+      L'intelligence artificielle peut aider à détecter des fraudes, mais elle
+      peut aussi reproduire des discriminations. Une régulation de l'IA fixe des
+      règles de transparence, de sécurité et de responsabilité.
+    key_points:
+      - id: K1
+        text: AI can help detect fraud but can also reproduce discrimination.
+        any_of:
+          - "aider à détecter des fraudes"
+          - "aider a detecter des fraudes"
+          - "help detect fraud"
+          - "reproduire des discriminations"
+          - "reproduce discrimination"
+      - id: K2
+        text: AI regulation sets rules for transparency, safety, and responsibility.
+        any_of:
+          - "fixe des règles de transparence, de sécurité et de responsabilité"
+          - "fixe des regles de transparence de securite et de responsabilite"
+          - "rules for transparency, safety and responsibility"
+          - "régulation de l'IA fixe"
+    citations:
+      - source_title: "Compétence Numérique & Culture IA — Notes de cours"
+        page: 6
+        quote: "L'intelligence artificielle peut aider à détecter des fraudes, mais elle peut aussi reproduire des discriminations."
+      - source_title: "Compétence Numérique & Culture IA — Notes de cours"
+        page: 6
+        quote: "Une régulation de l'IA fixe des règles de transparence, de sécurité et de responsabilité."
+
+  - id: shannon-gs-19
+    question: >
+      Qu'est-ce que l'esprit critique, et pourquoi est-il indispensable face aux
+      réponses d'un modèle génératif ?
+    language: fr
+    difficulty: hard
+    concept_ids: [shannon.concept.critical-thinking]
+    tags: [critical-thinking, verification]
+    reference_answer: >
+      L'esprit critique consiste à évaluer la fiabilité d'une source, d'un
+      argument et d'une preuve. Il faut vérifier les affirmations d'un modèle
+      génératif avant de les utiliser dans un travail évalué.
+    key_points:
+      - id: K1
+        text: Critical thinking means evaluating the reliability of a source, an argument, and evidence.
+        any_of:
+          - "évaluer la fiabilité d'une source, d'un argument et d'une preuve"
+          - "evaluer la fiabilite d une source d un argument et d une preuve"
+          - "evaluate the reliability of a source, an argument and evidence"
+          - "esprit critique consiste à évaluer"
+      - id: K2
+        text: Verify a generative model's claims before using them in graded work.
+        any_of:
+          - "vérifier les affirmations d'un modèle génératif"
+          - "verifier les affirmations d un modele generatif"
+          - "verify the claims of a generative model"
+          - "avant de les utiliser dans un travail évalué"
+    citations:
+      - source_title: "Compétence Numérique & Culture IA — Notes de cours"
+        page: 6
+        quote: "L'esprit critique consiste à évaluer la fiabilité d'une source, d'un argument et d'une preuve."
+      - source_title: "Compétence Numérique & Culture IA — Notes de cours"
+        page: 4
+        quote: "Il faut vérifier les affirmations d'un modèle génératif avant de les utiliser dans un travail évalué."
+
+  - id: shannon-gs-20
+    question: >
+      How do hallucinations and algorithmic bias create risks, and what does
+      responsible AI use require?
+    language: en
+    difficulty: hard
+    concept_ids: [shannon.concept.hallucination, shannon.concept.responsible-ai]
+    tags: [hallucination, bias, responsible-ai]
+    reference_answer: >
+      A hallucination is a plausible but incorrect answer produced by a
+      generative model, and algorithmic bias can systematically favor certain
+      groups. Responsible AI use requires documenting the limits of the model and
+      keeping human control over important decisions.
+    key_points:
+      - id: K1
+        text: A hallucination is a plausible but incorrect answer produced by a generative model.
+        any_of:
+          - "hallucination is a plausible but incorrect answer"
+          - "réponse plausible mais incorrecte"
+          - "reponse plausible mais incorrecte"
+          - "plausible but incorrect answer"
+      - id: K2
+        text: Algorithmic bias can systematically favor certain groups.
+        any_of:
+          - "systematically favor certain groups"
+          - "systematically favors certain groups"
+          - "favorisent systématiquement certains groupes"
+          - "favorisent systematiquement certains groupes"
+      - id: K3
+        text: Responsible AI use requires documenting model limits and keeping human control over important decisions.
+        any_of:
+          - "documenting the limits of the model"
+          - "documenter les limites du modèle"
+          - "documenter les limites du modele"
+          - "keeping human control over important decisions"
+          - "garder un contrôle humain sur les décisions importantes"
+          - "garder un controle humain sur les decisions importantes"
+    citations:
+      - source_title: "Compétence Numérique & Culture IA — Notes de cours"
+        page: 3
+        quote: "Une hallucination est une réponse plausible mais incorrecte produite par un modèle génératif."
+      - source_title: "Compétence Numérique & Culture IA — Notes de cours"
+        page: 3
+        quote: "Un biais algorithmique apparaît lorsque les données ou la conception du modèle favorisent systématiquement certains groupes."
+      - source_title: "Compétence Numérique & Culture IA — Notes de cours"
+        page: 6
+        quote: "L'utilisation responsable de l'IA exige de documenter les limites du modèle et de garder un contrôle humain sur les décisions importantes."

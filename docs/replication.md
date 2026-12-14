@@ -1,10 +1,11 @@
 # Course replication checklist
 
 ATLAS ships a fixed v1 topology of six course codes: `ada`, `euler`, `turing`,
-`codd`, `shannon`, and `berners`. ADA is the reference implementation. EULER is
-the second-course proof that a course can be configured, taught, quizzed,
-evaluated, and isolated without a schema change. Use this checklist when
-replicating the same treatment to TURING, CODD, SHANNON, and BERNERS.
+`codd`, `shannon`, and `berners`. ADA is the reference implementation. EULER,
+TURING, CODD, SHANNON, and BERNERS each prove that a course can be configured,
+taught, quizzed, evaluated, and isolated without a schema change. Use this
+checklist when replicating the same treatment to another course in the fixed
+topology.
 
 The stable key is the course code. Display titles, tutor personas, and model
 choices are presentation and configuration; they never rename stored data. See
@@ -30,6 +31,90 @@ choices are presentation and configuration; they never rename stored data. See
 | Approved cited page | source page published for the starter source | study wiki, `euler.source.*` |
 | Quiz and mastery | EULER-only quiz, graded attempt, mastery entry | study quizzes/progress |
 | Golden set | `evals/euler/golden-set.yaml` (20 questions) | `make golden-set-check COURSE=euler` |
+| Schema change | none | no migration; course was already in the v1 topology |
+
+## TURING replication record
+
+| Setting | TURING value | Where |
+|---|---|---|
+| Course code | `turing` | `src/atlas/scopes.py`, `frontend/src/api.ts` |
+| French title | `Fondements de l'IA et du Machine Learning` | `frontend/src/locales/fr.json` (`courses.turing.title`), ADR-0009 |
+| English title | `Foundations of AI and Machine Learning` | `frontend/src/locales/en.json` (`courses.turing.title`), ADR-0009 |
+| Tutor | `TURING`, emoji 🤖 | `docker/openclaw.json` `agents.entries.turing`, `workspace-turing/IDENTITY.md` |
+| Model env | `OPENCLAW_TURING_MODEL` (default `atlas-reasoning`) | `.env.example`, `compose.yaml` gateway env, `docker/openclaw.json` provider model entry |
+| MCP token env | `ATLAS_TURING_MCP_TOKEN` | `.env.example`, `compose.yaml` gateway env |
+| MCP endpoint | `/mcp/turing` | study service |
+| Prompt bundle | `AGENTS.md`, `SOUL.md`, `IDENTITY.md` | `docker/openclaw/workspace-turing/` |
+| Gateway bundle loop | `atlas ada euler turing codd shannon berners` | `docker/openclaw/gateway-entrypoint.sh` |
+| Delegation smoke fixture | `turing` case with title and fixture fact | `scripts/smoke_atlas_delegation.py` `COURSE_CASES` |
+| Tool policy | own-course writes and assessments; cross-course reads; `personal`/`restricted` blocked | `workspace-turing/AGENTS.md`, study token scope, `atlas-scope-guard` |
+| Starter source | `Fondements de l'IA et du Machine Learning — Notes de cours` | `evals/turing/sources/fondements-ia-machine-learning.pdf` |
+| Approved cited page | source page published for the starter source | study wiki, `turing.source.*` |
+| Quiz and mastery | TURING-only quiz, graded attempt, mastery entry | study quizzes/progress |
+| Golden set | `evals/turing/golden-set.yaml` (20 questions) | `make golden-set-check COURSE=turing` |
+| Schema change | none | no migration; course was already in the v1 topology |
+
+## CODD replication record
+
+| Setting | CODD value | Where |
+|---|---|---|
+| Course code | `codd` | `src/atlas/scopes.py`, `frontend/src/api.ts` |
+| French title | `Bases de Données SQL & NoSQL` | `frontend/src/locales/fr.json` (`courses.codd.title`), ADR-0009 |
+| English title | `SQL & NoSQL Databases` | `frontend/src/locales/en.json` (`courses.codd.title`), ADR-0009 |
+| Tutor | `CODD`, emoji 🗄️ | `docker/openclaw.json` `agents.entries.codd`, `workspace-codd/IDENTITY.md` |
+| Model env | `OPENCLAW_CODD_MODEL` (default `atlas-reasoning`) | `.env.example`, `compose.yaml` gateway env, `docker/openclaw.json` provider model entry |
+| MCP token env | `ATLAS_CODD_MCP_TOKEN` | `.env.example`, `compose.yaml` gateway env |
+| MCP endpoint | `/mcp/codd` | study service |
+| Prompt bundle | `AGENTS.md`, `SOUL.md`, `IDENTITY.md` | `docker/openclaw/workspace-codd/` |
+| Gateway bundle loop | `atlas ada euler turing codd shannon berners` | `docker/openclaw/gateway-entrypoint.sh` |
+| Delegation smoke fixture | `codd` case with title and fixture fact | `scripts/smoke_atlas_delegation.py` `COURSE_CASES` |
+| Tool policy | own-course writes and assessments; cross-course reads; `personal`/`restricted` blocked | `workspace-codd/AGENTS.md`, study token scope, `atlas-scope-guard` |
+| Starter source | `Bases de Données SQL & NoSQL — Notes de cours` | `evals/codd/sources/bases-de-donnees-sql-nosql.pdf` |
+| Approved cited page | source page published for the starter source | study wiki, `codd.source.*` |
+| Quiz and mastery | CODD-only quiz, graded attempt, mastery entry | study quizzes/progress |
+| Golden set | `evals/codd/golden-set.yaml` (20 questions) | `make golden-set-check COURSE=codd` |
+| Schema change | none | no migration; course was already in the v1 topology |
+
+## SHANNON replication record
+
+| Setting | SHANNON value | Where |
+|---|---|---|
+| Course code | `shannon` | `src/atlas/scopes.py`, `frontend/src/api.ts` |
+| French title | `Compétence Numérique & Culture IA` | `frontend/src/locales/fr.json` (`courses.shannon.title`), ADR-0009 |
+| English title | `Digital Literacy & AI Culture` | `frontend/src/locales/en.json` (`courses.shannon.title`), ADR-0009 |
+| Tutor | `SHANNON`, emoji 📡 | `docker/openclaw.json` `agents.entries.shannon`, `workspace-shannon/IDENTITY.md` |
+| Model env | `OPENCLAW_SHANNON_MODEL` (default `atlas-reasoning`) | `.env.example`, `compose.yaml` gateway env, `docker/openclaw.json` provider model entry |
+| MCP token env | `ATLAS_SHANNON_MCP_TOKEN` | `.env.example`, `compose.yaml` gateway env |
+| MCP endpoint | `/mcp/shannon` | study service |
+| Prompt bundle | `AGENTS.md`, `SOUL.md`, `IDENTITY.md` | `docker/openclaw/workspace-shannon/` |
+| Gateway bundle loop | `atlas ada euler turing codd shannon berners` | `docker/openclaw/gateway-entrypoint.sh` |
+| Delegation smoke fixture | `shannon` case with title and fixture fact | `scripts/smoke_atlas_delegation.py` `COURSE_CASES` |
+| Tool policy | own-course writes and assessments; cross-course reads; `personal`/`restricted` blocked | `workspace-shannon/AGENTS.md`, study token scope, `atlas-scope-guard` |
+| Starter source | `Compétence Numérique & Culture IA — Notes de cours` | `evals/shannon/sources/competence-numerique-culture-ia.pdf` |
+| Approved cited page | source page published for the starter source | study wiki, `shannon.source.*` |
+| Quiz and mastery | SHANNON-only quiz, graded attempt, mastery entry | study quizzes/progress |
+| Golden set | `evals/shannon/golden-set.yaml` (20 questions) | `make golden-set-check COURSE=shannon` |
+| Schema change | none | no migration; course was already in the v1 topology |
+
+## BERNERS replication record
+
+| Setting | BERNERS value | Where |
+|---|---|---|
+| Course code | `berners` | `src/atlas/scopes.py`, `frontend/src/api.ts` |
+| French title | `Développement Web & API REST Hybride` | `frontend/src/locales/fr.json` (`courses.berners.title`), ADR-0009 |
+| English title | `Web Development & Hybrid REST APIs` | `frontend/src/locales/en.json` (`courses.berners.title`), ADR-0009 |
+| Tutor | `BERNERS`, emoji 🌐 | `docker/openclaw.json` `agents.entries.berners`, `workspace-berners/IDENTITY.md` |
+| Model env | `OPENCLAW_BERNERS_MODEL` (default `atlas-reasoning`) | `.env.example`, `compose.yaml` gateway env, `docker/openclaw.json` provider model entry |
+| MCP token env | `ATLAS_BERNERS_MCP_TOKEN` | `.env.example`, `compose.yaml` gateway env |
+| MCP endpoint | `/mcp/berners` | study service |
+| Prompt bundle | `AGENTS.md`, `SOUL.md`, `IDENTITY.md` | `docker/openclaw/workspace-berners/` |
+| Gateway bundle loop | `atlas ada euler turing codd shannon berners` | `docker/openclaw/gateway-entrypoint.sh` |
+| Delegation smoke fixture | `berners` case with title and fixture fact | `scripts/smoke_atlas_delegation.py` `COURSE_CASES` |
+| Tool policy | own-course writes and assessments; cross-course reads; `personal`/`restricted` blocked | `workspace-berners/AGENTS.md`, study token scope, `atlas-scope-guard` |
+| Starter source | `Développement Web & API REST Hybride — Notes de cours` | `evals/berners/sources/developpement-web-api-rest.pdf` |
+| Approved cited page | source page published for the starter source | study wiki, `berners.source.*` |
+| Quiz and mastery | BERNERS-only quiz, graded attempt, mastery entry | study quizzes/progress |
+| Golden set | `evals/berners/golden-set.yaml` (20 questions) | `make golden-set-check COURSE=berners` |
 | Schema change | none | no migration; course was already in the v1 topology |
 
 ## Checklist
@@ -171,3 +256,18 @@ The EULER replication was verified against the local Compose stack on
 2026-12-14. The source, approved page, quiz, graded attempt, mastery entry,
 golden-set reference checks, and bidirectional isolation probes are recorded in
 the ticket close-out at `.scratch/atlas/issues/27-replicate-euler.md`.
+
+## TURING, CODD, SHANNON, and BERNERS verification performed
+
+The four remaining courses were verified against the local Compose stack on
+2026-12-14. Each course ingested its synthetic starter source to `ready`, its
+source wiki page was published and approved, a cited concept page was authored
+through `wiki_apply` and approved with resolved evidence, the tutor answered a
+course question through the gateway with the source title, page, and an
+unchanged `citation_url`, a quiz was generated, graded, and reflected in
+mastery, and `make golden-set-check COURSE=<code>` matched every reference
+citation. Bidirectional isolation for all six courses is covered by the unit
+tests and was checked live for source, wiki, quiz, progress, and mastery reads
+and writes. The IDs, answers, attempts, and mastery values are recorded in the
+ticket close-out at `.scratch/atlas/issues/28-replicate-remaining-courses.md`.
+No migration or schema change was made.

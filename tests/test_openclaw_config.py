@@ -36,36 +36,42 @@ COURSES = {
         "fr": "Programmation Python & Structures de Données",
         "en": "Python Programming & Data Structures",
         "emoji": "🐍",
+        "source_title": "Python Bases et boucles",
     },
     "euler": {
         "tutor": "EULER",
         "fr": "Mathématiques Appliquées à l'IA",
         "en": "Applied Mathematics for AI",
         "emoji": "📐",
+        "source_title": "Mathématiques Appliquées à l'IA — Notes de cours",
     },
     "turing": {
         "tutor": "TURING",
         "fr": "Fondements de l'IA et du Machine Learning",
         "en": "Foundations of AI and Machine Learning",
         "emoji": "🤖",
+        "source_title": "Fondements de l'IA et du Machine Learning — Notes de cours",
     },
     "codd": {
         "tutor": "CODD",
         "fr": "Bases de Données SQL & NoSQL",
         "en": "SQL & NoSQL Databases",
         "emoji": "🗄️",
+        "source_title": "Bases de Données SQL & NoSQL — Notes de cours",
     },
     "shannon": {
         "tutor": "SHANNON",
         "fr": "Compétence Numérique & Culture IA",
         "en": "Digital Literacy & AI Culture",
         "emoji": "📡",
+        "source_title": "Compétence Numérique & Culture IA — Notes de cours",
     },
     "berners": {
         "tutor": "BERNERS",
         "fr": "Développement Web & API REST Hybride",
         "en": "Web Development & Hybrid REST APIs",
         "emoji": "🌐",
+        "source_title": "Développement Web & API REST Hybride — Notes de cours",
     },
 }
 AGENT_IDS = ("atlas", *COURSES)
@@ -413,6 +419,11 @@ def test_each_tutor_workspace_states_the_course_contract(agent_id: str) -> None:
 
     assert course["fr"] in prompt
     assert course["en"] in prompt
+    # Prompt examples use the course's own starter source, never another course's.
+    assert course["source_title"] in agents_md
+    if agent_id != "ada":
+        assert "Python Bases et boucles" not in prompt
+        assert "What is a linked list?" not in prompt
     required_words = {
         "citation_url",
         "external",

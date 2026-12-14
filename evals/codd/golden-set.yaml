@@ -1,0 +1,582 @@
+schema: atlas/golden-set/v1
+course: codd
+version: 1
+updated_at: "2026-12-14"
+notes: |
+  Starter CODD golden set grounded in the synthetic ingested course source
+  "Bases de Données SQL & NoSQL — Notes de cours" (six pages, committed at
+  evals/codd/sources/bases-de-donnees-sql-nosql.pdf). The source is a small
+  reproducible substitute for a full course pack; replace it with the real
+  course material when available.
+
+  Ingest the PDF with the exact title above, course `codd`, kind `slides`, and
+  `course` sensitivity, then run `make golden-set-check COURSE=codd`. The check
+  verifies every source title, page, and quote against the live stack without
+  calling a model. `make golden-set COURSE=codd` runs the questions through the
+  CODD tutor and saves a report under evals/codd/runs/.
+
+  `any_of` entries are matched accent-insensitively and case-insensitively.
+  List the phrasings a correct answer may use in French or English. Review the
+  reference answers, citations, and difficulty labels before treating a run as a
+  baseline.
+questions:
+  - id: codd-gs-01
+    question: >
+      Selon la source « Bases de Données SQL & NoSQL — Notes de cours »,
+      qu'est-ce qu'une clé primaire ?
+    language: fr
+    difficulty: easy
+    concept_ids: [codd.concept.primary-key]
+    tags: [primary-key, relation]
+    reference_answer: >
+      Une clé primaire identifie chaque ligne de façon unique et ne peut pas
+      être nulle.
+    key_points:
+      - id: K1
+        text: A primary key uniquely identifies each row and cannot be null.
+        any_of:
+          - "identifie chaque ligne de façon unique"
+          - "identifie chaque ligne de facon unique"
+          - "uniquely identifies each row"
+          - "ne peut pas être nulle"
+          - "cannot be null"
+    citations:
+      - source_title: "Bases de Données SQL & NoSQL — Notes de cours"
+        page: 1
+        quote: "Une clé primaire identifie chaque ligne de façon unique et ne peut pas être nulle."
+
+  - id: codd-gs-02
+    question: >
+      What is a foreign key and what does it guarantee?
+    language: en
+    difficulty: easy
+    concept_ids: [codd.concept.foreign-key]
+    tags: [foreign-key, referential-integrity]
+    reference_answer: >
+      A foreign key references the primary key of another table to guarantee
+      referential integrity.
+    key_points:
+      - id: K1
+        text: A foreign key references another table's primary key and guarantees referential integrity.
+        any_of:
+          - "references the primary key of another table"
+          - "référence la clé primaire d'une autre table"
+          - "reference la cle primaire d une autre table"
+          - "referential integrity"
+          - "intégrité référentielle"
+          - "integrite referentielle"
+    citations:
+      - source_title: "Bases de Données SQL & NoSQL — Notes de cours"
+        page: 1
+        quote: "Une clé étrangère référence la clé primaire d'une autre table pour garantir l'intégrité référentielle."
+
+  - id: codd-gs-03
+    question: >
+      Dans le modèle relationnel, que représentent une ligne et une colonne ?
+    language: fr
+    difficulty: easy
+    concept_ids: [codd.concept.relation]
+    tags: [relation, tuple, attribute]
+    reference_answer: >
+      Une ligne, ou tuple, représente un enregistrement et une colonne, ou
+      attribut, représente une propriété.
+    key_points:
+      - id: K1
+        text: A row or tuple represents a record, and a column or attribute represents a property.
+        any_of:
+          - "ligne, ou tuple, représente un enregistrement"
+          - "ligne ou tuple represente un enregistrement"
+          - "row, or tuple, represents a record"
+          - "colonne, ou attribut, représente une propriété"
+          - "colonne ou attribut represente une propriete"
+          - "column, or attribute, represents a property"
+    citations:
+      - source_title: "Bases de Données SQL & NoSQL — Notes de cours"
+        page: 1
+        quote: "Une ligne, ou tuple, représente un enregistrement et une colonne, ou attribut, représente une propriété."
+
+  - id: codd-gs-04
+    question: >
+      What does the WHERE clause do in a SQL query?
+    language: en
+    difficulty: easy
+    concept_ids: [codd.concept.where-clause]
+    tags: [sql, where]
+    reference_answer: >
+      The WHERE clause filters rows according to a condition.
+    key_points:
+      - id: K1
+        text: The WHERE clause filters rows according to a condition.
+        any_of:
+          - "filters rows according to a condition"
+          - "filtre les lignes selon une condition"
+          - "WHERE clause filters rows"
+          - "filtre les lignes"
+    citations:
+      - source_title: "Bases de Données SQL & NoSQL — Notes de cours"
+        page: 2
+        quote: "La clause WHERE filtre les lignes selon une condition."
+
+  - id: codd-gs-05
+    question: >
+      Que fait une jointure SQL ?
+    language: fr
+    difficulty: easy
+    concept_ids: [codd.concept.join]
+    tags: [sql, join]
+    reference_answer: >
+      La jointure, ou JOIN, combine les lignes de deux tables à partir d'une
+      condition de correspondance.
+    key_points:
+      - id: K1
+        text: A JOIN combines rows from two tables using a matching condition.
+        any_of:
+          - "combine les lignes de deux tables"
+          - "combines rows from two tables"
+          - "condition de correspondance"
+          - "matching condition"
+          - "jointure combine"
+    citations:
+      - source_title: "Bases de Données SQL & NoSQL — Notes de cours"
+        page: 2
+        quote: "La jointure, ou JOIN, combine les lignes de deux tables à partir d'une condition de correspondance."
+
+  - id: codd-gs-06
+    question: >
+      Quelle est la différence entre GROUP BY et HAVING ?
+    language: fr
+    difficulty: medium
+    concept_ids: [codd.concept.group-by, codd.concept.having]
+    tags: [sql, group-by, having]
+    reference_answer: >
+      La clause GROUP BY regroupe les lignes pour calculer des agrégats comme
+      COUNT, SUM ou AVG. La clause HAVING filtre les groupes après l'agrégation.
+    key_points:
+      - id: K1
+        text: GROUP BY groups rows to compute aggregates such as COUNT, SUM, or AVG.
+        any_of:
+          - "regroupe les lignes pour calculer des agrégats"
+          - "regroupe les lignes pour calculer des agregats"
+          - "groups rows to compute aggregates"
+          - "COUNT, SUM ou AVG"
+      - id: K2
+        text: HAVING filters groups after aggregation.
+        any_of:
+          - "filtre les groupes après l'agrégation"
+          - "filtre les groupes apres l agregation"
+          - "filters groups after aggregation"
+          - "HAVING filtre les groupes"
+    citations:
+      - source_title: "Bases de Données SQL & NoSQL — Notes de cours"
+        page: 2
+        quote: "La clause GROUP BY regroupe les lignes pour calculer des agrégats comme COUNT, SUM ou AVG."
+      - source_title: "Bases de Données SQL & NoSQL — Notes de cours"
+        page: 2
+        quote: "La clause HAVING filtre les groupes après l'agrégation."
+
+  - id: codd-gs-07
+    question: >
+      What does the ORDER BY clause do, and what is its default order?
+    language: en
+    difficulty: medium
+    concept_ids: [codd.concept.order-by]
+    tags: [sql, order-by]
+    reference_answer: >
+      The ORDER BY clause sorts the result, by default in ascending order.
+    key_points:
+      - id: K1
+        text: ORDER BY sorts the result in ascending order by default.
+        any_of:
+          - "sorts the result"
+          - "trie le résultat"
+          - "trie le resultat"
+          - "ascending order"
+          - "ordre croissant"
+    citations:
+      - source_title: "Bases de Données SQL & NoSQL — Notes de cours"
+        page: 2
+        quote: "La clause ORDER BY trie le résultat, par défaut en ordre croissant."
+
+  - id: codd-gs-08
+    question: >
+      Qu'exige la première forme normale (1NF) ?
+    language: fr
+    difficulty: easy
+    concept_ids: [codd.concept.first-normal-form]
+    tags: [normalization, 1nf]
+    reference_answer: >
+      La première forme normale, 1NF, exige que chaque valeur d'une colonne soit
+      atomique.
+    key_points:
+      - id: K1
+        text: First normal form requires every value in a column to be atomic.
+        any_of:
+          - "chaque valeur d'une colonne soit atomique"
+          - "chaque valeur d une colonne soit atomique"
+          - "each value in a column is atomic"
+          - "every value in a column is atomic"
+          - "1NF exige"
+    citations:
+      - source_title: "Bases de Données SQL & NoSQL — Notes de cours"
+        page: 3
+        quote: "La première forme normale, 1NF, exige que chaque valeur d'une colonne soit atomique."
+
+  - id: codd-gs-09
+    question: >
+      Qu'exige la deuxième forme normale (2NF) ?
+    language: fr
+    difficulty: medium
+    concept_ids: [codd.concept.second-normal-form]
+    tags: [normalization, 2nf]
+    reference_answer: >
+      La deuxième forme normale, 2NF, exige la 1NF et l'absence de dépendance
+      partielle à une clé composée.
+    key_points:
+      - id: K1
+        text: Second normal form requires 1NF and no partial dependency on a composite key.
+        any_of:
+          - "exige la 1NF et l'absence de dépendance partielle"
+          - "absence de dépendance partielle à une clé composée"
+          - "absence de dependance partielle a une cle composee"
+          - "no partial dependency on a composite key"
+    citations:
+      - source_title: "Bases de Données SQL & NoSQL — Notes de cours"
+        page: 3
+        quote: "La deuxième forme normale, 2NF, exige la 1NF et l'absence de dépendance partielle à une clé composée."
+
+  - id: codd-gs-10
+    question: >
+      What does third normal form (3NF) require?
+    language: en
+    difficulty: medium
+    concept_ids: [codd.concept.third-normal-form]
+    tags: [normalization, 3nf]
+    reference_answer: >
+      Third normal form (3NF) requires second normal form (2NF) and no transitive
+      dependency between non-key attributes.
+    key_points:
+      - id: K1
+        text: Third normal form requires 2NF and no transitive dependency between non-key attributes.
+        any_of:
+          - "requires second normal form"
+          - "no transitive dependency between non-key attributes"
+          - "exige la 2NF et l'absence de dépendance transitive"
+          - "absence de dependance transitive entre attributs non cles"
+          - "transitive dependency"
+    citations:
+      - source_title: "Bases de Données SQL & NoSQL — Notes de cours"
+        page: 3
+        quote: "La troisième forme normale, 3NF, exige la 2NF et l'absence de dépendance transitive entre attributs non clés."
+
+  - id: codd-gs-11
+    question: >
+      Pourquoi normalise-t-on un schéma relationnel, et qu'est-ce qu'une anomalie
+      de mise à jour ?
+    language: fr
+    difficulty: hard
+    concept_ids: [codd.concept.normalization]
+    tags: [normalization, anomalies]
+    reference_answer: >
+      La normalisation organise les colonnes et les dépendances pour réduire la
+      redondance et les anomalies. Une anomalie de mise à jour apparaît
+      lorsqu'une même information est stockée à plusieurs endroits.
+    key_points:
+      - id: K1
+        text: Normalization reduces redundancy and anomalies by organizing columns and dependencies.
+        any_of:
+          - "réduire la redondance et les anomalies"
+          - "reduire la redondance et les anomalies"
+          - "reduce redundancy and anomalies"
+          - "organise les colonnes et les dépendances"
+      - id: K2
+        text: An update anomaly occurs when the same information is stored in several places.
+        any_of:
+          - "une même information est stockée à plusieurs endroits"
+          - "une meme information est stockee a plusieurs endroits"
+          - "same information is stored in several places"
+          - "anomalie de mise à jour apparaît"
+          - "update anomaly occurs"
+    citations:
+      - source_title: "Bases de Données SQL & NoSQL — Notes de cours"
+        page: 3
+        quote: "La normalisation organise les colonnes et les dépendances pour réduire la redondance et les anomalies."
+      - source_title: "Bases de Données SQL & NoSQL — Notes de cours"
+        page: 3
+        quote: "Une anomalie de mise à jour apparaît lorsqu'une même information est stockée à plusieurs endroits."
+
+  - id: codd-gs-12
+    question: >
+      What is a transaction?
+    language: en
+    difficulty: easy
+    concept_ids: [codd.concept.transaction]
+    tags: [transaction, acid]
+    reference_answer: >
+      A transaction is a set of operations executed as an atomic unit.
+    key_points:
+      - id: K1
+        text: A transaction is a set of operations executed as an atomic unit.
+        any_of:
+          - "set of operations executed as an atomic unit"
+          - "ensemble d'opérations exécutées comme une unité atomique"
+          - "ensemble d operations executees comme une unite atomique"
+          - "atomic unit"
+    citations:
+      - source_title: "Bases de Données SQL & NoSQL — Notes de cours"
+        page: 4
+        quote: "Une transaction est un ensemble d'opérations exécutées comme une unité atomique."
+
+  - id: codd-gs-13
+    question: >
+      Que signifie l'acronyme ACID ?
+    language: fr
+    difficulty: medium
+    concept_ids: [codd.concept.acid]
+    tags: [acid, transaction]
+    reference_answer: >
+      Le modèle ACID garantit l'atomicité, la cohérence, l'isolation et la
+      durabilité.
+    key_points:
+      - id: K1
+        text: ACID stands for atomicity, consistency, isolation, and durability.
+        any_of:
+          - "atomicité, la cohérence, l'isolation et la durabilité"
+          - "atomicite la coherence l isolation et la durabilite"
+          - "atomicity, consistency, isolation and durability"
+          - "garantit l'atomicité"
+    citations:
+      - source_title: "Bases de Données SQL & NoSQL — Notes de cours"
+        page: 4
+        quote: "Le modèle ACID garantit l'atomicité, la cohérence, l'isolation et la durabilité."
+
+  - id: codd-gs-14
+    question: >
+      What do atomicity and consistency guarantee in a transaction?
+    language: en
+    difficulty: medium
+    concept_ids: [codd.concept.atomicity, codd.concept.consistency]
+    tags: [acid, atomicity, consistency]
+    reference_answer: >
+      Atomicity means that all operations in a transaction succeed or none is
+      applied. Consistency guarantees that the database moves from one valid
+      state to another valid state.
+    key_points:
+      - id: K1
+        text: Atomicity means all operations succeed or none is applied.
+        any_of:
+          - "all operations in a transaction succeed or none is applied"
+          - "toutes les opérations d'une transaction réussissent ou qu'aucune n'est appliquée"
+          - "toutes les operations d une transaction reussissent ou qu aucune n est appliquee"
+          - "all or nothing"
+      - id: K2
+        text: Consistency guarantees a move from one valid state to another valid state.
+        any_of:
+          - "moves from one valid state to another valid state"
+          - "passe d'un état valide à un autre état valide"
+          - "passe d un etat valide a un autre etat valide"
+          - "valid state to another valid state"
+    citations:
+      - source_title: "Bases de Données SQL & NoSQL — Notes de cours"
+        page: 4
+        quote: "L'atomicité signifie que toutes les opérations d'une transaction réussissent ou qu'aucune n'est appliquée."
+      - source_title: "Bases de Données SQL & NoSQL — Notes de cours"
+        page: 4
+        quote: "La cohérence garantit que la base passe d'un état valide à un autre état valide."
+
+  - id: codd-gs-15
+    question: >
+      Que garantissent l'isolation et la durabilité ?
+    language: fr
+    difficulty: medium
+    concept_ids: [codd.concept.isolation, codd.concept.durability]
+    tags: [acid, isolation, durability]
+    reference_answer: >
+      L'isolation empêche les transactions concurrentes d'interférer entre elles.
+      La durabilité garantit qu'une transaction validée reste enregistrée après
+      une panne.
+    key_points:
+      - id: K1
+        text: Isolation prevents concurrent transactions from interfering with each other.
+        any_of:
+          - "empêche les transactions concurrentes d'interférer"
+          - "empeche les transactions concurrentes d interferer"
+          - "prevents concurrent transactions from interfering"
+          - "transactions concurrentes"
+      - id: K2
+        text: Durability guarantees a committed transaction remains recorded after a failure.
+        any_of:
+          - "transaction validée reste enregistrée après une panne"
+          - "transaction validee reste enregistree apres une panne"
+          - "committed transaction remains recorded after a failure"
+          - "reste enregistrée après une panne"
+    citations:
+      - source_title: "Bases de Données SQL & NoSQL — Notes de cours"
+        page: 4
+        quote: "L'isolation empêche les transactions concurrentes d'interférer entre elles."
+      - source_title: "Bases de Données SQL & NoSQL — Notes de cours"
+        page: 4
+        quote: "La durabilité garantit qu'une transaction validée reste enregistrée après une panne."
+
+  - id: codd-gs-16
+    question: >
+      Quelle est la différence entre COMMIT et ROLLBACK ?
+    language: fr
+    difficulty: easy
+    concept_ids: [codd.concept.commit-rollback]
+    tags: [transaction, commit, rollback]
+    reference_answer: >
+      COMMIT valide la transaction et ROLLBACK annule ses modifications.
+    key_points:
+      - id: K1
+        text: COMMIT validates the transaction and ROLLBACK cancels its changes.
+        any_of:
+          - "COMMIT valide la transaction"
+          - "ROLLBACK annule ses modifications"
+          - "rollback cancels its changes"
+          - "valide la transaction"
+    citations:
+      - source_title: "Bases de Données SQL & NoSQL — Notes de cours"
+        page: 4
+        quote: "COMMIT valide la transaction et ROLLBACK annule ses modifications."
+
+  - id: codd-gs-17
+    question: >
+      What is an index, and how does a B-tree index organize keys?
+    language: en
+    difficulty: easy
+    concept_ids: [codd.concept.index, codd.concept.btree]
+    tags: [index, b-tree]
+    reference_answer: >
+      An index is a data structure that speeds up finding rows. A B-tree index
+      organizes keys in a balanced tree for logarithmic lookups.
+    key_points:
+      - id: K1
+        text: An index is a data structure that speeds up finding rows.
+        any_of:
+          - "data structure that speeds up finding rows"
+          - "structure de données qui accélère la recherche des lignes"
+          - "structure de donnees qui accelere la recherche des lignes"
+          - "accelerates the lookup of rows"
+      - id: K2
+        text: A B-tree index organizes keys in a balanced tree for logarithmic lookups.
+        any_of:
+          - "organizes keys in a balanced tree"
+          - "organise les clés dans un arbre équilibré"
+          - "organise les cles dans un arbre equilibre"
+          - "balanced tree for logarithmic lookups"
+          - "arbre équilibré pour des recherches logarithmiques"
+    citations:
+      - source_title: "Bases de Données SQL & NoSQL — Notes de cours"
+        page: 5
+        quote: "Un index est une structure de données qui accélère la recherche des lignes."
+      - source_title: "Bases de Données SQL & NoSQL — Notes de cours"
+        page: 5
+        quote: "Un index B-tree organise les clés dans un arbre équilibré pour des recherches logarithmiques."
+
+  - id: codd-gs-18
+    question: >
+      Qu'est-ce qu'un parcours complet de table et à quoi sert EXPLAIN ?
+    language: fr
+    difficulty: medium
+    concept_ids: [codd.concept.query-plan]
+    tags: [full-table-scan, explain]
+    reference_answer: >
+      Un parcours complet de table, ou full table scan, lit toutes les lignes et
+      peut être coûteux sur une grande table. EXPLAIN permet d'inspecter le plan
+      d'exécution d'une requête.
+    key_points:
+      - id: K1
+        text: A full table scan reads all rows and can be expensive on a large table.
+        any_of:
+          - "lit toutes les lignes et peut être coûteux"
+          - "lit toutes les lignes et peut etre couteux"
+          - "reads all rows and can be expensive"
+          - "parcours complet de table"
+          - "full table scan"
+      - id: K2
+        text: EXPLAIN inspects the execution plan of a query.
+        any_of:
+          - "inspecter le plan d'exécution d'une requête"
+          - "inspecter le plan d execution d une requete"
+          - "inspect the execution plan of a query"
+          - "EXPLAIN permet d'inspecter"
+    citations:
+      - source_title: "Bases de Données SQL & NoSQL — Notes de cours"
+        page: 5
+        quote: "Un parcours complet de table, ou full table scan, lit toutes les lignes et peut être coûteux sur une grande table."
+      - source_title: "Bases de Données SQL & NoSQL — Notes de cours"
+        page: 5
+        quote: "EXPLAIN permet d'inspecter le plan d'exécution d'une requête."
+
+  - id: codd-gs-19
+    question: >
+      Which families of NoSQL databases are mentioned, and what characterizes a
+      document database?
+    language: en
+    difficulty: medium
+    concept_ids: [codd.concept.nosql]
+    tags: [nosql, document-database]
+    reference_answer: >
+      NoSQL databases include document, key-value, column, and graph databases.
+      A document database stores JSON or BSON documents and allows flexible
+      schemas.
+    key_points:
+      - id: K1
+        text: NoSQL families include document, key-value, column, and graph databases.
+        any_of:
+          - "document, key-value, column and graph"
+          - "document clé-valeur colonne et graphe"
+          - "document cle valeur colonne et graphe"
+          - "document, key-value, column, and graph databases"
+      - id: K2
+        text: A document database stores JSON or BSON documents with flexible schemas.
+        any_of:
+          - "stores JSON or BSON documents"
+          - "stocke des documents JSON ou BSON"
+          - "flexible schemas"
+          - "schémas flexibles"
+          - "schemas flexibles"
+    citations:
+      - source_title: "Bases de Données SQL & NoSQL — Notes de cours"
+        page: 6
+        quote: "Les bases NoSQL regroupent les bases document, clé-valeur, colonne et graphe."
+      - source_title: "Bases de Données SQL & NoSQL — Notes de cours"
+        page: 6
+        quote: "Une base document stocke des documents JSON ou BSON et permet des schémas flexibles."
+
+  - id: codd-gs-20
+    question: >
+      Que dit le théorème CAP, et qu'est-ce que la cohérence éventuelle ?
+    language: fr
+    difficulty: hard
+    concept_ids: [codd.concept.cap-theorem, codd.concept.eventual-consistency]
+    tags: [cap, eventual-consistency, nosql]
+    reference_answer: >
+      Le théorème CAP affirme qu'un système distribué ne peut garantir
+      simultanément que deux des trois propriétés : cohérence, disponibilité et
+      tolérance aux partitions. La cohérence éventuelle accepte des réplicas
+      temporairement différents puis convergents.
+    key_points:
+      - id: K1
+        text: CAP states that a distributed system can guarantee only two of consistency, availability, and partition tolerance.
+        any_of:
+          - "ne peut garantir simultanément que deux des trois propriétés"
+          - "ne peut garantir simultanement que deux des trois proprietes"
+          - "can guarantee only two of consistency, availability and partition tolerance"
+          - "cohérence, disponibilité et tolérance aux partitions"
+          - "consistency, availability and partition tolerance"
+      - id: K2
+        text: Eventual consistency accepts replicas that are temporarily different and then converge.
+        any_of:
+          - "accepte des réplicas temporairement différents puis convergents"
+          - "accepte des replicas temporairement differents puis convergents"
+          - "temporarily different replicas that converge"
+          - "eventual consistency"
+          - "cohérence éventuelle"
+    citations:
+      - source_title: "Bases de Données SQL & NoSQL — Notes de cours"
+        page: 6
+        quote: "Le théorème CAP affirme qu'un système distribué ne peut garantir simultanément que deux des trois propriétés : cohérence, disponibilité et tolérance aux partitions."
+      - source_title: "Bases de Données SQL & NoSQL — Notes de cours"
+        page: 6
+        quote: "La cohérence éventuelle, ou eventual consistency, accepte des réplicas temporairement différents puis convergents."

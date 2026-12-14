@@ -1,0 +1,638 @@
+schema: atlas/golden-set/v1
+course: berners
+version: 1
+updated_at: "2026-12-14"
+notes: |
+  Starter BERNERS golden set grounded in the synthetic ingested course source
+  "Développement Web & API REST Hybride — Notes de cours" (six pages, committed
+  at evals/berners/sources/developpement-web-api-rest.pdf). The source is a
+  small reproducible substitute for a full course pack; replace it with the real
+  course material when available.
+
+  Ingest the PDF with the exact title above, course `berners`, kind `slides`,
+  and `course` sensitivity, then run `make golden-set-check COURSE=berners`.
+  The check verifies every source title, page, and quote against the live stack
+  without calling a model. `make golden-set COURSE=berners` runs the questions
+  through the BERNERS tutor and saves a report under evals/berners/runs/.
+
+  `any_of` entries are matched accent-insensitively and case-insensitively.
+  List the phrasings a correct answer may use in French or English. Review the
+  reference answers, citations, and difficulty labels before treating a run as a
+  baseline.
+questions:
+  - id: berners-gs-01
+    question: >
+      Selon la source « Développement Web & API REST Hybride — Notes de cours »,
+      que décrit le modèle client-serveur ?
+    language: fr
+    difficulty: easy
+    concept_ids: [berners.concept.client-server]
+    tags: [client-server, web]
+    reference_answer: >
+      Le Web repose sur un modèle client-serveur : le client envoie une requête
+      et le serveur renvoie une réponse.
+    key_points:
+      - id: K1
+        text: The client sends a request and the server returns a response.
+        any_of:
+          - "le client envoie une requête et le serveur renvoie une réponse"
+          - "le client envoie une requete et le serveur renvoie une reponse"
+          - "client sends a request and the server returns a response"
+          - "modèle client-serveur"
+    citations:
+      - source_title: "Développement Web & API REST Hybride — Notes de cours"
+        page: 1
+        quote: "Le Web repose sur un modèle client-serveur : le client envoie une requête et le serveur renvoie une réponse."
+
+  - id: berners-gs-02
+    question: >
+      What is HTTP, and what does a URL identify?
+    language: en
+    difficulty: easy
+    concept_ids: [berners.concept.http, berners.concept.url]
+    tags: [http, url]
+    reference_answer: >
+      HTTP is the communication protocol between the browser and the web server.
+      A URL identifies a resource by its scheme, host, path, and query string.
+    key_points:
+      - id: K1
+        text: HTTP is the communication protocol between the browser and the web server.
+        any_of:
+          - "communication protocol between the browser and the web server"
+          - "protocole de communication entre le navigateur et le serveur web"
+          - "protocole de communication entre le navigateur et le serveur"
+      - id: K2
+        text: A URL identifies a resource by its scheme, host, path, and query string.
+        any_of:
+          - "identifies a resource by its scheme, host, path, and query string"
+          - "identifie une ressource par son schéma, son hôte, son chemin et sa chaîne de requête"
+          - "identifie une ressource par son schema son hote son chemin et sa chaine de requete"
+    citations:
+      - source_title: "Développement Web & API REST Hybride — Notes de cours"
+        page: 1
+        quote: "HTTP est le protocole de communication entre le navigateur et le serveur web."
+      - source_title: "Développement Web & API REST Hybride — Notes de cours"
+        page: 1
+        quote: "Une URL identifie une ressource par son schéma, son hôte, son chemin et sa chaîne de requête."
+
+  - id: berners-gs-03
+    question: >
+      Quels rôles jouent HTML, CSS et JavaScript dans une page web ?
+    language: fr
+    difficulty: easy
+    concept_ids: [berners.concept.html, berners.concept.css, berners.concept.javascript]
+    tags: [html, css, javascript]
+    reference_answer: >
+      HTML décrit la structure et le contenu d'une page web. CSS contrôle la
+      présentation visuelle des éléments HTML. JavaScript ajoute de
+      l'interactivité et peut modifier le DOM dans le navigateur.
+    key_points:
+      - id: K1
+        text: HTML describes the structure and content of a web page.
+        any_of:
+          - "HTML décrit la structure et le contenu"
+          - "html decrit la structure et le contenu"
+          - "HTML describes the structure and content"
+      - id: K2
+        text: CSS controls the visual presentation of HTML elements.
+        any_of:
+          - "CSS contrôle la présentation visuelle"
+          - "css controle la presentation visuelle"
+          - "CSS controls the visual presentation"
+      - id: K3
+        text: JavaScript adds interactivity and can modify the DOM in the browser.
+        any_of:
+          - "JavaScript ajoute de l'interactivité"
+          - "javascript ajoute de l interactivite"
+          - "JavaScript adds interactivity"
+          - "peut modifier le DOM dans le navigateur"
+          - "can modify the DOM in the browser"
+    citations:
+      - source_title: "Développement Web & API REST Hybride — Notes de cours"
+        page: 1
+        quote: "HTML décrit la structure et le contenu d'une page web."
+      - source_title: "Développement Web & API REST Hybride — Notes de cours"
+        page: 1
+        quote: "CSS contrôle la présentation visuelle des éléments HTML."
+      - source_title: "Développement Web & API REST Hybride — Notes de cours"
+        page: 1
+        quote: "JavaScript ajoute de l'interactivité et peut modifier le DOM dans le navigateur."
+
+  - id: berners-gs-04
+    question: >
+      Quelle est la différence entre GET et POST ?
+    language: fr
+    difficulty: easy
+    concept_ids: [berners.concept.get, berners.concept.post]
+    tags: [http-methods, get, post]
+    reference_answer: >
+      GET lit une ressource sans la modifier. POST crée une nouvelle ressource ou
+      soumet des données.
+    key_points:
+      - id: K1
+        text: GET reads a resource without modifying it.
+        any_of:
+          - "GET lit une ressource sans la modifier"
+          - "lit une ressource sans la modifier"
+          - "GET reads a resource without modifying it"
+      - id: K2
+        text: POST creates a new resource or submits data.
+        any_of:
+          - "POST crée une nouvelle ressource ou soumet des données"
+          - "POST cree une nouvelle ressource ou soumet des donnees"
+          - "POST creates a new resource or submits data"
+    citations:
+      - source_title: "Développement Web & API REST Hybride — Notes de cours"
+        page: 2
+        quote: "GET lit une ressource sans la modifier."
+      - source_title: "Développement Web & API REST Hybride — Notes de cours"
+        page: 2
+        quote: "POST crée une nouvelle ressource ou soumet des données."
+
+  - id: berners-gs-05
+    question: >
+      What is the difference between PUT and PATCH, and what does DELETE do?
+    language: en
+    difficulty: medium
+    concept_ids: [berners.concept.put, berners.concept.patch, berners.concept.delete]
+    tags: [http-methods, put, patch, delete]
+    reference_answer: >
+      PUT fully replaces a resource, while PATCH applies a partial modification.
+      DELETE removes a resource.
+    key_points:
+      - id: K1
+        text: PUT fully replaces a resource, while PATCH applies a partial modification.
+        any_of:
+          - "fully replaces a resource"
+          - "remplace entièrement une ressource"
+          - "remplace entierement une ressource"
+          - "PATCH applies a partial modification"
+          - "PATCH applique une modification partielle"
+      - id: K2
+        text: DELETE removes a resource.
+        any_of:
+          - "DELETE removes a resource"
+          - "DELETE supprime une ressource"
+          - "supprime une ressource"
+    citations:
+      - source_title: "Développement Web & API REST Hybride — Notes de cours"
+        page: 2
+        quote: "PUT remplace entièrement une ressource, tandis que PATCH applique une modification partielle."
+      - source_title: "Développement Web & API REST Hybride — Notes de cours"
+        page: 2
+        quote: "DELETE supprime une ressource."
+
+  - id: berners-gs-06
+    question: >
+      Que signifient les codes HTTP 200, 201, 400, 404 et 500 ?
+    language: fr
+    difficulty: easy
+    concept_ids: [berners.concept.http-status]
+    tags: [http-status, errors]
+    reference_answer: >
+      Le code 200 indique un succès, 201 indique une création, 400 une requête
+      invalide, 404 une ressource introuvable et 500 une erreur du serveur.
+    key_points:
+      - id: K1
+        text: 200 indicates success and 201 indicates creation.
+        any_of:
+          - "200 indique un succès"
+          - "200 indique un succes"
+          - "200 indicates success"
+          - "201 indique une création"
+          - "201 indicates creation"
+      - id: K2
+        text: 400 indicates an invalid request and 404 indicates a resource not found.
+        any_of:
+          - "400 une requête invalide"
+          - "400 une requete invalide"
+          - "400 an invalid request"
+          - "404 une ressource introuvable"
+          - "404 a resource not found"
+      - id: K3
+        text: 500 indicates a server error.
+        any_of:
+          - "500 une erreur du serveur"
+          - "500 a server error"
+          - "erreur du serveur"
+    citations:
+      - source_title: "Développement Web & API REST Hybride — Notes de cours"
+        page: 2
+        quote: "Le code 200 indique un succès, 201 indique une création, 400 une requête invalide, 404 une ressource introuvable et 500 une erreur du serveur."
+
+  - id: berners-gs-07
+    question: >
+      Why is a REST API described as stateless?
+    language: en
+    difficulty: easy
+    concept_ids: [berners.concept.stateless]
+    tags: [rest, stateless]
+    reference_answer: >
+      A REST API is stateless: each request contains everything needed to be
+      processed.
+    key_points:
+      - id: K1
+        text: A REST API is stateless because each request contains everything needed to be processed.
+        any_of:
+          - "stateless: each request contains everything needed to be processed"
+          - "chaque requête contient tout ce qui est nécessaire pour être traitée"
+          - "chaque requete contient tout ce qui est necessaire pour etre traitee"
+          - "each request contains everything needed"
+    citations:
+      - source_title: "Développement Web & API REST Hybride — Notes de cours"
+        page: 3
+        quote: "Une API REST est sans état, ou stateless : chaque requête contient tout ce qui est nécessaire pour être traitée."
+
+  - id: berners-gs-08
+    question: >
+      Que sont une interface uniforme et une représentation dans une API REST ?
+    language: fr
+    difficulty: medium
+    concept_ids: [berners.concept.rest]
+    tags: [rest, uniform-interface, representation]
+    reference_answer: >
+      Une interface uniforme utilise les méthodes HTTP standard et des
+      représentations comme JSON. Une représentation est la forme transmise
+      d'une ressource, par exemple un objet JSON.
+    key_points:
+      - id: K1
+        text: A uniform interface uses standard HTTP methods and representations such as JSON.
+        any_of:
+          - "utilise les méthodes HTTP standard et des représentations comme JSON"
+          - "utilise les methodes HTTP standard et des representations comme JSON"
+          - "uses standard HTTP methods and representations such as JSON"
+          - "interface uniforme"
+      - id: K2
+        text: A representation is the transmitted form of a resource, for example a JSON object.
+        any_of:
+          - "forme transmise d'une ressource"
+          - "forme transmise d une ressource"
+          - "transmitted form of a resource"
+          - "représentation est la forme transmise"
+    citations:
+      - source_title: "Développement Web & API REST Hybride — Notes de cours"
+        page: 3
+        quote: "Une interface uniforme utilise les méthodes HTTP standard et des représentations comme JSON."
+      - source_title: "Développement Web & API REST Hybride — Notes de cours"
+        page: 3
+        quote: "Une représentation est la forme transmise d'une ressource, par exemple un objet JSON."
+
+  - id: berners-gs-09
+    question: >
+      What is HATEOAS in REST?
+    language: en
+    difficulty: medium
+    concept_ids: [berners.concept.hateoas]
+    tags: [rest, hateoas]
+    reference_answer: >
+      HATEOAS describes a REST constraint where responses include links to
+      possible actions.
+    key_points:
+      - id: K1
+        text: HATEOAS describes a REST constraint where responses include links to possible actions.
+        any_of:
+          - "responses include links to possible actions"
+          - "les réponses incluent des liens vers les actions possibles"
+          - "les reponses incluent des liens vers les actions possibles"
+          - "links to possible actions"
+    citations:
+      - source_title: "Développement Web & API REST Hybride — Notes de cours"
+        page: 3
+        quote: "Le HATEOAS décrit une contrainte REST où les réponses incluent des liens vers les actions possibles."
+
+  - id: berners-gs-10
+    question: >
+      Quelle est la différence entre un paramètre de chemin et un paramètre de
+      requête ?
+    language: fr
+    difficulty: easy
+    concept_ids: [berners.concept.path-parameter, berners.concept.query-parameter]
+    tags: [api-design, path-parameter, query-parameter]
+    reference_answer: >
+      Un paramètre de chemin, comme /users/42, identifie une ressource précise.
+      Un paramètre de requête, comme ?page=2, filtre ou pagine une collection.
+    key_points:
+      - id: K1
+        text: A path parameter such as /users/42 identifies a precise resource.
+        any_of:
+          - "paramètre de chemin, comme /users/42, identifie une ressource précise"
+          - "parametre de chemin comme /users/42 identifie une ressource precise"
+          - "path parameter, like /users/42, identifies a precise resource"
+      - id: K2
+        text: A query parameter such as ?page=2 filters or paginates a collection.
+        any_of:
+          - "paramètre de requête, comme ?page=2, filtre ou pagine une collection"
+          - "parametre de requete comme page=2 filtre ou pagine une collection"
+          - "query parameter, like ?page=2, filters or paginates a collection"
+    citations:
+      - source_title: "Développement Web & API REST Hybride — Notes de cours"
+        page: 4
+        quote: "Un paramètre de chemin, comme /users/42, identifie une ressource précise."
+      - source_title: "Développement Web & API REST Hybride — Notes de cours"
+        page: 4
+        quote: "Un paramètre de requête, comme ?page=2, filtre ou pagine une collection."
+
+  - id: berners-gs-11
+    question: >
+      What does it mean for an HTTP method to be idempotent, and which methods
+      are idempotent?
+    language: en
+    difficulty: hard
+    concept_ids: [berners.concept.idempotency]
+    tags: [http-methods, idempotency]
+    reference_answer: >
+      A method is idempotent if executing it several times produces the same
+      final state; GET, PUT, and DELETE are idempotent, while POST is not in
+      general.
+    key_points:
+      - id: K1
+        text: A method is idempotent when executing it several times produces the same final state.
+        any_of:
+          - "executing it several times produces the same final state"
+          - "exécuter plusieurs fois produit le même état final"
+          - "executer plusieurs fois produit le meme etat final"
+          - "same final state"
+      - id: K2
+        text: GET, PUT, and DELETE are idempotent, while POST is not in general.
+        any_of:
+          - "GET, PUT, and DELETE are idempotent"
+          - "GET, PUT et DELETE sont idempotents"
+          - "POST is not in general"
+          - "POST ne l'est pas en général"
+          - "POST ne l est pas en general"
+    citations:
+      - source_title: "Développement Web & API REST Hybride — Notes de cours"
+        page: 4
+        quote: "Une méthode est idempotente si l'exécuter plusieurs fois produit le même état final ; GET, PUT et DELETE sont idempotents, POST ne l'est pas en général."
+
+  - id: berners-gs-12
+    question: >
+      Que signifient les codes 401 et 403 ?
+    language: fr
+    difficulty: medium
+    concept_ids: [berners.concept.authentication]
+    tags: [http-status, authentication, authorization]
+    reference_answer: >
+      Un code 401 signifie non authentifié et un code 403 signifie authentifié
+      mais non autorisé.
+    key_points:
+      - id: K1
+        text: A 401 means unauthenticated and a 403 means authenticated but not authorized.
+        any_of:
+          - "401 signifie non authentifié"
+          - "401 signifie non authentifie"
+          - "401 means unauthenticated"
+          - "403 signifie authentifié mais non autorisé"
+          - "403 signifie authentifie mais non autorise"
+          - "403 means authenticated but not authorized"
+    citations:
+      - source_title: "Développement Web & API REST Hybride — Notes de cours"
+        page: 4
+        quote: "Un code 401 signifie non authentifié et un code 403 signifie authentifié mais non autorisé."
+
+  - id: berners-gs-13
+    question: >
+      Quelle est la différence entre le rendu côté serveur (SSR) et le rendu côté
+      client (CSR) ?
+    language: fr
+    difficulty: easy
+    concept_ids: [berners.concept.ssr, berners.concept.csr]
+    tags: [ssr, csr, rendering]
+    reference_answer: >
+      Le rendu côté serveur, ou SSR, génère le HTML sur le serveur avant de
+      l'envoyer au navigateur. Le rendu côté client, ou CSR, exécute JavaScript
+      dans le navigateur pour construire l'interface.
+    key_points:
+      - id: K1
+        text: Server-side rendering generates HTML on the server before sending it to the browser.
+        any_of:
+          - "génère le HTML sur le serveur avant de l'envoyer au navigateur"
+          - "genere le HTML sur le serveur avant de l envoyer au navigateur"
+          - "generates HTML on the server before sending it to the browser"
+      - id: K2
+        text: Client-side rendering runs JavaScript in the browser to build the interface.
+        any_of:
+          - "exécute JavaScript dans le navigateur pour construire l'interface"
+          - "execute JavaScript dans le navigateur pour construire l interface"
+          - "runs JavaScript in the browser to build the interface"
+    citations:
+      - source_title: "Développement Web & API REST Hybride — Notes de cours"
+        page: 5
+        quote: "Le rendu côté serveur, ou SSR, génère le HTML sur le serveur avant de l'envoyer au navigateur."
+      - source_title: "Développement Web & API REST Hybride — Notes de cours"
+        page: 5
+        quote: "Le rendu côté client, ou CSR, exécute JavaScript dans le navigateur pour construire l'interface."
+
+  - id: berners-gs-14
+    question: >
+      What is a single-page application (SPA)?
+    language: en
+    difficulty: easy
+    concept_ids: [berners.concept.spa]
+    tags: [spa, architecture]
+    reference_answer: >
+      A single-page application (SPA) loads one HTML page and then updates the
+      interface through API calls.
+    key_points:
+      - id: K1
+        text: A SPA loads one HTML page and updates the interface through API calls.
+        any_of:
+          - "loads one HTML page and then updates the interface through API calls"
+          - "charge une seule page HTML puis met à jour l'interface via des appels API"
+          - "charge une seule page HTML puis met a jour l interface via des appels API"
+          - "updates the interface through API calls"
+    citations:
+      - source_title: "Développement Web & API REST Hybride — Notes de cours"
+        page: 5
+        quote: "Une application monopage, ou SPA, charge une seule page HTML puis met à jour l'interface via des appels API."
+
+  - id: berners-gs-15
+    question: >
+      À quoi sert CORS ?
+    language: fr
+    difficulty: medium
+    concept_ids: [berners.concept.cors]
+    tags: [cors, security]
+    reference_answer: >
+      CORS contrôle les requêtes entre des origines différentes et peut autoriser
+      un domaine à appeler l'API.
+    key_points:
+      - id: K1
+        text: CORS controls requests between different origins and can allow a domain to call the API.
+        any_of:
+          - "contrôle les requêtes entre des origines différentes"
+          - "controle les requetes entre des origines differentes"
+          - "controls requests between different origins"
+          - "autoriser un domaine à appeler l'API"
+          - "autoriser un domaine a appeler l API"
+          - "allow a domain to call the API"
+    citations:
+      - source_title: "Développement Web & API REST Hybride — Notes de cours"
+        page: 5
+        quote: "CORS contrôle les requêtes entre des origines différentes et peut autoriser un domaine à appeler l'API."
+
+  - id: berners-gs-16
+    question: >
+      How does an authentication token differ from a session?
+    language: en
+    difficulty: medium
+    concept_ids: [berners.concept.token, berners.concept.session]
+    tags: [authentication, token, session]
+    reference_answer: >
+      An authentication token is sent with each request to prove identity, while
+      a session often stores authentication state on the server.
+    key_points:
+      - id: K1
+        text: An authentication token is sent with each request to prove identity.
+        any_of:
+          - "token is sent with each request to prove identity"
+          - "jeton d'authentification est envoyé avec chaque requête pour prouver l'identité"
+          - "jeton d authentification est envoye avec chaque requete pour prouver l identite"
+          - "sent with each request"
+      - id: K2
+        text: A session often stores authentication state on the server.
+        any_of:
+          - "session often stores authentication state on the server"
+          - "session stocke souvent l'état d'authentification côté serveur"
+          - "session stocke souvent l etat d authentification cote serveur"
+          - "stores authentication state on the server"
+    citations:
+      - source_title: "Développement Web & API REST Hybride — Notes de cours"
+        page: 5
+        quote: "Un jeton d'authentification, ou token, est envoyé avec chaque requête pour prouver l'identité ; une session stocke souvent l'état d'authentification côté serveur."
+
+  - id: berners-gs-17
+    question: >
+      Pourquoi valider les entrées côté serveur, et comment prévenir une injection
+      SQL ?
+    language: fr
+    difficulty: easy
+    concept_ids: [berners.concept.input-validation, berners.concept.sql-injection]
+    tags: [input-validation, sql-injection]
+    reference_answer: >
+      La validation des entrées côté serveur empêche d'enregistrer des données
+      malformées ou dangereuses. L'injection SQL se produit lorsqu'une entrée
+      utilisateur est interprétée comme du code SQL ; les requêtes paramétrées
+      préviennent cette attaque.
+    key_points:
+      - id: K1
+        text: Server-side validation prevents storing malformed or dangerous data.
+        any_of:
+          - "empêche d'enregistrer des données malformées ou dangereuses"
+          - "empeche d enregistrer des donnees malformees ou dangereuses"
+          - "prevents storing malformed or dangerous data"
+          - "validation des entrées côté serveur"
+      - id: K2
+        text: SQL injection happens when user input is interpreted as SQL code, and parameterized queries prevent it.
+        any_of:
+          - "entrée utilisateur est interprétée comme du code SQL"
+          - "entree utilisateur est interpretee comme du code SQL"
+          - "user input is interpreted as SQL code"
+          - "requêtes paramétrées préviennent cette attaque"
+          - "requetes parametrees prevenent cette attaque"
+          - "parameterized queries prevent this attack"
+    citations:
+      - source_title: "Développement Web & API REST Hybride — Notes de cours"
+        page: 6
+        quote: "La validation des entrées côté serveur empêche d'enregistrer des données malformées ou dangereuses."
+      - source_title: "Développement Web & API REST Hybride — Notes de cours"
+        page: 6
+        quote: "L'injection SQL se produit lorsqu'une entrée utilisateur est interprétée comme du code SQL ; les requêtes paramétrées préviennent cette attaque."
+
+  - id: berners-gs-18
+    question: >
+      What does HTTPS do, and what is rate limiting?
+    language: en
+    difficulty: easy
+    concept_ids: [berners.concept.https, berners.concept.rate-limiting]
+    tags: [https, rate-limiting]
+    reference_answer: >
+      HTTPS encrypts communication between the browser and the server. Rate
+      limiting restricts the number of requests per client.
+    key_points:
+      - id: K1
+        text: HTTPS encrypts communication between the browser and the server.
+        any_of:
+          - "encrypts communication between the browser and the server"
+          - "chiffre la communication entre le navigateur et le serveur"
+          - "chiffre la communication entre le navigateur et le serveur web"
+      - id: K2
+        text: Rate limiting restricts the number of requests per client.
+        any_of:
+          - "restricts the number of requests per client"
+          - "restreint le nombre de requêtes par client"
+          - "restreint le nombre de requetes par client"
+          - "number of requests per client"
+    citations:
+      - source_title: "Développement Web & API REST Hybride — Notes de cours"
+        page: 6
+        quote: "HTTPS chiffre la communication entre le navigateur et le serveur."
+      - source_title: "Développement Web & API REST Hybride — Notes de cours"
+        page: 6
+        quote: "La limitation de débit, ou rate limiting, restreint le nombre de requêtes par client."
+
+  - id: berners-gs-19
+    question: >
+      Que vérifie un test d'intégration d'API ?
+    language: fr
+    difficulty: medium
+    concept_ids: [berners.concept.api-testing]
+    tags: [testing, integration]
+    reference_answer: >
+      Un test d'intégration de l'API vérifie le statut HTTP, le corps de réponse
+      et les effets sur les données.
+    key_points:
+      - id: K1
+        text: An API integration test checks the HTTP status, the response body, and the effects on data.
+        any_of:
+          - "vérifie le statut HTTP, le corps de réponse et les effets sur les données"
+          - "verifie le statut HTTP le corps de reponse et les effets sur les donnees"
+          - "verifies the HTTP status, the response body and the effects on data"
+          - "statut HTTP"
+    citations:
+      - source_title: "Développement Web & API REST Hybride — Notes de cours"
+        page: 6
+        quote: "Un test d'intégration de l'API vérifie le statut HTTP, le corps de réponse et les effets sur les données."
+
+  - id: berners-gs-20
+    question: >
+      How should an API protect itself against injection, interception, and
+      abuse?
+    language: en
+    difficulty: hard
+    concept_ids: [berners.concept.api-security]
+    tags: [security, injection, https, rate-limiting]
+    reference_answer: >
+      Validate input on the server and use parameterized queries to prevent SQL
+      injection. Encrypt communication with HTTPS and apply rate limiting to
+      restrict requests from abusive clients.
+    key_points:
+      - id: K1
+        text: Validate input and use parameterized queries to prevent SQL injection.
+        any_of:
+          - "use parameterized queries to prevent SQL injection"
+          - "validate input on the server"
+          - "valider les entrées côté serveur"
+          - "requêtes paramétrées préviennent cette attaque"
+      - id: K2
+        text: Encrypt communication with HTTPS.
+        any_of:
+          - "Encrypt communication with HTTPS"
+          - "chiffre la communication entre le navigateur et le serveur"
+          - "HTTPS encrypts communication"
+      - id: K3
+        text: Apply rate limiting to restrict requests.
+        any_of:
+          - "apply rate limiting to restrict requests"
+          - "limitation de débit, ou rate limiting, restreint le nombre de requêtes par client"
+          - "restricts the number of requests per client"
+    citations:
+      - source_title: "Développement Web & API REST Hybride — Notes de cours"
+        page: 6
+        quote: "L'injection SQL se produit lorsqu'une entrée utilisateur est interprétée comme du code SQL ; les requêtes paramétrées préviennent cette attaque."
+      - source_title: "Développement Web & API REST Hybride — Notes de cours"
+        page: 6
+        quote: "HTTPS chiffre la communication entre le navigateur et le serveur."
+      - source_title: "Développement Web & API REST Hybride — Notes de cours"
+        page: 6
+        quote: "La limitation de débit, ou rate limiting, restreint le nombre de requêtes par client."
