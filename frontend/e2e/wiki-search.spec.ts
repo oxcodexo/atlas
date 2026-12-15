@@ -162,6 +162,29 @@ const wikiResult = {
   matched_by: ["fulltext"] as const,
 };
 
+const conceptPage = {
+  id: "ada.concept.recursion",
+  course: "ada" as const,
+  type: "concept" as const,
+  title: "Recursion concept",
+  origin: "student" as const,
+  ai_generated: false,
+  status: "approved" as const,
+  path: "ada/concepts/recursion.md",
+  snippet: "A recursive function calls itself.",
+  score: 1,
+};
+
+const draftPage = {
+  ...conceptPage,
+  id: "euler.note.draft",
+  course: "euler" as const,
+  type: "note" as const,
+  title: "Draft note",
+  status: "draft" as const,
+  path: "euler/notes/draft.md",
+};
+
 async function signIn(page: Page) {
   await page.goto("/login");
   await page.getByLabel("Username").fill("student");
@@ -265,6 +288,8 @@ test("Wiki merges wiki and source search with URL state and citations", async ({
   await expect(page.getByTestId("wiki-search-degraded")).toContainText(
     "full-text matches only",
   );
+  await expect(page.getByTestId("wiki-search-type")).toHaveCount(0);
+  await expect(page.getByTestId("wiki-search-status")).toHaveCount(0);
 
   const sourceCard = page.getByTestId(
     `wiki-search-source-${pdfResult.chunk_id}`,
@@ -372,4 +397,67 @@ test("Wiki merges wiki and source search with URL state and citations", async ({
   await page.getByTestId("wiki-search").fill("boom");
   await page.getByTestId("wiki-search-submit").click();
   await expect(page.getByTestId("wiki-search-error")).toBeVisible();
+});
+
+test("Wiki browse keeps course, collection, and status filters in the URL", async ({
+  page,
+}) => {
+  await signIn(page);
+  await useEnglish(page);
+
+  await page.route(/\/api\/wiki\/pages(\?.*)?$/, async (route) => {
+    const url = new URL(route.request().url());
+    const course = url.searchParams.get("course");
+    const type = url.searchParams.get("type");
+    const status = url.searchParams.get("status");
+    const items = [conceptPage, draftPage].filter(
+      (item) =>
+        (!course || item.course === course) &&
+        (!type || item.type === type) &&
+        (!status || item.status === status),
+    );
+    await route.fulfill({ json: { query: "", items } });
+  });
+
+  await page.goto("/wiki");
+  await expect(page.getByTestId("wiki-search-browse")).toBeVisible();
+  await expect(page.getByTestId("wiki-search-kind")).toHaveCount(0);
+  await expect(page.getByTestId("wiki-search-format")).toHaveCount(0);
+
+  const conceptResult = page.getByTestId(`wiki-result-${conceptPage.id}`);
+  const draftResult = page.getByTestId(`wiki-result-${draftPage.id}`);
+  await expect(conceptResult).toBeVisible();
+  await expect(draftResult).toBeVisible();
+
+  await page.getByTestId("wiki-search-type").selectOption("concept");
+  await expect
+    .poll(() => new URL(page.url()).searchParams.get("type"))
+    .toBe("concept");
+  await expect(conceptResult).toBeVisible();
+  await expect(draftResult).toHaveCount(0);
+
+  await page.getByTestId("wiki-search-status").selectOption("draft");
+  await expect
+    .poll(() => new URL(page.url()).searchParams.get("status"))
+    .toBe("draft");
+  await expect(page.getByTestId("wiki-search-browse-empty")).toBeVisible();
+
+  await page.getByTestId("wiki-search-type").selectOption("all");
+  await expect
+    .poll(() => new URL(page.url()).searchParams.get("type"))
+    .toBeNull();
+  await expect(draftResult).toBeVisible();
+  await expect(conceptResult).toHaveCount(0);
+
+  await page.getByTestId("wiki-search-course").selectOption("euler");
+  await expect
+    .poll(() => new URL(page.url()).searchParams.get("course"))
+    .toBe("euler");
+  await expect(draftResult).toBeVisible();
+
+  await page.reload();
+  await expect(page.getByTestId("wiki-search-course")).toHaveValue("euler");
+  await expect(page.getByTestId("wiki-search-status")).toHaveValue("draft");
+  await expect(page.getByTestId("wiki-search-type")).toHaveValue("all");
+  await expect(draftResult).toBeVisible();
 });

@@ -25,10 +25,13 @@ import {
 } from "../sources";
 import {
   WIKI_ORIGIN_CLASS,
+  WIKI_STATUSES,
   WIKI_STATUS_CLASS,
+  WIKI_TYPES,
   originLabel,
   statusLabel,
   typeLabel,
+  type WikiFilterKey,
 } from "../wiki";
 
 type FilterValue<T extends string> = T | "all";
@@ -261,6 +264,8 @@ export function WikiSearch() {
   const course = filterValue(searchParams.get("course"), COURSE_CODES);
   const kind = filterValue(searchParams.get("kind"), KINDS);
   const format = filterValue(searchParams.get("format"), FORMATS);
+  const type = filterValue(searchParams.get("type"), WIKI_TYPES);
+  const status = filterValue(searchParams.get("status"), WIKI_STATUSES);
 
   const [term, setTerm] = useState(query);
   const [response, setResponse] = useState<HybridSearchResponse | null>(null);
@@ -276,9 +281,10 @@ export function WikiSearch() {
     let cancelled = false;
     setLoading(true);
     setError(null);
+    setResponse(null);
 
     if (!query) {
-      listWikiPages({ course, limit: 50 })
+      listWikiPages({ course, type, status })
         .then((body) => {
           if (!cancelled) {
             setPages(body.items);
@@ -321,7 +327,7 @@ export function WikiSearch() {
     return () => {
       cancelled = true;
     };
-  }, [course, format, kind, query, t]);
+  }, [course, format, kind, query, status, t, type]);
 
   function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -335,7 +341,7 @@ export function WikiSearch() {
     setSearchParams(next);
   }
 
-  function updateFilter(key: string, value: string) {
+  function updateFilter(key: WikiFilterKey, value: string) {
     const next = new URLSearchParams(searchParams);
     if (value === "all") {
       next.delete(key);
@@ -399,36 +405,73 @@ export function WikiSearch() {
             ))}
           </select>
         </label>
-        <label>
-          {t("wiki.search.kind")}
-          <select
-            data-testid="wiki-search-kind"
-            value={kind}
-            onChange={(event) => updateFilter("kind", event.target.value)}
-          >
-            <option value="all">{t("wiki.search.allKinds")}</option>
-            {KINDS.map((item) => (
-              <option key={item} value={item}>
-                {kindLabel(t, item)}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          {t("wiki.search.format")}
-          <select
-            data-testid="wiki-search-format"
-            value={format}
-            onChange={(event) => updateFilter("format", event.target.value)}
-          >
-            <option value="all">{t("wiki.search.allFormats")}</option>
-            {FORMATS.map((item) => (
-              <option key={item} value={item}>
-                {formatLabel(t, item)}
-              </option>
-            ))}
-          </select>
-        </label>
+        {query ? (
+          <>
+            <label>
+              {t("wiki.search.kind")}
+              <select
+                data-testid="wiki-search-kind"
+                value={kind}
+                onChange={(event) => updateFilter("kind", event.target.value)}
+              >
+                <option value="all">{t("wiki.search.allKinds")}</option>
+                {KINDS.map((item) => (
+                  <option key={item} value={item}>
+                    {kindLabel(t, item)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              {t("wiki.search.format")}
+              <select
+                data-testid="wiki-search-format"
+                value={format}
+                onChange={(event) => updateFilter("format", event.target.value)}
+              >
+                <option value="all">{t("wiki.search.allFormats")}</option>
+                {FORMATS.map((item) => (
+                  <option key={item} value={item}>
+                    {formatLabel(t, item)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </>
+        ) : (
+          <>
+            <label>
+              {t("wiki.search.type")}
+              <select
+                data-testid="wiki-search-type"
+                value={type}
+                onChange={(event) => updateFilter("type", event.target.value)}
+              >
+                <option value="all">{t("wiki.search.allTypes")}</option>
+                {WIKI_TYPES.map((item) => (
+                  <option key={item} value={item}>
+                    {typeLabel(t, item)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              {t("wiki.search.status")}
+              <select
+                data-testid="wiki-search-status"
+                value={status}
+                onChange={(event) => updateFilter("status", event.target.value)}
+              >
+                <option value="all">{t("wiki.search.allStatuses")}</option>
+                {WIKI_STATUSES.map((item) => (
+                  <option key={item} value={item}>
+                    {statusLabel(t, item)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </>
+        )}
         <div className="form-span form-actions">
           <button
             type="submit"

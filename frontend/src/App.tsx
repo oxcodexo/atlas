@@ -17,12 +17,13 @@ import { SourceViewerPage } from "./pages/SourceViewerPage";
 import { SystemPage } from "./pages/SystemPage";
 import { WikiIndexPage } from "./pages/WikiIndexPage";
 import { WikiPageView } from "./pages/WikiPageView";
+import { WIKI_SEARCH_URL_KEYS } from "./wiki";
 
 function LegacySearchRedirect() {
   const location = useLocation();
   const incoming = new URLSearchParams(location.search);
   const outgoing = new URLSearchParams();
-  for (const key of ["q", "course", "kind", "format"]) {
+  for (const key of WIKI_SEARCH_URL_KEYS) {
     const value = incoming.get(key);
     if (value) {
       outgoing.set(key, value);

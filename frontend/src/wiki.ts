@@ -2,6 +2,15 @@ import type { TFunction } from "i18next";
 
 import type { WikiOrigin, WikiPageType, WikiStatus } from "./api";
 
+export const WIKI_SEARCH_URL_KEYS = ["q", "course", "kind", "format"] as const;
+
+export type WikiFilterKey =
+  | "course"
+  | "kind"
+  | "format"
+  | "type"
+  | "status";
+
 export const WIKI_TYPES: WikiPageType[] = [
   "concept",
   "source",
