@@ -8,6 +8,7 @@ the stack.
 
 from __future__ import annotations
 
+import fnmatch
 import importlib.util
 import json
 import re
@@ -133,7 +134,41 @@ FORBIDDEN_TOOL_GROUPS = {
 # other UI tool is denied explicitly after group:ui is removed from its deny
 # list. Tutors keep the whole group and both study-loop tools denied.
 ATLAS_ALLOWED_UI_TOOLS = {"ask_user", "progress_card", "show_widget"}
-ATLAS_DENIED_UI_TOOLS = {"browser", "screen", "dashboard", "terminal", "portal", "canvas"}
+# OpenClaw 2026.9.4 expands the bare `canvas` policy name to `show_widget`
+# before filtering the tool surface, so the pattern must be a glob: `canvas*`
+# denies the real canvas tool without re-denying the widget tool.
+ATLAS_DENIED_UI_TOOLS = {"browser", "screen", "dashboard", "terminal", "portal", "canvas*"}
+# Pinned OpenClaw 2026.9.4 policy rewrites from
+# `dist/tool-policy-DsKZFMcK.mjs`. `update_plan` is a compatibility alias for
+# `progress_card`, and the `canvas` policy family promotes `show_widget`.
+# Mirroring these mappings lets the tests assert the effective UI policy rather
+# than only the raw config list.
+SHIPPED_CORE_POLICY_RENAMES = {"update_plan": "progress_card"}
+SHIPPED_PLUGIN_POLICY_FAMILY_CORE_TOOLS = {"canvas": ("show_widget",)}
+UI_GROUP_TOOLS = {"browser", "screen", "dashboard", "terminal", "portal", "canvas", "show_widget"}
+
+
+def effective_deny_patterns(deny: list[str]) -> list[str]:
+    """Approximate the pinned OpenClaw deny-list expansion for UI checks."""
+
+    patterns: list[str] = []
+    for entry in deny:
+        name = entry.strip().lower()
+        name = SHIPPED_CORE_POLICY_RENAMES.get(name, name)
+        if name == "group:ui":
+            patterns.extend(UI_GROUP_TOOLS)
+        elif name.startswith("group:"):
+            # Other groups do not contain the UI tools under test.
+            continue
+        else:
+            patterns.extend(SHIPPED_PLUGIN_POLICY_FAMILY_CORE_TOOLS.get(name, (name,)))
+    return patterns
+
+
+def denies(deny: list[str], tool: str) -> bool:
+    return any(fnmatch.fnmatchcase(tool, pattern) for pattern in effective_deny_patterns(deny))
+
+
 # The group denies cover shell, filesystem, browser, node, messaging, media,
 # and memory tools. These names are denied explicitly because they are either
 # outside those groups (web, gateway config) or finer-grained host surfaces.
@@ -275,9 +310,9 @@ def test_each_tutor_denies_host_tools_without_denying_mcp_prefixes(agent_id: str
 
     assert deny >= FORBIDDEN_TOOL_GROUPS | {"group:sessions", "group:agents"}
     assert deny >= FORBIDDEN_TOOL_NAMES
-    # A tutor never has the main-session UI tools: group:ui removes show_widget
-    # and the explicit denies remove the two tools that live in group:agents.
-    assert "group:ui" in deny
+    # A tutor never has the main-session UI tools: group:ui (covered by
+    # FORBIDDEN_TOOL_GROUPS above) removes show_widget, and the explicit denies
+    # remove the two tools that live in group:agents.
     assert {"ask_user", "progress_card"} <= deny
     # `bundle-mcp` must stay available: it is the runtime tool that materializes
     # the scoped MCP servers. Denying it would remove every MCP tool.
@@ -341,6 +376,34 @@ def test_atlas_delegates_with_session_tools_but_has_no_shell_config_or_host_tool
     assert subagents["allowAgents"] == list(TUTOR_IDS)
     assert subagents["requireAgentId"] is True
     assert subagents["delegationMode"] == "prefer"
+
+
+def test_effective_atlas_policy_keeps_widgets_and_denies_canvas_surfaces() -> None:
+    deny = config()["agents"]["entries"]["atlas"]["tools"]["deny"]
+
+    # The bare `canvas` name expands to show_widget in the pinned gateway, so
+    # the config must use a glob for the real canvas tool.
+    assert "canvas" not in deny
+    assert "canvas*" in deny
+    assert denies(deny, "canvas")
+    assert not denies(deny, "show_widget")
+    for tool in ("browser", "screen", "dashboard", "terminal", "portal"):
+        assert denies(deny, tool)
+    assert not denies(deny, "ask_user")
+    # `update_plan` renames to progress_card before filtering, so a raw deny
+    # would indirectly remove progress_card.
+    assert "update_plan" not in deny
+    assert not denies(deny, "progress_card")
+
+
+@pytest.mark.parametrize("agent_id", TUTOR_IDS)
+def test_effective_tutor_policy_denies_widgets_and_structured_questions(
+    agent_id: str,
+) -> None:
+    deny = config()["agents"]["entries"][agent_id]["tools"]["deny"]
+
+    for tool in ("show_widget", "canvas", "ask_user", "progress_card"):
+        assert denies(deny, tool)
 
 
 def test_entrypoint_generates_one_token_scoped_bundle_per_agent() -> None:

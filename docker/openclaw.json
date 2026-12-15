@@ -146,7 +146,7 @@
             "dashboard",
             "terminal",
             "portal",
-            "canvas",
+            "canvas*",
             "group:nodes",
             "group:automation",
             "group:messaging",

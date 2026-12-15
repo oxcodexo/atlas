@@ -273,13 +273,15 @@ prepared in v1.
 **Gateway** — The OpenClaw Gateway container, exposed only at
 `127.0.0.1:18789`. Owns agent sessions, prompts, workspaces, and delegation.
 
-**Chat UI tools** — The OpenClaw built-ins enabled for ATLAS only:
+**Chat-first UI tools** — The OpenClaw built-ins enabled for ATLAS only:
 `ask_user` (structured questions and chat approvals), `show_widget` (inline and
 pinned mastery widgets), and `progress_card` (quiz-in-progress status, never
 academic mastery). Every tutor keeps `group:ui`, `ask_user`, and `progress_card`
-denied. The policy lives in `docker/openclaw.json`, which is mounted read-only
-into the gateway: edit the file, run the OpenClaw config tests, then recreate
-the gateway.
+denied. ATLAS denies the other UI surfaces, including the real canvas tool
+through `canvas*`; the bare `canvas` alias expands to `show_widget` and must
+not be denied. The policy lives in `docker/openclaw.json`, which is mounted
+read-only into the gateway: edit the file, run the OpenClaw config tests, then
+recreate the gateway.
 
 **Router** — The 9Router container, exposed only at `127.0.0.1:20128`.
 

@@ -13,6 +13,12 @@ durable worker, OpenClaw Gateway, 9Router, a React study app behind a local
 login, health and the model doctor on System, and Docling-backed ingestion and
 source viewing.
 
+**Rollout status:** The chat-first study loop is landing ticket by ticket. The
+ATLAS-only UI tool policy is live; the study-app navigation, batch import,
+merged search, chat quizzes, progress widget, and chat approvals described here
+are the accepted target state tracked in
+[`.scratch/chat-first-study-loop/`](.scratch/chat-first-study-loop/spec.md).
+
 The full product specification lives in
 [`.scratch/atlas/spec.md`](.scratch/atlas/spec.md). Architecture decisions are
 recorded in [`docs/adr/`](docs/adr/), and the shared vocabulary is in
@@ -181,13 +187,15 @@ synthesis pages (never tutor pages), and each tutor writes its course. The study
 MCP token is write-scoped, and the `atlas-scope-guard` gateway plugin blocks a
 call that borrows another agent's write prefix.
 
-The chat-first study tools are enabled only for ATLAS: `ask_user` for
+The chat-first UI tools are enabled only for ATLAS: `ask_user` for
 structured questions, `show_widget` for inline and pinned widgets, and
 `progress_card` for quiz-in-progress status. Tutors keep `group:ui`, `ask_user`,
 and `progress_card` denied. ATLAS removes the `group:ui` deny to keep
 `show_widget` and explicitly denies `browser`, `screen`, `dashboard`,
-`terminal`, `portal`, and `canvas`. Shell, filesystem, gateway/config, web,
-memory, messaging, automation, and other host tools are denied for every agent.
+`terminal`, `portal`, and `canvas*`; the bare `canvas` alias expands to
+`show_widget`, so the glob denies the real canvas tool without re-denying the
+widget tool. Shell, filesystem, gateway/config, web, memory, messaging,
+automation, and other host tools are denied for every agent.
 `docker/openclaw.json` is mounted read-only into the gateway: edit it, run the
 OpenClaw config tests, then recreate the gateway.
 

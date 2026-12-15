@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-15
-- Amends: ADR-0008 (two-surface UI), ADR-0013 (assessment read scope guard)
+- Amends: ADR-0008 (two-surface UI), ADR-0012 (scoped MCP bundles and write guard), ADR-0013 (assessment read scope guard)
 
 ## Context
 
@@ -129,7 +129,9 @@ chat in React, or depend on custom Control UI plugin UI in v1.
   tutors (tutors also lack the main-session question tool by contract).
 - Enable `show_widget` for ATLAS only by removing the `group:ui` deny and
   explicitly re-denying `browser`, `screen`, `dashboard`, `terminal`, `portal`,
-  and `canvas`.
+  and the real canvas tool through `canvas*`. The bare `canvas` policy name is
+  a shipped alias that expands to `show_widget`, so denying it would re-deny the
+  widget tool.
 - Add `review_decide` as an ATLAS-only MCP write tool. Tutors must not be able
   to decide review items, even through a borrowed prefix. The study service
   rejects non-ATLAS tokens and the scope guard treats it as an ATLAS-only write.

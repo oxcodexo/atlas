@@ -254,7 +254,8 @@ weak-concept practice in chat.
     without exposing them to tutors.
 68. As the student, I want ATLAS to enable inline widgets by removing the whole
     UI tool group while explicitly denying browser, screen, dashboard, terminal,
-    portal, and canvas tools, so that only the intended widget capability opens.
+    portal, and the real canvas tool, so that only the intended widget
+    capability opens.
 69. As the student, I want ATLAS to keep shell, filesystem, gateway/config, web,
     memory, messaging, automation, and other host tools denied, so that the
     coordinator remains constrained.
@@ -372,7 +373,9 @@ weak-concept practice in chat.
   chat from the mastery overview.
 - **Gateway tool policy:** Enable `ask_user`, `progress_card`, and `show_widget`
   for ATLAS only. For ATLAS, remove the whole UI tool group and explicitly deny
-  browser, screen, dashboard, terminal, portal, and canvas tools; remove the
+  browser, screen, dashboard, terminal, portal, and the real canvas tool via
+  `canvas*`; the bare `canvas` name is a shipped alias for `show_widget` in
+  OpenClaw 2026.9.4, so denying it would re-deny the widget tool. Remove the
   progress card and compatibility-alias denies so the intended tools become
   available. Tutors keep the whole UI group, `ask_user`, and `progress_card`
   denied. All agents keep shell, filesystem, gateway/config, web, memory,

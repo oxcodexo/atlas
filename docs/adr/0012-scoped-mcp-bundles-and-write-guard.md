@@ -1,6 +1,6 @@
 # ADR-0012: Scoped MCP bundles and a gateway write guard
 
-- Status: Accepted; amended 2026-12-12 by ADR-0013 (assessment reads are prefix-bound)
+- Status: Accepted; amended 2026-12-12 by ADR-0013 (assessment reads are prefix-bound) and 2026-12-15 by ADR-0015 (ATLAS-only review_decide write)
 - Date: 2026-12-11
 - Amends: ADR-0005 (per-scope MCP token isolation)
 

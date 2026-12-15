@@ -4,6 +4,11 @@ How to start, inspect, test, and troubleshoot the Phase 0 local stack. Product
 behavior is specified in `.scratch/atlas/spec.md`; architecture decisions are in
 `docs/adr/`.
 
+**Rollout status:** The chat-first study loop is landing ticket by ticket. The
+gateway tool policy is live; the study-app and chat workflows described below
+are the accepted target state tracked in
+[`.scratch/chat-first-study-loop/`](../.scratch/chat-first-study-loop/spec.md).
+
 ## Prerequisites
 
 - Docker Engine or Docker Desktop with Compose v2
@@ -583,17 +588,18 @@ prefix. Two layers keep writes and assessment reads scoped:
   the calling agent. ATLAS writes only `atlas-atlas__*` (synthesis); each tutor
   writes, runs exercises, and reads assessments only in its own course.
 
-The chat-first study loop uses built-in OpenClaw tools that are enabled for
-ATLAS only: `ask_user` (structured questions and approvals), `show_widget`
-(inline and pinned mastery widget), and `progress_card` (quiz-in-progress
-status, not academic mastery). The ATLAS deny list removes `group:ui` and
-explicitly denies `browser`, `screen`, `dashboard`, `terminal`, `portal`, and
-`canvas`; it also drops the `progress_card` and `update_plan` denies so
+The chat-first UI tools are enabled for ATLAS only: `ask_user` (structured
+questions and approvals), `show_widget` (inline and pinned mastery widget), and
+`progress_card` (quiz-in-progress status, not academic mastery). The ATLAS deny
+list removes `group:ui` and explicitly denies `browser`, `screen`, `dashboard`,
+`terminal`, `portal`, and `canvas*`; the bare `canvas` alias expands to
+`show_widget`, so the glob denies the real canvas tool without re-denying the
+widget tool. It also drops the `progress_card` and `update_plan` denies so
 `progress_card` stays available. Every tutor denies `group:ui` (including
 `show_widget`), `ask_user`, and `progress_card`, and all agents keep shell,
 filesystem, web, gateway/config, memory, messaging, automation, and other host
-tools denied. `docker/openclaw.json` is read-only in the container: edit it,
-run the OpenClaw config tests, then recreate `gateway`.
+tools denied. `docker/openclaw.json` is read-only in
+the container: edit it, run the OpenClaw config tests, then recreate `gateway`.
 
 1. Configure a provider and tool-capable models in 9Router, then create an API
    key and set `ATLAS_ROUTER_API_KEY` in `.env`.
