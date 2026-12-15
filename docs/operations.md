@@ -215,8 +215,8 @@ the Docker host:
       the **Approvals** page; check the pending-approval badge.
 - [ ] Click **Open ATLAS** and confirm it opens
       `https://<host>.<tailnet>.ts.net:8443/chat/atlas` (or the loopback
-      equivalent). Paste `OPENCLAW_GATEWAY_TOKEN` in the Control UI, send a
-      message, and confirm the answer and citation render.
+      equivalent). Paste `OPENCLAW_GATEWAY_TOKEN` in the Control UI chat, send
+      a message, and confirm the answer and citation render.
 - [ ] In the ATLAS chat, confirm a quiz attempt, the full result with citations
       and mastery delta, the pinned progress widget, and a chat approval with
       the Approvals page fallback.

@@ -188,6 +188,8 @@ and `progress_card` denied. ATLAS removes the `group:ui` deny to keep
 `show_widget` and explicitly denies `browser`, `screen`, `dashboard`,
 `terminal`, `portal`, and `canvas`. Shell, filesystem, gateway/config, web,
 memory, messaging, automation, and other host tools are denied for every agent.
+`docker/openclaw.json` is mounted read-only into the gateway: edit it, run the
+OpenClaw config tests, then recreate the gateway.
 
 1. Configure tool-capable models in 9Router. Each agent reads
    `OPENCLAW_<ID>_MODEL` (default `atlas-reasoning`); every selected model must
