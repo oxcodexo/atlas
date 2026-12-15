@@ -7,44 +7,19 @@ import {
   createWikiNote,
   draftConceptPage,
   getWikiLint,
-  listWikiPages,
   type SourceCourse,
   type WikiLintReport,
-  type WikiPageSummary,
-  type WikiPageType,
-  type WikiStatus,
 } from "../api";
+import { WikiSearch } from "../components/WikiSearch";
 import { translateApiError } from "../errors";
 import { formatDate } from "../format";
 import { COURSE_CODES, courseDescription } from "../sources";
-import { useAuth } from "../auth";
-import {
-  WIKI_STATUSES,
-  WIKI_STATUS_CLASS,
-  WIKI_ORIGIN_CLASS,
-  WIKI_TYPES,
-  originLabel,
-  splitList,
-  statusLabel,
-  translateLintCode,
-  typeLabel,
-} from "../wiki";
-
-type Filter<T extends string> = T | "all";
+import { splitList, translateLintCode } from "../wiki";
 
 export function WikiIndexPage() {
   const { t, i18n } = useTranslation();
-  const { user } = useAuth();
   const navigate = useNavigate();
 
-  const [query, setQuery] = useState("");
-  const [submittedQuery, setSubmittedQuery] = useState("");
-  const [course, setCourse] = useState<Filter<SourceCourse>>("all");
-  const [type, setType] = useState<Filter<WikiPageType>>("all");
-  const [status, setStatus] = useState<Filter<WikiStatus>>("all");
-  const [pages, setPages] = useState<WikiPageSummary[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
   const [lint, setLint] = useState<WikiLintReport | null>(null);
   const [lintError, setLintError] = useState<string | null>(null);
 
@@ -66,24 +41,6 @@ export function WikiIndexPage() {
   const [draftError, setDraftError] = useState<string | null>(null);
   const [savedDraftId, setSavedDraftId] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const body = await listWikiPages({
-        q: submittedQuery,
-        course,
-        type,
-        status,
-      });
-      setPages(body.items);
-      setError(null);
-    } catch (caught) {
-      setError(translateApiError(caught, t, "wiki.loadFailed"));
-    } finally {
-      setLoading(false);
-    }
-  }, [course, status, submittedQuery, t, type]);
-
   const loadLint = useCallback(async () => {
     try {
       setLint(await getWikiLint());
@@ -92,10 +49,6 @@ export function WikiIndexPage() {
       setLintError(translateApiError(caught, t, "wiki.lint.loadFailed"));
     }
   }, [t]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
 
   useEffect(() => {
     void loadLint();
@@ -356,116 +309,7 @@ export function WikiIndexPage() {
         </article>
       </div>
 
-      <article className="panel wiki-browser">
-        <div className="panel-heading">
-          <h2>{t("wiki.browse.title")}</h2>
-          <span className="muted">
-            {t("wiki.browse.signedInAs", { username: user?.username ?? "" })}
-          </span>
-        </div>
-        <form
-          className="wiki-search"
-          onSubmit={(event) => {
-            event.preventDefault();
-            setSubmittedQuery(query.trim());
-          }}
-        >
-          <label>
-            {t("wiki.browse.searchLabel")}
-            <input
-              type="search"
-              data-testid="wiki-search"
-              value={query}
-              placeholder={t("wiki.browse.searchPlaceholder")}
-              onChange={(event) => setQuery(event.target.value)}
-            />
-          </label>
-          <label>
-            {t("wiki.browse.course")}
-            <select
-              value={course}
-              onChange={(event) =>
-                setCourse(event.target.value as Filter<SourceCourse>)
-              }
-            >
-              <option value="all">{t("wiki.browse.allCourses")}</option>
-              {COURSE_CODES.map((item) => (
-                <option key={item} value={item}>
-                  {courseDescription(t, item)}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            {t("wiki.browse.type")}
-            <select
-              value={type}
-              onChange={(event) =>
-                setType(event.target.value as Filter<WikiPageType>)
-              }
-            >
-              <option value="all">{t("wiki.browse.allTypes")}</option>
-              {WIKI_TYPES.map((item) => (
-                <option key={item} value={item}>
-                  {typeLabel(t, item)}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            {t("wiki.browse.status")}
-            <select
-              value={status}
-              onChange={(event) =>
-                setStatus(event.target.value as Filter<WikiStatus>)
-              }
-            >
-              <option value="all">{t("wiki.browse.allStatuses")}</option>
-              {WIKI_STATUSES.map((item) => (
-                <option key={item} value={item}>
-                  {statusLabel(t, item)}
-                </option>
-              ))}
-            </select>
-          </label>
-          <button type="submit">{t("wiki.browse.search")}</button>
-        </form>
-
-        {error ? <p className="form-error">{error}</p> : null}
-        {loading ? (
-          <p className="muted">{t("wiki.browse.loading")}</p>
-        ) : pages.length === 0 ? (
-          <p className="muted">{t("wiki.browse.empty")}</p>
-        ) : (
-          <ul className="wiki-results" data-testid="wiki-results">
-            {pages.map((page) => (
-              <li key={page.id} data-testid={`wiki-result-${page.id}`}>
-                <div className="wiki-result-heading">
-                  <Link to={`/wiki/${encodeURIComponent(page.id)}`}>
-                    <strong>{page.title}</strong>
-                  </Link>
-                  <div className="badges">
-                    <span className="badge neutral">{typeLabel(t, page.type)}</span>
-                    <span className={`badge ${WIKI_ORIGIN_CLASS[page.origin]}`}>
-                      {originLabel(t, page.origin)}
-                    </span>
-                    <span className={`badge ${WIKI_STATUS_CLASS[page.status]}`}>
-                      {statusLabel(t, page.status)}
-                    </span>
-                    {page.ai_generated ? (
-                      <span className="badge pending">{t("wiki.badge.ai")}</span>
-                    ) : null}
-                  </div>
-                </div>
-                <p className="muted wiki-result-meta">
-                  {page.course.toUpperCase()} · {page.path}
-                </p>
-                {page.snippet ? <p>{page.snippet}</p> : null}
-              </li>
-            ))}
-          </ul>
-        )}
-      </article>
+      <WikiSearch />
     </section>
   );
 }

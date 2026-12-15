@@ -100,8 +100,8 @@ test("creates, edits, approves, and searches a Git-backed wiki note", async ({
 
   await page.goto("/wiki");
   await page.getByTestId("wiki-search").fill(title);
-  await page.getByRole("button", { name: "Search" }).click();
-  const result = page.getByTestId(`wiki-result-${pageId}`);
+  await page.getByTestId("wiki-search-submit").click();
+  const result = page.getByTestId(`wiki-search-wiki-${pageId}`);
   await expect(result).toBeVisible();
   await expect(result.getByText("Approved", { exact: true })).toBeVisible();
   await expect(result.getByText("Notes", { exact: true })).toBeVisible();

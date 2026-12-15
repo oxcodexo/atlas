@@ -11,13 +11,26 @@ import { ProgressPage } from "./pages/ProgressPage";
 import { QuizDetailPage } from "./pages/QuizDetailPage";
 import { QuizIndexPage } from "./pages/QuizIndexPage";
 import { ReviewPage } from "./pages/ReviewPage";
-import { SearchPage } from "./pages/SearchPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { SourcesPage } from "./pages/SourcesPage";
 import { SourceViewerPage } from "./pages/SourceViewerPage";
 import { SystemPage } from "./pages/SystemPage";
 import { WikiIndexPage } from "./pages/WikiIndexPage";
 import { WikiPageView } from "./pages/WikiPageView";
+
+function LegacySearchRedirect() {
+  const location = useLocation();
+  const incoming = new URLSearchParams(location.search);
+  const outgoing = new URLSearchParams();
+  for (const key of ["q", "course", "kind", "format"]) {
+    const value = incoming.get(key);
+    if (value) {
+      outgoing.set(key, value);
+    }
+  }
+  const search = outgoing.toString();
+  return <Navigate to={`/wiki${search ? `?${search}` : ""}`} replace />;
+}
 
 function ProtectedRoutes() {
   const { t } = useTranslation();
@@ -49,7 +62,7 @@ export function App() {
         <Route path="/" element={<DashboardPage />} />
         <Route path="/sources" element={<SourcesPage />} />
         <Route path="/sources/:sourceId" element={<SourceViewerPage />} />
-        <Route path="/search" element={<SearchPage />} />
+        <Route path="/search" element={<LegacySearchRedirect />} />
         <Route path="/wiki" element={<WikiIndexPage />} />
         <Route path="/wiki/:pageId" element={<WikiPageView />} />
         <Route path="/quizzes" element={<QuizIndexPage />} />
