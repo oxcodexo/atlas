@@ -37,14 +37,20 @@ The initial local account is `student`. Its password is the content of
 cat secrets/admin_password.txt
 ```
 
-Open <http://127.0.0.1:8000>, log in, then open **System**. A healthy stack shows
-API, database, worker, gateway, and router as `ok` with a timestamp; when
-backups are configured, a backup card reports the latest run and size. The
-interface starts in English. Operators who prefer French can switch under
-**Settings → Language**; the choice is stored on the account and survives reload
-and new sessions. Source text, Markdown, citations, filenames, and user-entered
-titles are never translated. **Settings → Ingestion** edits the three runtime
-ingestion options described below.
+Open <http://127.0.0.1:8000> and log in; the study app lands on **Wiki**, the
+library home. Use **Open ATLAS** to open the stable ATLAS "Study" session in the
+Control UI (`http://127.0.0.1:18789/chat/atlas`); the Control UI asks for
+`OPENCLAW_GATEWAY_TOKEN`. The Control UI is the learning home for quizzes,
+progress, and approvals, while the study app keeps **Sources**, **Wiki**,
+**System**, and **Settings** with a separate login. Open **System** in the study
+app to see API, database, worker, gateway, and router as `ok` with a timestamp,
+run the model doctor, and reach **Approvals**; when backups are configured, a
+backup card reports the latest run and size. The interface starts in English.
+Operators who prefer French can switch under **Settings → Language**; the choice
+is stored on the account and survives reload and new sessions. Source text,
+Markdown, citations, filenames, and user-entered titles are never translated.
+**Settings → Ingestion** edits the three runtime ingestion options described
+below.
 
 To change the password after first login:
 
@@ -184,7 +190,7 @@ Docker bridge and overwrites `X-Forwarded-For` with the real tailnet peer, so
 on the tailnet client. The gateway adds the tailnet Control UI origin to
 `controlUi.allowedOrigins`; the loopback origins stay allowlisted.
 
-The dashboard's Control UI link follows the browser host: loopback opens
+The study app's **Open ATLAS** link follows the browser host: loopback opens
 `http://127.0.0.1:18789` or `http://localhost:18789`, while an HTTPS tailnet
 origin opens port `8443`. The 9Router dashboard link is shown only on loopback;
 9Router is not exposed remotely by this script.
@@ -196,22 +202,26 @@ the Docker host:
 
 - [ ] Open `https://<host>.<tailnet>.ts.net/` and confirm the study login page
       loads over HTTPS with a valid certificate.
-- [ ] Log in and confirm the dashboard appears. In browser devtools, the
+- [ ] Log in and confirm **Wiki** appears. In browser devtools, the
       `atlas_session` cookie is `Secure`, `HttpOnly`, and `SameSite=Lax`; the
       `atlas_csrf` cookie is `Secure` and readable by the page.
 - [ ] Open **Sources**, upload or open an existing source, and use the
       source viewer to page through the document.
 - [ ] Follow a citation deep link and confirm the source page opens with the
       quoted box highlighted.
-- [ ] Open **Wiki**, browse a course index and a page, and run lint.
-- [ ] Generate or open a quiz, submit an attempt, and read the graded feedback
-      and attempt history.
-- [ ] Open the Control UI at
-      `https://<host>.<tailnet>.ts.net:8443/`, paste
-      `OPENCLAW_GATEWAY_TOKEN`, and send a Control UI chat message; confirm the
-      answer and citation render.
+- [ ] Open **Wiki**, browse a course index and a page, run the merged search,
+      and run lint.
+- [ ] Open **System**, confirm health, model doctor, backups, audit, usage, and
+      the **Approvals** page; check the pending-approval badge.
+- [ ] Click **Open ATLAS** and confirm it opens
+      `https://<host>.<tailnet>.ts.net:8443/chat/atlas` (or the loopback
+      equivalent). Paste `OPENCLAW_GATEWAY_TOKEN` in the Control UI, send a
+      message, and confirm the answer and citation render.
+- [ ] In the ATLAS chat, confirm a quiz attempt, the full result with citations
+      and mastery delta, the pinned progress widget, and a chat approval with
+      the Approvals page fallback.
 - [ ] On the host, open `http://127.0.0.1:8000` and confirm the local workflow
-      still logs in and loads sources, wiki, and quizzes.
+      still logs in and loads Sources, Wiki, System, and Settings.
 
 ### Disable
 
@@ -544,7 +554,7 @@ the study image so the entrypoint is present, and confirm the service uses
   docker compose up -d --force-recreate study
   ```
 
-The `/system` health page checks gateway reachability and the 9Router
+The merged **System** page checks gateway reachability and the 9Router
 `/api/health` endpoint. It does not prove that a model works.
 
 ### ATLAS coordinator and course tutors
@@ -572,6 +582,18 @@ prefix. Two layers keep writes and assessment reads scoped:
   `progress_get`, `mastery_get`, `review_status`) when the prefix does not match
   the calling agent. ATLAS writes only `atlas-atlas__*` (synthesis); each tutor
   writes, runs exercises, and reads assessments only in its own course.
+
+The chat-first study loop uses built-in OpenClaw tools that are enabled for
+ATLAS only: `ask_user` (structured questions and approvals), `show_widget`
+(inline and pinned mastery widget), and `progress_card` (quiz-in-progress
+status, not academic mastery). The ATLAS deny list removes `group:ui` and
+explicitly denies `browser`, `screen`, `dashboard`, `terminal`, `portal`, and
+`canvas`; it also drops the `progress_card` and `update_plan` denies so
+`progress_card` stays available. Every tutor denies `group:ui` (including
+`show_widget`), `ask_user`, and `progress_card`, and all agents keep shell,
+filesystem, web, gateway/config, memory, messaging, automation, and other host
+tools denied. `docker/openclaw.json` is read-only in the container: edit it,
+run the OpenClaw config tests, then recreate `gateway`.
 
 1. Configure a provider and tool-capable models in 9Router, then create an API
    key and set `ATLAS_ROUTER_API_KEY` in `.env`.

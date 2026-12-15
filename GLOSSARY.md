@@ -6,8 +6,9 @@ display label — is the canonical key.
 
 ## Roles and surfaces
 
-**ATLAS** — The Study Manager agent. Reads all courses, writes only cross-course
-syntheses, sees all progress, and delegates tutoring work to course tutors.
+**ATLAS** — The Study Manager agent. The single student-facing chat agent in
+the Control UI. Reads all courses, writes only cross-course syntheses, sees all
+progress and review items, and delegates tutoring work to the course tutors.
 
 **Study service** — The Python/FastAPI application in `src/atlas/`. It owns
 domain state and policy: sources, chunks, wiki index, review, quizzes, mastery,
@@ -15,16 +16,27 @@ jobs, and audit. Agents reach it through MCP, never through direct database
 access.
 
 **Study app** — The React application served by the study service at
-`http://127.0.0.1:8000`. Primary surface for ingestion, the wiki, review,
-quizzes, progress, `/system`, and `/settings`. English by default, with a
-per-account French option.
+`http://127.0.0.1:8000`. The library and operations surface: **Sources**
+(including batch import), **Wiki** (including search), the merged **System**
+page with **Approvals**, and **Settings**. Login lands on Wiki. English by
+default, with a per-account French option.
 
-**Control UI** — The OpenClaw Control UI at `http://127.0.0.1:18789`. The chat
-and agent-delegation surface. Not reimplemented inside the study app.
+**Control UI** — The OpenClaw Control UI at `http://127.0.0.1:18789`. The
+learning home and chat surface. The single student-facing ATLAS chat holds
+quizzes, progress, and approvals; tutors stay behind ATLAS as subagents. Not
+reimplemented inside the study app.
 
-**Two surfaces** — The deliberate split between the study app (domain work) and
-OpenClaw Control UI (chat). Citations move from chat into the study app; chat is
-not duplicated.
+**Study session** — The stable ATLAS chat session in the Control UI. Deep links
+from the study app open this session. Quiz, progress, and approval state lives
+in the study database, so a timeout, reload, or new session can still resume
+the work.
+
+**Two surfaces** — The deliberate split between OpenClaw Control UI (the
+learning home: ATLAS chat, quizzes, progress, approvals) and the study app (the
+library and operations surface: Sources, Wiki, System, Settings). Citations move
+from chat into the source viewer; "Open ATLAS" moves from the study app into
+chat. The two surfaces keep separate logins and are not embedded in one
+another.
 
 **Course** — One of six curriculum areas, identified by a stable code and
 localized display titles. The code is used for scopes, wiki namespaces, and
@@ -103,6 +115,13 @@ answer grade, or exam simulation, with tier `normal` or `exam-critical`. Its
 status moves through `pending`, `approved`, `rejected`, or
 `changes_requested`; the reviewer, decision, timestamp, and reason are
 recorded.
+
+**Approvals** — The human approval queue, renamed from Review and placed under
+System at `/system/approvals`. Chat is the primary path: ATLAS summarizes the
+item through `review_status`, asks **Approve**, **Reject**, or **Request
+changes** with `ask_user`, and records the decision through `review_decide`.
+The Approvals page remains the full-diff fallback. It is human approval, not
+spaced repetition.
 
 **Tiered review** — Auto-approved source pages and validated practice quizzes;
 normal review for AI-written concept and synthesis pages, plus low-confidence
@@ -188,6 +207,10 @@ folding accents, case, punctuation, and whitespace.
 **Attempt** — One student submission to a generated quiz, with per-item
 answers, scores, feedback, citations, duration, and item/concept IDs.
 
+**Student-safe quiz view** — The quiz payload ATLAS receives while asking
+questions, with each item's `answer_key` omitted. Generation and grading remain
+tutor-only; no answer key reaches the asking path before the student submits.
+
 **Rubric** — The ordered criteria attached to a short-answer item. Each
 criterion has an ID, a label, a description, and a weight used to compute the
 item score.
@@ -232,8 +255,11 @@ accumulates; it never overrides the mastery band.
 `prerequisites` frontmatter. Progress views display the edge and the
 prerequisite's own estimate, but mastery is never propagated along it.
 
-**Progress dashboard** — The `/progress` view of the concept heatmap, weak
-concepts, recent attempts, and suggested next concept, filterable by course.
+**Progress dashboard** — The interactive compact mastery overview pinned with
+`show_widget` to the ATLAS Study session dashboard: per-course mastery bars,
+weak concepts, suggested next, and Practice buttons that send a prompt to
+ATLAS. It refreshes after each graded quiz; drill-down uses `progress_get` and
+`mastery_get`. There is no `/progress` page.
 
 **Feature flag** — A code-level configuration switch for an unfinished
 capability. FSRS scheduling is prepared behind a flag but has no v1 UI. It is not

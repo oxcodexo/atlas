@@ -141,7 +141,12 @@
             "openclaw",
             "group:runtime",
             "group:fs",
-            "group:ui",
+            "browser",
+            "screen",
+            "dashboard",
+            "terminal",
+            "portal",
+            "canvas",
             "group:nodes",
             "group:automation",
             "group:messaging",
@@ -176,8 +181,6 @@
             "get_goal",
             "create_goal",
             "update_goal",
-            "progress_card",
-            "ask_user",
             "sessions",
             "sessions_list",
             "sessions_history",
@@ -186,8 +189,7 @@
             "conversations_list",
             "conversations_send",
             "conversations_turn",
-            "session_status",
-            "update_plan"
+            "session_status"
           ]
         }
       },

@@ -128,6 +128,12 @@ FORBIDDEN_TOOL_GROUPS = {
     "group:media",
     "group:memory",
 }
+# `group:ui` bundles show_widget with the other UI surfaces. ATLAS keeps only
+# show_widget, ask_user, and progress_card for the chat-first study loop; every
+# other UI tool is denied explicitly after group:ui is removed from its deny
+# list. Tutors keep the whole group and both study-loop tools denied.
+ATLAS_ALLOWED_UI_TOOLS = {"ask_user", "progress_card", "show_widget"}
+ATLAS_DENIED_UI_TOOLS = {"browser", "screen", "dashboard", "terminal", "portal", "canvas"}
 # The group denies cover shell, filesystem, browser, node, messaging, media,
 # and memory tools. These names are denied explicitly because they are either
 # outside those groups (web, gateway config) or finer-grained host surfaces.
@@ -269,6 +275,10 @@ def test_each_tutor_denies_host_tools_without_denying_mcp_prefixes(agent_id: str
 
     assert deny >= FORBIDDEN_TOOL_GROUPS | {"group:sessions", "group:agents"}
     assert deny >= FORBIDDEN_TOOL_NAMES
+    # A tutor never has the main-session UI tools: group:ui removes show_widget
+    # and the explicit denies remove the two tools that live in group:agents.
+    assert "group:ui" in deny
+    assert {"ask_user", "progress_card"} <= deny
     # `bundle-mcp` must stay available: it is the runtime tool that materializes
     # the scoped MCP servers. Denying it would remove every MCP tool.
     assert "bundle-mcp" not in deny
@@ -294,7 +304,13 @@ def test_atlas_delegates_with_session_tools_but_has_no_shell_config_or_host_tool
     # and would remove that tutor's own MCP tools, so the scope-guard hook
     # enforces the write boundary at call time instead.
     assert not {item for item in deny if item.startswith("atlas-")}
-    assert deny >= FORBIDDEN_TOOL_GROUPS
+    assert deny >= FORBIDDEN_TOOL_GROUPS - {"group:ui"}
+    assert deny >= ATLAS_DENIED_UI_TOOLS
+    assert deny.isdisjoint(ATLAS_ALLOWED_UI_TOOLS)
+    # `update_plan` is the compatibility alias for progress_card; leaving it
+    # denied would keep progress_card unavailable for ATLAS.
+    assert "update_plan" not in deny
+    assert "group:ui" not in deny
     assert deny >= FORBIDDEN_TOOL_NAMES
     # ATLAS needs the delegation tools, so the session group cannot be denied
     # wholesale; the individual non-delegation session tools stay denied.

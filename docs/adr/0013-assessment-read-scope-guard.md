@@ -1,6 +1,6 @@
 # ADR-0013: Prefix-bound assessment reads at the gateway
 
-- Status: Accepted
+- Status: Accepted; amended 2026-12-15 by ADR-0015 (ATLAS quiz and attempt read tools)
 - Date: 2026-12-12
 - Amends: ADR-0012 (scoped MCP bundles and a gateway write guard)
 

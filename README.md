@@ -1,11 +1,17 @@
 # ATLAS — local-first study system
 
-ATLAS is a single-host, local-first study stack for six CIID courses. This
-repository currently contains the **Phase 0 walking skeleton** plus the **ADA
-ingestion slice**: PostgreSQL with pgvector, the FastAPI study service, a durable
-worker, OpenClaw Gateway, 9Router, a React study shell behind a local login, a
-`/system` page with health and the model doctor, and a source list and page
-viewer fed by Docling.
+ATLAS is a single-host, local-first study stack for six CIID courses. The
+OpenClaw Control UI is the learning home: ATLAS chat holds quizzes, progress,
+and approvals in one stable "Study" session, with the six course tutors behind
+it as subagents. The React study app is the library and operations surface:
+**Sources** (including batch import), **Wiki** (including merged search), a
+merged **System** page with **Approvals**, and **Settings**. It keeps its own
+local login and a prominent "Open ATLAS" link to the Control UI.
+
+The stack includes PostgreSQL with pgvector, the FastAPI study service, a
+durable worker, OpenClaw Gateway, 9Router, a React study app behind a local
+login, health and the model doctor on System, and Docling-backed ingestion and
+source viewing.
 
 The full product specification lives in
 [`.scratch/atlas/spec.md`](.scratch/atlas/spec.md). Architecture decisions are
@@ -56,12 +62,16 @@ stored:
 cat secrets/admin_password.txt
 ```
 
-Open <http://127.0.0.1:8000>, log in as `student` with that password, then open
-**System** to see database, API, worker, gateway, and router health and to run
-the model doctor. The interface defaults to English; choose French under
-**Settings → Language**. The preference is stored with the account, applies
-without a reload, and never translates source text, citations, or document
-titles.
+Open <http://127.0.0.1:8000>, log in as `student` with that password, and land
+on **Wiki**. Use the **Open ATLAS** link to open the Control UI learning home
+(`http://127.0.0.1:18789/chat/atlas`); paste `OPENCLAW_GATEWAY_TOKEN` from
+`.env` when the Control UI asks for it. The Control UI is where quizzes,
+progress, and approvals happen. In the study app, open **System** to see
+database, API, worker, gateway, and router health, run the model doctor, and
+reach **Approvals**; **Sources** and **Wiki** manage the library. The interface
+defaults to English; choose French under **Settings → Language**. The preference
+is stored with the account, applies without a reload, and never translates
+source text, citations, or document titles.
 
 The first start builds the React bundle and runs `alembic upgrade head` in the
 one-shot `migrate` service before `study` and `worker` start. Re-running
@@ -91,10 +101,12 @@ keeps its overlay) and recreates `gateway` and `study`; the local
 `http://127.0.0.1:8000` workflow keeps working.
 
 Verify from a second tailnet device: login and the Secure session cookie, source
-viewing and citation deep links, the wiki, a quiz attempt, and a Control UI chat
-with the gateway token. Audit with `./scripts/tailscale-serve.sh status` and
-disable with `./scripts/tailscale-serve.sh disable`. The full enable, disable,
-audit, and remote verification checklist is in the
+viewing and citation deep links, the wiki, the merged System page and Approvals,
+the Open ATLAS link, and a Control UI chat with the gateway token, including a
+quiz attempt and the pinned progress widget. Audit with
+`./scripts/tailscale-serve.sh status` and disable with
+`./scripts/tailscale-serve.sh disable`. The full enable, disable, audit, and
+remote verification checklist is in the
 [operations guide](docs/operations.md#remote-access-with-tailscale).
 
 ### MCP surface
@@ -167,8 +179,15 @@ knowledge. The course map is recorded in
 Agents may read every course, but they write only their own scope: ATLAS writes
 synthesis pages (never tutor pages), and each tutor writes its course. The study
 MCP token is write-scoped, and the `atlas-scope-guard` gateway plugin blocks a
-call that borrows another agent's write prefix. Shell, filesystem, browser,
-gateway/config, web, session, and other host tools are denied for every agent.
+call that borrows another agent's write prefix.
+
+The chat-first study tools are enabled only for ATLAS: `ask_user` for
+structured questions, `show_widget` for inline and pinned widgets, and
+`progress_card` for quiz-in-progress status. Tutors keep `group:ui`, `ask_user`,
+and `progress_card` denied. ATLAS removes the `group:ui` deny to keep
+`show_widget` and explicitly denies `browser`, `screen`, `dashboard`,
+`terminal`, `portal`, and `canvas`. Shell, filesystem, gateway/config, web,
+memory, messaging, automation, and other host tools are denied for every agent.
 
 1. Configure tool-capable models in 9Router. Each agent reads
    `OPENCLAW_<ID>_MODEL` (default `atlas-reasoning`); every selected model must

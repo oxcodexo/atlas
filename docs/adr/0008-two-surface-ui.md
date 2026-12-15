@@ -1,6 +1,6 @@
 # ADR-0008: Two-surface UI — study app plus OpenClaw Control UI
 
-- Status: Accepted; amended 2026-12-06 by ADR-0010 (English default with a per-user French option)
+- Status: Accepted; amended 2026-12-06 by ADR-0010 (English default with a per-user French option) and 2026-12-15 by ADR-0015 (chat-first study loop; study app reduced to Sources, Wiki, System, Settings)
 - Date: 2026-12-05
 
 ## Context
