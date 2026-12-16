@@ -47,7 +47,6 @@ test("allows an agent to write through its own prefix", () => {
     "review_submit",
     "quiz_generate",
     "quiz_grade",
-    "quiz_progress_save",
     "sandbox_run",
   ]) {
     assert.equal(call(`atlas-ada__${tool}`, "ada"), undefined);
@@ -66,22 +65,28 @@ test("allows assessment reads through the caller's own prefix", () => {
   assert.equal(call("atlas-atlas__review_status", "atlas"), undefined);
 });
 
-test("allows only ATLAS to decide review items", () => {
-  assert.equal(call("atlas-atlas__review_decide", "atlas"), undefined);
+test("allows only ATLAS to decide review items or save quiz progress", () => {
+  for (const tool of ["review_decide", "quiz_progress_save"]) {
+    assert.equal(call(`atlas-atlas__${tool}`, "atlas"), undefined);
 
-  for (const agentId of ["ada", "euler", "turing", "codd", "shannon", "berners"]) {
-    const own = call(`atlas-${agentId}__review_decide`, agentId);
-    assert.equal(own.block, true);
-    assert.match(own.blockReason, /ATLAS-only write blocked/);
+    for (const agentId of ["ada", "euler", "turing", "codd", "shannon", "berners"]) {
+      const own = call(`atlas-${agentId}__${tool}`, agentId);
+      assert.equal(own.block, true);
+      assert.match(own.blockReason, /ATLAS-only write blocked/);
 
-    const borrowed = call("atlas-atlas__review_decide", agentId);
-    assert.equal(borrowed.block, true);
-    assert.match(borrowed.blockReason, /ATLAS-only write blocked/);
+      const borrowed = call(`atlas-atlas__${tool}`, agentId);
+      assert.equal(borrowed.block, true);
+      assert.match(borrowed.blockReason, /ATLAS-only write blocked/);
+    }
+
+    const wrongAtlasPrefix = call(`atlas-ada__${tool}`, "atlas");
+    assert.equal(wrongAtlasPrefix.block, true);
+    assert.match(wrongAtlasPrefix.blockReason, /ATLAS-only write blocked/);
+
+    const unknown = call(`atlas-atlas__${tool}`);
+    assert.equal(unknown.block, true);
+    assert.match(unknown.blockReason, /calling agent is unknown/);
   }
-
-  const unknown = call("atlas-atlas__review_decide");
-  assert.equal(unknown.block, true);
-  assert.match(unknown.blockReason, /calling agent is unknown/);
 });
 
 test("blocks every scoped write through another agent's prefix", () => {
@@ -91,7 +96,6 @@ test("blocks every scoped write through another agent's prefix", () => {
     "review_submit",
     "quiz_generate",
     "quiz_grade",
-    "quiz_progress_save",
     "sandbox_run",
   ]) {
     const result = call(`atlas-codd__${tool}`, "ada");

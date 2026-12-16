@@ -1044,14 +1044,23 @@ async def check_quiz_loop_async(
         correct = item["answer_key"]["choice_id"]
         if not item["choices"] or not item.get("rationale"):
             fail(f"{primary} generated quiz item is incomplete: {item}")
+        tutor_save = await mcp_error(
+            tutor,
+            "quiz_progress_save",
+            {"quiz_id": quiz_id, "current_item_id": item_id, "answers": []},
+        )
+        if tutor_save["code"] != "mcp.forbidden_scope":
+            fail(f"tutor quiz_progress_save was not blocked: {tutor_save}")
         ok(f"{primary} tutor generated and persisted quiz {quiz_id}")
 
     async with mcp_session(study_url, "atlas", tokens["atlas"]) as atlas:
         safe = await mcp_tool(atlas, "quiz_get", {"quiz_id": quiz_id})
         safe_item = safe["quiz"]["items"][0]
-        if safe_item["answer_key"] != {} or safe_item["starter_code"] != "":
+        if safe_item["answer_key"] != {} or safe_item["rationale"] != "":
             fail(f"ATLAS quiz_get exposed answers: {safe_item}")
-        if safe_item["rationale"] != "" or not safe_item["choices"]:
+        if "starter_code" not in safe_item:
+            fail(f"ATLAS quiz_get omitted public starter_code: {safe_item}")
+        if not safe_item["choices"]:
             fail(f"ATLAS quiz_get did not return the student-safe view: {safe_item}")
         history = await mcp_tool(atlas, "quiz_attempts", {"quiz_id": quiz_id})
         if history["items"]:
@@ -1170,8 +1179,25 @@ async def check_quiz_loop_async(
         pending = await mcp_tool(atlas, "quiz_get", {"quiz_id": gated_id})
         if pending["quiz"]["status"] != "pending_review":
             fail(f"ATLAS quiz_get hid the pending review state: {pending}")
-        if pending["quiz"]["items"][0]["answer_key"] != {}:
-            fail(f"ATLAS quiz_get exposed a pending exam-critical key: {pending}")
+        if pending["quiz"]["items"]:
+            fail(f"ATLAS quiz_get exposed pending exam-critical items: {pending}")
+        pending_review = await mcp_tool(
+            atlas,
+            "review_status",
+            {"review_item_id": review_items[0]["id"]},
+        )
+        pending_item = pending_review["items"][0]
+        pending_proposal = pending_item["proposal"]
+        if pending_proposal["answer_key"] != {} or pending_proposal["rationale"] != "":
+            fail(f"ATLAS review_status exposed a pending exam-critical key: {pending_review}")
+        if (
+            pending_item["proposed"]["answer_key"] != {}
+            or pending_item["proposed"]["rationale"] != ""
+        ):
+            fail(
+                "ATLAS review_status exposed a pending exam-critical proposed key: "
+                f"{pending_review}"
+            )
         blocked_get = await mcp_error(
             atlas,
             "quiz_progress_get",

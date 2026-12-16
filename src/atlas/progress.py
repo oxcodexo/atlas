@@ -153,34 +153,42 @@ async def record_attempt(
     course: str,
     answers: list[GradedAnswer],
     submitted_at: datetime,
-) -> list[ConceptMastery]:
-    """Apply one graded attempt to the user's concept posteriors.
+) -> tuple[list[ConceptMastery], list[list[dict[str, Any]]]]:
+    """Apply one graded attempt and return its per-answer mastery deltas.
 
     The caller owns the transaction, so the attempt and its mastery updates
-    commit or roll back together.
+    commit or roll back together. Deltas are aligned with ``answers`` and list
+    each affected concept's posterior before and after its observation.
     """
 
-    observations: dict[str, list[tuple[float, float]]] = {}
-    for answer in answers:
-        weight = _difficulty_weight(answer.difficulty)
-        for concept_id in dict.fromkeys(answer.concept_ids):
-            if not concept_id.strip():
-                continue
-            observations.setdefault(concept_id.strip(), []).append((answer.score, weight))
-    if not observations:
-        return []
+    answer_concepts = [
+        list(
+            dict.fromkeys(
+                str(concept_id).strip()
+                for concept_id in answer.concept_ids
+                if str(concept_id).strip()
+            )
+        )
+        for answer in answers
+    ]
+    observed = list(
+        dict.fromkeys(concept_id for concept_ids in answer_concepts for concept_id in concept_ids)
+    )
+    if not observed:
+        return [], [[] for _ in answers]
 
     rows = {
         row.concept_id: row
         for row in await session.scalars(
             select(ConceptMastery).where(
                 ConceptMastery.user_id == user_id,
-                ConceptMastery.concept_id.in_(observations),
+                ConceptMastery.concept_id.in_(observed),
             )
         )
     }
-    updated: list[ConceptMastery] = []
-    for concept_id, items in observations.items():
+    state: dict[str, tuple[float, float]] = {}
+    evidence_times: dict[str, datetime] = {}
+    for concept_id in observed:
         row = rows.get(concept_id)
         if row is None:
             row = ConceptMastery(
@@ -195,21 +203,45 @@ async def record_attempt(
         evidence_at = submitted_at
         if row.last_evidence_at is not None and row.last_evidence_at > evidence_at:
             evidence_at = row.last_evidence_at
-        alpha, beta = decay_estimate(
+        evidence_times[concept_id] = evidence_at
+        state[concept_id] = decay_estimate(
             row.alpha,
             row.beta,
             last_evidence_at=row.last_evidence_at,
             now=evidence_at,
         )
-        for score, weight in items:
-            alpha, beta = apply_score(alpha, beta, score=score, weight=weight)
+
+    deltas: list[list[dict[str, Any]]] = []
+    for answer, concept_ids in zip(answers, answer_concepts, strict=True):
+        weight = _difficulty_weight(answer.difficulty)
+        item_deltas: list[dict[str, Any]] = []
+        for concept_id in concept_ids:
+            alpha, beta = state[concept_id]
+            before = posterior_mastery(alpha, beta)
+            alpha, beta = apply_score(alpha, beta, score=answer.score, weight=weight)
+            after = posterior_mastery(alpha, beta)
+            state[concept_id] = (alpha, beta)
+            item_deltas.append(
+                {
+                    "concept_id": concept_id,
+                    "before": before,
+                    "after": after,
+                    "delta": after - before,
+                }
+            )
+        deltas.append(item_deltas)
+
+    updated: list[ConceptMastery] = []
+    for concept_id in observed:
+        row = rows[concept_id]
+        alpha, beta = state[concept_id]
         row.alpha = alpha
         row.beta = beta
         row.course = course
-        row.last_evidence_at = evidence_at
+        row.last_evidence_at = evidence_times[concept_id]
         updated.append(row)
     await session.flush()
-    return updated
+    return updated, deltas
 
 
 def _humanize(concept_id: str) -> str:

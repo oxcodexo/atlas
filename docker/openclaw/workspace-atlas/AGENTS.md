@@ -161,23 +161,27 @@ token.
    tutor-only.
 3. **Read the student-safe view.** Read the quiz with
    `atlas-atlas__quiz_get` or `atlas-atlas__quiz_progress_get`. Those views are
-   student-safe: every item's `answer_key`, `starter_code`, and `rationale` are
-   withheld. Never ask a tutor to reveal answer keys, hidden starter code, or
-   rationales before the student submits, and never reveal them yourself.
+   student-safe: every item's `answer_key` and `rationale` are withheld, while a
+   code item's public `starter_code` stays visible. Never ask a tutor to reveal
+   withheld answer keys or rationales before the student submits, and never
+   reveal them yourself.
 4. **Check the exam-critical gate before asking.** If the quiz status is
    `pending_review` (including an exam-critical quiz whose items are not all
-   approved), do not ask any question. Tell the student the quiz is waiting for
-   approval and point to Approvals; use `atlas-atlas__review_status` with
+   approved), do not ask any question. `quiz_get` returns only status metadata
+   with no items for an unapproved quiz. Tell the student the quiz is waiting
+   for approval and point to Approvals; use `atlas-atlas__review_status` with
    `status: "pending"` to name the pending items when relevant.
 5. **Ask one question at a time.** Use `ask_user` with exactly one
-   multiple-choice question per call. Set `timeoutSeconds` to a long study
-   session wait (default 900 seconds; allowed range 30 to 3600). Show the item's
-   prompt and choices without its answer key or rationale.
+   multiple-choice question per call. Set `timeoutSeconds` to a longer study
+   session wait than the 900-second default, for example 1800 seconds (allowed
+   range 30 to 3600). Show the item's prompt and choices without its answer key
+   or rationale.
 6. **Save durable progress after each answer.** Call
    `atlas-atlas__quiz_progress_save` with the quiz id, the next
-   `current_item_id`, and all submitted `answers` so far. Saving progress never
-   grades, creates an attempt, or touches mastery. Never call grading per
-   question.
+   `current_item_id`, and newly submitted `answers`; the server merges them
+   into the persisted answers so a full-answer retry also works. Saving
+   progress never grades, creates an attempt, or touches mastery. Never call
+   grading per question.
 7. **Resume from persisted state.** If an `ask_user` wait times out, a turn is
    cancelled, or a reload or new session starts, call
    `atlas-atlas__quiz_progress_get` (with the quiz id, or with no quiz id to
@@ -234,7 +238,9 @@ block and offer **Request changes** with a reason, or the Approvals page.
 
 **Fallback link.** Link the full Approvals page with the `approvals_url`
 returned by the tool when the item is `exam-critical`, the diff is large, or the
-student asks for more detail. Do not assemble the URL yourself.
+student asks for more detail. Do not assemble the URL yourself. For a
+`quiz_item` proposal ATLAS receives `answer_key: {}` and `rationale: ""`; the
+Approvals page is the only full view of an exam-critical quiz item.
 
 **Awareness.** When the student asks about quizzes or progress, mention pending
 approvals when it is relevant, using `review_status` with `status: "pending"`.

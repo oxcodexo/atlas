@@ -25,7 +25,6 @@ import re
 import time
 import uuid
 from dataclasses import dataclass
-from datetime import datetime
 from typing import Any, Literal, cast
 
 import httpx
@@ -39,7 +38,6 @@ from atlas.evidence import EvidenceRecord, EvidenceResolver, ResolvedEvidence
 from atlas.language import LanguageSource, UserLanguage
 from atlas.models import (
     AuditLog,
-    ConceptMastery,
     Quiz,
     QuizAttempt,
     QuizItem,
@@ -48,14 +46,7 @@ from atlas.models import (
     WikiPage,
     utcnow,
 )
-from atlas.progress import (
-    DIFFICULTY_WEIGHTS,
-    MASTERY_PRIOR_ALPHA,
-    MASTERY_PRIOR_BETA,
-    GradedAnswer,
-    apply_score,
-    decay_estimate,
-)
+from atlas.progress import GradedAnswer
 from atlas.progress import record_attempt as record_mastery_attempt
 from atlas.review import ReviewService
 from atlas.sandbox import SandboxClient, SandboxError
@@ -819,7 +810,7 @@ class QuizService:
         reveal = quiz.status != "approved" if include_answers is None else include_answers
         return await self._detail(session, quiz, include_answers=reveal)
 
-    async def _ready_items(
+    async def _require_ready_items(
         self,
         session: AsyncSession,
         quiz: Quiz,
@@ -874,7 +865,7 @@ class QuizService:
         user_id: int,
     ) -> dict[str, Any]:
         quiz = await self._quiz_or_raise(session, quiz_id)
-        await self._ready_items(session, quiz)
+        await self._require_ready_items(session, quiz)
         progress = await self._progress_or_none(session, quiz_id=quiz.id, user_id=user_id)
         return {
             "quiz": await self._detail(session, quiz, include_answers=False),
@@ -908,7 +899,7 @@ class QuizService:
             if quiz is None:
                 continue
             try:
-                await self._ready_items(session, quiz)
+                await self._require_ready_items(session, quiz)
             except QuizError:
                 continue
             entries.append(
@@ -929,7 +920,7 @@ class QuizService:
         answers: list[SubmittedAnswer],
     ) -> dict[str, Any]:
         quiz = await self._quiz_or_raise(session, quiz_id)
-        rows = await self._ready_items(session, quiz)
+        rows = await self._require_ready_items(session, quiz)
         items_by_id = {str(row.id): row for row in rows}
         if current_item_id is not None and current_item_id not in items_by_id:
             raise QuizError(
@@ -938,8 +929,23 @@ class QuizService:
                 status_code=422,
                 details={"quiz_id": str(quiz.id), "item_id": current_item_id},
             )
+        progress = await self._progress_or_none(session, quiz_id=quiz.id, user_id=user_id)
+        existing: dict[str, dict[str, Any]] = {}
+        order: list[str] = []
+        for entry in progress.answers if progress is not None else []:
+            if not isinstance(entry, dict):
+                continue
+            item_id = entry.get("item_id")
+            if not isinstance(item_id, str) or item_id not in items_by_id:
+                continue
+            if item_id not in existing:
+                order.append(item_id)
+            existing[item_id] = {
+                "item_id": item_id,
+                "choice_id": entry.get("choice_id"),
+                "value": entry.get("value"),
+            }
         seen: set[str] = set()
-        normalized: list[dict[str, Any]] = []
         for submitted in answers:
             if submitted.item_id not in items_by_id:
                 raise QuizError(
@@ -957,14 +963,14 @@ class QuizService:
                 )
             seen.add(submitted.item_id)
             self._validate_progress_answer(items_by_id[submitted.item_id], submitted)
-            normalized.append(
-                {
-                    "item_id": submitted.item_id,
-                    "choice_id": submitted.choice_id,
-                    "value": submitted.value,
-                }
-            )
-        progress = await self._progress_or_none(session, quiz_id=quiz.id, user_id=user_id)
+            if submitted.item_id not in existing:
+                order.append(submitted.item_id)
+            existing[submitted.item_id] = {
+                "item_id": submitted.item_id,
+                "choice_id": submitted.choice_id,
+                "value": submitted.value,
+            }
+        normalized = [existing[item_id] for item_id in order]
         now = utcnow()
         if progress is None:
             progress = QuizProgress(
@@ -974,7 +980,8 @@ class QuizService:
                 updated_at=now,
             )
             session.add(progress)
-        progress.current_item_id = current_item_id
+        if current_item_id is not None or progress.current_item_id is None:
+            progress.current_item_id = current_item_id
         progress.answers = json_safe(normalized)
         progress.updated_at = now
         await session.commit()
@@ -1060,7 +1067,7 @@ class QuizService:
         duration_seconds: int,
     ) -> dict[str, Any]:
         quiz = await self._quiz_or_raise(session, quiz_id)
-        rows = await self._ready_items(session, quiz)
+        rows = await self._require_ready_items(session, quiz)
         if duration_seconds < 0 or duration_seconds > QUIZ_ATTEMPT_MAX_DURATION_SECONDS:
             raise QuizError(
                 "quiz.attempt_invalid_duration",
@@ -1135,21 +1142,31 @@ class QuizService:
             pending_review_count += 1
 
         correct_count = sum(1 for answer in graded if answer["is_correct"] is True)
-        mastery_answers = [
-            answer
-            for answer in graded
-            if not (
-                isinstance(answer.get("judge"), dict)
-                and answer["judge"].get("review_status") == "pending"
+        mastery_indices: list[int] = []
+        mastery_answers: list[GradedAnswer] = []
+        for index, answer in enumerate(graded):
+            answer["mastery_delta"] = []
+            judge = answer.get("judge")
+            if isinstance(judge, dict) and judge.get("review_status") == "pending":
+                continue
+            mastery_indices.append(index)
+            mastery_answers.append(
+                GradedAnswer(
+                    score=float(answer["score"]),
+                    difficulty=answer.get("difficulty"),
+                    concept_ids=tuple(answer["concept_ids"]),
+                )
             )
-        ]
         now = utcnow()
-        await self._attach_mastery_deltas(
+        _, deltas = await record_mastery_attempt(
             session,
             user_id=user_id,
-            graded=graded,
+            course=quiz.course,
+            answers=mastery_answers,
             submitted_at=now,
         )
+        for index, item_deltas in zip(mastery_indices, deltas, strict=True):
+            graded[index]["mastery_delta"] = item_deltas
         attempt = QuizAttempt(
             id=attempt_id,
             quiz_id=quiz.id,
@@ -1177,20 +1194,6 @@ class QuizService:
             submitted_at=now,
         )
         session.add(attempt)
-        await record_mastery_attempt(
-            session,
-            user_id=user_id,
-            course=quiz.course,
-            answers=[
-                GradedAnswer(
-                    score=float(answer["score"]),
-                    difficulty=answer.get("difficulty"),
-                    concept_ids=tuple(answer["concept_ids"]),
-                )
-                for answer in mastery_answers
-            ],
-            submitted_at=now,
-        )
         session.add(
             AuditLog(
                 actor=actor,
@@ -1219,90 +1222,6 @@ class QuizService:
         )
         await session.commit()
         return self._attempt_detail(attempt)
-
-    async def _attach_mastery_deltas(
-        self,
-        session: AsyncSession,
-        *,
-        user_id: int,
-        graded: list[dict[str, Any]],
-        submitted_at: datetime,
-    ) -> None:
-        eligible = [
-            answer
-            for answer in graded
-            if not (
-                isinstance(answer.get("judge"), dict)
-                and answer["judge"].get("review_status") == "pending"
-            )
-        ]
-        concept_ids = sorted(
-            {
-                str(concept_id).strip()
-                for answer in eligible
-                for concept_id in answer.get("concept_ids") or []
-                if str(concept_id).strip()
-            }
-        )
-        stored = (
-            {
-                row.concept_id: row
-                for row in await session.scalars(
-                    select(ConceptMastery).where(
-                        ConceptMastery.user_id == user_id,
-                        ConceptMastery.concept_id.in_(concept_ids),
-                    )
-                )
-            }
-            if concept_ids
-            else {}
-        )
-        state: dict[str, tuple[float, float]] = {}
-        for concept_id in concept_ids:
-            row = stored.get(concept_id)
-            if row is None:
-                state[concept_id] = (MASTERY_PRIOR_ALPHA, MASTERY_PRIOR_BETA)
-            else:
-                evidence_at = submitted_at
-                if row.last_evidence_at is not None and row.last_evidence_at > evidence_at:
-                    evidence_at = row.last_evidence_at
-                state[concept_id] = decay_estimate(
-                    row.alpha,
-                    row.beta,
-                    last_evidence_at=row.last_evidence_at,
-                    now=evidence_at,
-                )
-        for answer in graded:
-            deltas: list[dict[str, Any]] = []
-            judge = answer.get("judge")
-            pending = isinstance(judge, dict) and judge.get("review_status") == "pending"
-            if not pending:
-                score = max(0.0, min(1.0, float(answer.get("score", 0.0))))
-                weight = DIFFICULTY_WEIGHTS.get(str(answer.get("difficulty")), 1.0)
-                for concept_id in dict.fromkeys(
-                    str(concept_id).strip()
-                    for concept_id in answer.get("concept_ids") or []
-                    if str(concept_id).strip()
-                ):
-                    alpha, beta = state.get(concept_id, (MASTERY_PRIOR_ALPHA, MASTERY_PRIOR_BETA))
-                    before = alpha / (alpha + beta)
-                    alpha, beta = apply_score(
-                        alpha,
-                        beta,
-                        score=score,
-                        weight=weight,
-                    )
-                    after = alpha / (alpha + beta)
-                    state[concept_id] = (alpha, beta)
-                    deltas.append(
-                        {
-                            "concept_id": concept_id,
-                            "before": before,
-                            "after": after,
-                            "delta": after - before,
-                        }
-                    )
-            answer["mastery_delta"] = deltas
 
     async def list_attempts(
         self,
@@ -3450,9 +3369,7 @@ class QuizService:
                     "prompt": row.prompt,
                     "choices": json_safe(row.choices or []),
                     "answer_key": json_safe(answer_key) if include_answers else {},
-                    "starter_code": (
-                        starter_code if include_answers and isinstance(starter_code, str) else ""
-                    ),
+                    "starter_code": starter_code if isinstance(starter_code, str) else "",
                     "rationale": row.rationale if include_answers else "",
                     "difficulty": row.difficulty,
                     "concept_ids": list(row.concept_ids or []),
@@ -3464,7 +3381,14 @@ class QuizService:
                 }
             )
         item["items"] = items
-        item["error_detail"] = json_safe(quiz.error) if quiz.error else None
+        error_detail = json_safe(quiz.error) if quiz.error else None
+        if error_detail is not None and not include_answers:
+            # Raw model attempts can contain rejected answer keys and rationales;
+            # only the full tutor/reviewer view may inspect them.
+            error_detail = {
+                key: value for key, value in error_detail.items() if key != "raw_attempts"
+            }
+        item["error_detail"] = error_detail
         return item
 
     @staticmethod

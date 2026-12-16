@@ -91,9 +91,18 @@ chat in React, or depend on custom Control UI plugin UI in v1.
 - Exam-critical quizzes remain `pending_review` until every item is approved.
   The chat approval flow (below) can approve them; the Approvals page remains
   the fallback.
-- Give ATLAS a student-safe quiz view that omits `answer_key` while asking.
-  Generation and grading stay tutor-only; answers must not be exposed to ATLAS
-  or the student before submission.
+- Give ATLAS a student-safe quiz view that omits `answer_key` and `rationale`
+  while asking, keeping public `starter_code` visible. For an unapproved or
+  `pending_review` quiz, `quiz_get` returns status metadata without items, and
+  ATLAS `review_status` redacts `answer_key` and `rationale` from `quiz_item`
+  proposal, proposed, and diff fields (the Approvals page remains the full
+  view). Generation and grading
+  stay tutor-only; answers must not be exposed to ATLAS or the student before
+  submission.
+- Persist durable progress through ATLAS-only `quiz_progress_save`, which
+  merges submitted answers into `quiz_progress` without grading; tutors do not
+  receive the save tool. `quiz_progress_get` is scoped to ATLAS across courses
+  and to a tutor's own course.
 
 ### Progress
 
@@ -139,8 +148,9 @@ chat in React, or depend on custom Control UI plugin UI in v1.
   `quiz_get` and a new `quiz_attempts` (quiz attempt history/detail) to ATLAS's
   own token bundle, matching `progress_get`/`mastery_get`. Tutors remain
   own-course. Add the student-safe view described above.
-- Update the scope guard: assessment read tools include `quiz_attempts`;
-  `review_decide` is a write tool restricted to ATLAS; add contract tests.
+- Update the scope guard: assessment read tools include `quiz_get`,
+  `quiz_attempts`, and `quiz_progress_get`; `review_decide` and
+  `quiz_progress_save` are write tools restricted to ATLAS; add contract tests.
 - Keep the study `atlas-sandbox` as the only code-exercise runner. Do not use
   OpenClaw's agent sandbox for grading: it sandboxes the agent's own
   shell/file tools, is currently off and denied here, and would require putting
@@ -172,8 +182,9 @@ chat in React, or depend on custom Control UI plugin UI in v1.
   quiz view is required before shipping the quiz loop.
 - The current 32k context / 4k output budget may be tight for full per-item
   reviews; raise the ATLAS model limits or summarize per item.
-- `ask_user` defaults to a 15-minute wait; set a longer timeout and rely on the
-  persisted quiz to resume after a timeout or cancelled run.
+- `ask_user` defaults to a 15-minute (900-second) wait; set a longer timeout
+  (for example 1800 seconds, within 30–3600) and rely on the persisted quiz to
+  resume after a timeout or cancelled run.
 - `show_widget` HTML is model-generated; use a fixed template and keep a
   markdown fallback. The pinned dashboard is a snapshot refreshed after each
   quiz.

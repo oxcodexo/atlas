@@ -590,9 +590,10 @@ prefix. Two layers keep writes and assessment reads scoped:
   prefix does not match the calling agent. ATLAS writes only `atlas-atlas__*`
   (syntheses and durable quiz progress through `quiz_progress_save`); each
   tutor writes, runs exercises, and reads assessments only in its own course.
-  `review_decide` is stricter: it is ATLAS-only, so the guard blocks it for a
-  tutor even through that tutor's own prefix, and an unknown agent fails
-  closed.
+  `review_decide` and `quiz_progress_save` are stricter: they are ATLAS-only,
+  so the guard blocks them for a tutor even through that tutor's own prefix,
+  and an unknown agent fails closed. Quiz generation and grading stay
+  tutor-only; the tutor does not receive `quiz_progress_save`.
 
 The chat-first UI tools are enabled for ATLAS only: `ask_user` (structured
 questions and approvals), `show_widget` (inline and pinned mastery widget), and
@@ -687,18 +688,22 @@ generating.
 Generation is a `sessions_spawn` delegation to the matching tutor with
 `mode: quiz`. The tutor calls `quiz_generate`, which persists the whole quiz
 before the first question is asked. ATLAS reads the quiz through the
-student-safe view (`quiz_get` or `quiz_progress_get`): each item's `answer_key`,
-`starter_code`, and `rationale` are withheld until after submission. A tutor
+student-safe view (`quiz_get` or `quiz_progress_get`): each item's `answer_key`
+and `rationale` are withheld while public `starter_code` stays visible. A tutor
 reads full detail only for its own course; cross-course tutor reads return
 `mcp.forbidden_scope`.
 
 ATLAS asks exactly one multiple-choice question at a time with `ask_user` and
-sets `timeoutSeconds` to a long study-session wait (the OpenClaw default is
-900 seconds; the accepted range is 30–3600). After every submitted answer it
-calls `quiz_progress_save` with the quiz id, the next `current_item_id`, and all
-submitted answers so far. The durable state is stored in `quiz_progress`
-(`started_at`, `updated_at`, current item, answers). Saving progress validates
-the answers but never grades, creates a `QuizAttempt`, or updates mastery. If
+sets `timeoutSeconds` longer than the OpenClaw default of 900 seconds, for
+example 1800 (the accepted range is 30–3600). After every submitted answer it
+calls `quiz_progress_save` with the quiz id, the next `current_item_id`, and
+new submitted answers; the server merges them into the persisted answers so a
+full-answer retry and an incremental save both stay durable. The durable state
+is stored in `quiz_progress` (`started_at`, `updated_at`, current item,
+answers). `quiz_progress_save` is ATLAS-only and is not granted to tutors;
+`quiz_progress_get` remains readable by a tutor for its own course. Saving
+progress validates the answers but never grades, creates a `QuizAttempt`, or
+updates mastery. If
 the `ask_user` wait times out, a turn is cancelled, the page reloads, or a new
 session starts, ATLAS calls `quiz_progress_get` (one quiz, or the in-progress
 list) and resumes the same quiz from the saved `current_item_id` and answers
@@ -720,11 +725,15 @@ history and detail are bound to the caller's prefix by the scope guard, and the
 MCP token enforces own-course access for tutors.
 
 Exam-critical quizzes remain `pending_review` until every item is approved.
-ATLAS checks the status before asking anything: a `pending_review` quiz is not
-asked, and `quiz_progress_get` / `quiz_progress_save` (and `quiz_grade`) return
-`mcp.conflict` with `details.status: "pending_review"`. ATLAS tells the student
-the quiz is waiting for approval and points to Approvals, where the chat
-`review_decide` flow or the full Approvals page can approve every item.
+ATLAS checks the status before asking anything: `quiz_get` returns only status
+metadata with no items for an unapproved quiz, and `quiz_progress_get` /
+`quiz_progress_save` (and `quiz_grade`) return `mcp.conflict` with
+`details.status: "pending_review"`. ATLAS tells the student the quiz is waiting
+for approval and points to Approvals, where the chat `review_decide` flow or
+the full Approvals page can approve every item. For `quiz_item` review items
+ATLAS receives `answer_key` and `rationale` redacted in `proposal`, `proposed`,
+and `diff`; the Approvals page is the only full view of an exam-critical quiz
+item.
 
 ### ATLAS delegation smoke tests and audits
 
@@ -737,8 +746,8 @@ make smoke-atlas
 
 It uploads or reuses one course fixture per tutor, then exercises the scoped MCP
 quiz contract before asking one question per course through ATLAS: tutor
-generation, ATLAS student-safe view (`answer_key`, `starter_code`, and
-`rationale` withheld), durable progress save and resume in a new session
+generation, ATLAS student-safe view (`answer_key` and `rationale` withheld,
+public `starter_code` kept), durable progress save and resume in a new session
 without grading, one final grading with mastery deltas, attempt history and
 detail, the exam-critical review gate, and cross-scope isolation. Pass
 `--skip-quiz` to skip those MCP quiz checks. It checks each cited answer and

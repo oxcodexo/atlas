@@ -1,6 +1,6 @@
 # ADR-0005: Per-scope MCP token isolation
 
-- Status: Accepted; amended 2026-12-11 by ADR-0012 (gateway bundle merge and write guard)
+- Status: Accepted; amended 2026-12-11 by ADR-0012 (gateway bundle merge and write guard) and 2026-12-15 by ADR-0015 (ATLAS-only durable quiz progress write)
 - Date: 2026-12-05
 
 ## Context
@@ -20,8 +20,10 @@ seven scopes: `atlas`, `ada`, `euler`, `turing`, `codd`, `shannon`, and `berners
 - The server derives the allowed course from the token; the model never supplies
   or claims a scope.
 - Reads are broadly allowed so tutors can consult other courses.
-- Writes are limited: ATLAS may write cross-course `syntheses/`; a tutor may
-  write only its own course.
+- Writes are limited: ATLAS may write cross-course `syntheses/` and durable
+  quiz progress state through ATLAS-only `quiz_progress_save` (not wiki
+  content); a tutor may write only its own course and cannot save quiz
+  progress.
 - Every tool has an explicit read/write scope in the MCP contract. Forbidden
   writes return a stable structured error.
 - Each agent is configured with only its own MCP server prefix. OpenClaw merges

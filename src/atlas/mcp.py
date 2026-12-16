@@ -66,7 +66,7 @@ from atlas.retrieval import (
     wiki_payload,
     wiki_signals,
 )
-from atlas.review import ReviewService
+from atlas.review import ReviewService, _diff_lines
 from atlas.sandbox import SandboxClient, SandboxError, SandboxStatus
 from atlas.scopes import COURSE_CODES, MCP_SCOPES, Course, SourceKind
 from atlas.search import reciprocal_rank_fusion
@@ -1046,9 +1046,10 @@ TOOL_DEFINITIONS = [
         title="Read a course quiz",
         description=(
             "Read one quiz and its items. ATLAS can read any course through the "
-            "student-safe view, which withholds every answer key, starter code, "
-            "and rationale. A tutor can read its own course with full detail; "
-            "cross-course tutor reads return mcp.forbidden_scope."
+            "student-safe view, which withholds every answer_key and rationale "
+            "while keeping public starter_code; unapproved quizzes return status "
+            "metadata without items. A tutor can read its own course with full "
+            "detail; cross-course tutor reads return mcp.forbidden_scope."
         ),
         input_schema=QuizGetInput.model_json_schema(),
         output_schema=QuizGetOutput.model_json_schema(),
@@ -1098,9 +1099,9 @@ TOOL_DEFINITIONS = [
         title="Save in-progress quiz state",
         description=(
             "Save durable in-progress quiz state: the current item and submitted "
-            "answers so far. ATLAS can save any course and a tutor can save only "
-            "its own course. Validation never grades, records an attempt, or "
-            "touches mastery; pending-review and unready quizzes are blocked."
+            "answers so far. ATLAS-only and scoped across every course. Saving "
+            "merges answers without grading, recording an attempt, or touching "
+            "mastery; pending-review and unready quizzes are blocked."
         ),
         input_schema=QuizProgressSaveInput.model_json_schema(),
         output_schema=QuizProgressSaveOutput.model_json_schema(),
@@ -1391,6 +1392,22 @@ def _read_course_scope(scope: str, course: Course | None, *, action: str) -> Cou
     if scope == "atlas":
         return course
     return _require_tutor_course(scope, course, action=action)
+
+
+def _course_mismatch_error(
+    message: str,
+    *,
+    msg: str,
+    **details: Any,
+) -> MCPToolError:
+    return MCPToolError(
+        "mcp.validation_error",
+        message,
+        details={
+            "errors": [{"loc": ["course"], "msg": msg, "type": "value_error"}],
+            **details,
+        },
+    )
 
 
 def _require_page_write(scope: str, page: WikiPageRecord, *, action: str) -> None:
@@ -2503,9 +2520,9 @@ class MCPTools:
         self,
         detail: dict[str, Any],
         *,
-        include_approvals_url: bool,
+        scope: str,
     ) -> ReviewItemDetail:
-        if include_approvals_url:
+        if scope == "atlas":
             detail = {
                 **detail,
                 # The Approvals page stays the full-diff fallback for chat, so
@@ -2513,6 +2530,34 @@ class MCPTools:
                 # public base URL.
                 "approvals_url": f"{self.settings.public_base_url.rstrip('/')}/system/approvals",
             }
+            if detail.get("kind") == "quiz_item":
+                # Quiz item answer keys stay out of the ATLAS token path even
+                # when the proposal is mirrored in `proposed` or rendered into
+                # the diff; the human Approvals page shows the full item.
+                def redact(fields: dict[str, Any]) -> dict[str, Any]:
+                    redacted = dict(fields)
+                    if "answer_key" in redacted:
+                        redacted["answer_key"] = {}
+                    if "rationale" in redacted:
+                        redacted["rationale"] = ""
+                    return redacted
+
+                proposal = detail.get("proposal")
+                detail = {
+                    **detail,
+                    "proposal": redact(proposal if isinstance(proposal, dict) else {}),
+                }
+                proposed = detail.get("proposed")
+                if isinstance(proposed, dict):
+                    redacted_proposed = redact(proposed)
+                    detail = {
+                        **detail,
+                        "proposed": redacted_proposed,
+                        "diff": _diff_lines(
+                            "",
+                            json.dumps(redacted_proposed, ensure_ascii=False, indent=2),
+                        ),
+                    }
         return ReviewItemDetail.model_validate(detail)
 
     async def _review_status(self, arguments: ReviewStatusInput, scope: str) -> ReviewStatusOutput:
@@ -2525,7 +2570,7 @@ class MCPTools:
                     items=[
                         self._review_item_output(
                             item,
-                            include_approvals_url=scope == "atlas",
+                            scope=scope,
                         )
                     ]
                 )
@@ -2560,7 +2605,7 @@ class MCPTools:
                 items.append(
                     self._review_item_output(
                         detail,
-                        include_approvals_url=scope == "atlas",
+                        scope=scope,
                     )
                 )
             return ReviewStatusOutput(items=items)
@@ -2618,7 +2663,7 @@ class MCPTools:
         return ReviewDecideOutput(
             actor=scope,
             decision=arguments.decision,
-            review_item=self._review_item_output(updated, include_approvals_url=True),
+            review_item=self._review_item_output(updated, scope=scope),
             commit=commit,
         )
 
@@ -2719,15 +2764,7 @@ class MCPTools:
         )
 
     async def _quiz_get(self, arguments: QuizGetInput, scope: str) -> QuizGetOutput:
-        if scope == "atlas":
-            async with self.app.state.db.session() as session:
-                detail = await self._quizzes().get_quiz(
-                    session,
-                    arguments.quiz_id,
-                    include_answers=False,
-                )
-            return QuizGetOutput(quiz=QuizDetail.model_validate(detail))
-        if scope not in COURSE_CODES:
+        if scope != "atlas" and scope not in COURSE_CODES:
             raise _forbidden_scope(
                 scope,
                 "This tool is available only to ATLAS or a course tutor.",
@@ -2739,12 +2776,18 @@ class MCPTools:
                 arguments.quiz_id,
                 scope=scope,
                 action="quiz_get",
+                allow_atlas=True,
             )
             detail = await self._quizzes().get_quiz(
                 session,
                 quiz.id,
-                include_answers=True,
+                include_answers=scope != "atlas",
             )
+            if scope == "atlas" and detail["status"] != "approved":
+                # ATLAS cannot ask unapproved or exam-critical pending-review
+                # questions; it only needs the status and title to point the
+                # student to Approvals.
+                detail["items"] = []
         return QuizGetOutput(quiz=QuizDetail.model_validate(detail))
 
     async def _quiz_attempts(
@@ -2771,20 +2814,11 @@ class MCPTools:
                         attempt_id=str(arguments.attempt_id),
                     )
                 if course is not None and attempt["course"] != course:
-                    raise MCPToolError(
-                        "mcp.validation_error",
+                    raise _course_mismatch_error(
                         "course does not match the attempt.",
-                        details={
-                            "errors": [
-                                {
-                                    "loc": ["course"],
-                                    "msg": "must match the attempt course",
-                                    "type": "value_error",
-                                }
-                            ],
-                            "attempt_id": str(arguments.attempt_id),
-                            "course": attempt["course"],
-                        },
+                        msg="must match the attempt course",
+                        attempt_id=str(arguments.attempt_id),
+                        course=attempt["course"],
                     )
                 return QuizAttemptsOutput(attempt=QuizAttemptDetail.model_validate(attempt))
             history = await quizzes.list_attempt_history(
@@ -2816,20 +2850,11 @@ class MCPTools:
                     allow_atlas=True,
                 )
                 if course is not None and quiz.course != course:
-                    raise MCPToolError(
-                        "mcp.validation_error",
+                    raise _course_mismatch_error(
                         "course does not match the quiz.",
-                        details={
-                            "errors": [
-                                {
-                                    "loc": ["course"],
-                                    "msg": "must match the quiz course",
-                                    "type": "value_error",
-                                }
-                            ],
-                            "quiz_id": str(quiz.id),
-                            "course": quiz.course,
-                        },
+                        msg="must match the quiz course",
+                        quiz_id=str(quiz.id),
+                        course=quiz.course,
                     )
                 payload = await quizzes.get_progress(
                     session,
@@ -2864,10 +2889,10 @@ class MCPTools:
         arguments: QuizProgressSaveInput,
         scope: str,
     ) -> QuizProgressSaveOutput:
-        if scope != "atlas" and scope not in COURSE_CODES:
+        if scope != "atlas":
             raise _forbidden_scope(
                 scope,
-                "This tool is available only to ATLAS or a course tutor.",
+                "This tool is available only to ATLAS.",
                 action="quiz_progress_save",
             )
         async with self.app.state.db.session() as session:

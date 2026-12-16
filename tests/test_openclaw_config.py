@@ -99,7 +99,6 @@ TUTOR_WRITE_TOOLS = {
     "review_status",
     "quiz_generate",
     "quiz_grade",
-    "quiz_progress_save",
     "sandbox_run",
 }
 ATLAS_WRITE_TOOLS = {
@@ -119,7 +118,7 @@ MCP_WRITE_TOOLS = {
     "quiz_progress_save",
     "sandbox_run",
 }
-ATLAS_ONLY_WRITE_TOOLS = {"review_decide"}
+ATLAS_ONLY_WRITE_TOOLS = {"review_decide", "quiz_progress_save"}
 ASSESSMENT_READ_TOOLS = {
     "quiz_get",
     "quiz_attempts",
@@ -463,7 +462,8 @@ def test_scope_guard_blocks_cross_scope_mcp_writes_and_assessment_reads() -> Non
     assert "ctx.agentId" in source
     assert "block: true" in source
     assert "scope === agentId" in source
-    # A review decision is ATLAS-only even through the caller's own prefix.
+    # Approval decisions and durable quiz progress are ATLAS-only even through
+    # the caller's own prefix.
     assert "ATLAS_ONLY_WRITE_TOOLS.has(tool)" in source
 
     for tool in MCP_WRITE_TOOLS | ASSESSMENT_READ_TOOLS:
@@ -549,16 +549,15 @@ def test_each_tutor_workspace_states_the_course_contract(agent_id: str) -> None:
         "quiz_get",
         "quiz_attempts",
         "quiz_progress_get",
-        "quiz_progress_save",
         "quiz_generate",
         "quiz_grade",
     ):
         assert f"atlas-{agent_id}__{tool}" in folded
+    assert f"atlas-{agent_id}__quiz_progress_save" not in folded
     for token in (
         "answer_key",
         "rationale",
         "pending_review",
-        "quiz_progress_save",
         "quiz_progress_get",
         "quiz_attempts",
     ):
@@ -621,7 +620,7 @@ def test_atlas_workspace_states_the_multiple_choice_quiz_contract() -> None:
     assert "one question at a time" in flat
     assert "ask_user" in folded
     assert "timeoutseconds" in folded
-    assert "900" in folded and "3600" in folded
+    assert "900" in folded and "1800" in folded and "3600" in folded
     assert "current_item_id" in folded
     assert "saving progress never" in flat
     assert "resume" in folded

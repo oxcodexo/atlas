@@ -1,6 +1,6 @@
 # ADR-0012: Scoped MCP bundles and a gateway write guard
 
-- Status: Accepted; amended 2026-12-12 by ADR-0013 (assessment reads are prefix-bound) and 2026-12-15 by ADR-0015 (ATLAS-only review_decide write)
+- Status: Accepted; amended 2026-12-12 by ADR-0013 (assessment reads are prefix-bound) and 2026-12-15 by ADR-0015 (ATLAS-only review_decide and quiz_progress_save writes)
 - Date: 2026-12-11
 - Amends: ADR-0005 (per-scope MCP token isolation)
 
@@ -44,8 +44,10 @@ Use workspace-scoped MCP bundles plus a `before_tool_call` gateway hook:
 - `atlas-scope-guard` (`docker/openclaw/plugin-scope-guard`) registers a
   `before_tool_call` hook. It parses `atlas-<scope>__<tool>`, allows reads, and
   allows `wiki_apply`, `wiki_propose`, and `review_submit` only when `<scope>`
-  equals the caller's `ctx.agentId`. The hook fails closed when the agent id is
-  missing and returns a clear `blockReason` otherwise.
+  equals the caller's `ctx.agentId`. Assessment reads are similarly prefix-bound
+  (ADR-0013); `review_decide` and `quiz_progress_save` are ATLAS-only writes
+  (ADR-0015). The hook fails closed when the agent id is missing and returns a
+  clear `blockReason` otherwise.
 - The study token scope remains the second enforcement layer: even if the hook
   were bypassed or removed, a token cannot write another course.
 - `openclaw` (gateway/config) is explicitly denied for every agent alongside

@@ -22,10 +22,11 @@ const WRITE_TOOLS = new Set([
   "quiz_progress_save",
   "sandbox_run",
 ]);
-// A review decision is the human approval of a proposal, so only ATLAS may
-// make it. The study service also rejects a non-ATLAS token; this rule stops a
-// tutor from borrowing the ATLAS prefix at the gateway first.
-const ATLAS_ONLY_WRITE_TOOLS = new Set(["review_decide"]);
+// A review decision is the human approval of a proposal and durable quiz
+// progress is ATLAS-orchestrated state, so only ATLAS may write them. The study
+// service also rejects a non-ATLAS token; this rule stops a tutor from
+// borrowing the ATLAS prefix (or its own) at the gateway first.
+const ATLAS_ONLY_WRITE_TOOLS = new Set(["review_decide", "quiz_progress_save"]);
 const ASSESSMENT_READ_TOOLS = new Set([
   "quiz_get",
   "quiz_attempts",

@@ -66,7 +66,7 @@ async def test_code_quiz_generation_uses_registered_exercises_without_a_model_ca
     assert detail.status_code == 200, detail.text
     saved = detail.json()["quiz"]
     assert saved["items"][0]["answer_key"] == {}
-    assert saved["items"][0]["starter_code"] == ""
+    assert saved["items"][0]["starter_code"] == first["starter_code"]
     assert saved["items"][0]["rationale"] == ""
     assert saved["items"][0]["citations"] == []
 

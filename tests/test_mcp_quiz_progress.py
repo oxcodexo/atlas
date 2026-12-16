@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import uuid
 from typing import Any, cast
 
@@ -442,22 +443,65 @@ async def test_exam_critical_quiz_is_blocked_until_every_item_is_approved(
             "status": "pending_review",
         }
 
-    review = ReviewService(settings, app.state.wiki)
-    async with database.session() as db:
-        decided = await review.decide(
-            db,
-            actor="student",
-            item_id=uuid.UUID(review_item["id"]),
-            decision="approved",
-            reason="Evidence checked by the student.",
+        tutor_review = await call_tool(
+            session,
+            "review_status",
+            {"review_item_id": review_item["id"]},
         )
-    assert decided["status"] == "approved"
-    assert decided["decided_by"] == "student"
+        assert tutor_review["items"][0]["proposal"]["answer_key"] == {"choice_id": "A"}
+
+    atlas_token = await issue_token(database, "atlas")
+    async with mcp_session(app, "atlas", atlas_token) as atlas:
+        pending = await call_tool(atlas, "quiz_get", {"quiz_id": quiz_id})
+        assert pending["quiz"]["status"] == "pending_review"
+        assert pending["quiz"]["items"] == []
+
+        pending_review = await call_tool(
+            atlas,
+            "review_status",
+            {"review_item_id": review_item["id"]},
+        )
+        pending_item = pending_review["items"][0]
+        proposal = pending_item["proposal"]
+        assert proposal["prompt"]
+        assert proposal["choices"]
+        assert proposal["answer_key"] == {}
+        assert proposal["rationale"] == ""
+        assert pending_item["proposed"]["answer_key"] == {}
+        assert pending_item["proposed"]["rationale"] == ""
+        serialized = json.dumps(pending_item)
+        assert '"answer_key": {"choice_id": "A"}' not in serialized
+        assert "The cited source describes the concept." not in serialized
+        assert pending_item["approvals_url"].endswith("/system/approvals")
+
+        listed = await call_tool(atlas, "review_status", {"kind": "quiz_item"})
+        listed_item = next(item for item in listed["items"] if item["id"] == review_item["id"])
+        assert listed_item["proposal"]["answer_key"] == {}
+        assert listed_item["proposal"]["rationale"] == ""
+        assert listed_item["proposed"]["answer_key"] == {}
+        assert listed_item["proposed"]["rationale"] == ""
+
+        decided = await call_tool(
+            atlas,
+            "review_decide",
+            {
+                "review_item_id": review_item["id"],
+                "decision": "approved",
+                "reason": "Evidence checked by the student.",
+            },
+        )
+        assert decided["review_item"]["status"] == "approved"
+        assert decided["review_item"]["decided_by"] == "atlas"
+        assert decided["review_item"]["proposal"]["answer_key"] == {}
+        assert decided["review_item"]["proposal"]["rationale"] == ""
+        assert decided["review_item"]["proposed"]["answer_key"] == {}
+        assert decided["review_item"]["proposed"]["rationale"] == ""
 
     async with mcp_session(app, "ada", token) as session:
         approved = await call_tool(session, "quiz_get", {"quiz_id": quiz_id})
         assert approved["quiz"]["status"] == "approved"
         assert approved["quiz"]["items"][0]["status"] == "approved"
+        assert approved["quiz"]["items"][0]["answer_key"] == {"choice_id": "A"}
 
         graded = await call_tool(
             session,
@@ -683,19 +727,37 @@ async def test_progress_saves_resume_without_grading_and_grades_once_with_review
         listed = await call_tool(ada, "quiz_progress_get", {})
         assert [entry["quiz"]["id"] for entry in listed["in_progress"]] == [quiz_id]
         assert listed["in_progress"][0]["quiz"]["items"][0]["starter_code"] == ""
-
-        saved_again = await call_tool(
-            ada,
+        tutor_save = await ada.call_tool(
             "quiz_progress_save",
             {
                 "quiz_id": quiz_id,
                 "current_item_id": items[1]["id"],
-                "answers": [{"item_id": items[0]["id"], "choice_id": "A"}],
+                "answers": [],
+            },
+        )
+        assert error_payload(tutor_save)["code"] == "mcp.forbidden_scope"
+
+    async with mcp_session(app, "atlas", atlas_token) as atlas:
+        saved_again = await call_tool(
+            atlas,
+            "quiz_progress_save",
+            {
+                "quiz_id": quiz_id,
+                "current_item_id": items[1]["id"],
+                "answers": [{"item_id": items[1]["id"], "choice_id": "B"}],
             },
         )
         assert saved_again["progress"]["current_item_id"] == items[1]["id"]
+        assert [entry["item_id"] for entry in saved_again["progress"]["answers"]] == [
+            items[0]["id"],
+            items[1]["id"],
+        ]
+        assert [entry["choice_id"] for entry in saved_again["progress"]["answers"]] == [
+            "A",
+            "B",
+        ]
 
-        invalid = await ada.call_tool(
+        invalid = await atlas.call_tool(
             "quiz_progress_save",
             {
                 "quiz_id": quiz_id,
@@ -706,7 +768,7 @@ async def test_progress_saves_resume_without_grading_and_grades_once_with_review
         invalid_error = error_payload(invalid)
         assert invalid_error["code"] == "mcp.validation_error"
         assert invalid_error["details"]["choice_id"] == "Z"
-        unchanged = await call_tool(ada, "quiz_progress_get", {"quiz_id": quiz_id})
+        unchanged = await call_tool(atlas, "quiz_progress_get", {"quiz_id": quiz_id})
         assert unchanged["progress"]["current_item_id"] == items[1]["id"]
         assert unchanged["progress"]["answers"] == saved_again["progress"]["answers"]
 
@@ -835,7 +897,7 @@ async def test_exam_critical_progress_is_blocked_until_every_item_is_approved(
         assert listing["in_progress"] == []
         safe_quiz = await call_tool(atlas, "quiz_get", {"quiz_id": quiz_id})
         assert safe_quiz["quiz"]["status"] == "pending_review"
-        assert safe_quiz["quiz"]["items"][0]["answer_key"] == {}
+        assert safe_quiz["quiz"]["items"] == []
 
     async with mcp_session(app, "ada", ada_token) as ada:
         own_blocked = await ada.call_tool(
@@ -846,7 +908,7 @@ async def test_exam_critical_progress_is_blocked_until_every_item_is_approved(
                 "answers": [],
             },
         )
-        assert error_payload(own_blocked)["code"] == "mcp.conflict"
+        assert error_payload(own_blocked)["code"] == "mcp.forbidden_scope"
 
     review = ReviewService(settings, app.state.wiki)
     async with database.session() as db:
@@ -935,8 +997,7 @@ async def test_quiz_attempts_and_progress_are_isolated_by_scope(
                 },
             )
         )["attempt"]
-        await call_tool(
-            ada,
+        forbidden_save = await ada.call_tool(
             "quiz_progress_save",
             {
                 "quiz_id": ada_quiz["id"],
@@ -944,6 +1005,7 @@ async def test_quiz_attempts_and_progress_are_isolated_by_scope(
                 "answers": [{"item_id": ada_item["id"], "choice_id": "A"}],
             },
         )
+        assert error_payload(forbidden_save)["code"] == "mcp.forbidden_scope"
 
     async with mcp_session(app, "euler", euler_token) as euler:
         euler_generated = await generate_quiz(euler, concepts=["euler.concept.graphs"])
@@ -960,8 +1022,28 @@ async def test_quiz_attempts_and_progress_are_isolated_by_scope(
                 },
             )
         )["attempt"]
+        forbidden_save = await euler.call_tool(
+            "quiz_progress_save",
+            {
+                "quiz_id": euler_quiz["id"],
+                "current_item_id": euler_item["id"],
+                "answers": [{"item_id": euler_item["id"], "choice_id": "A"}],
+            },
+        )
+        assert error_payload(forbidden_save)["code"] == "mcp.forbidden_scope"
+
+    async with mcp_session(app, "atlas", atlas_token) as atlas:
         await call_tool(
-            euler,
+            atlas,
+            "quiz_progress_save",
+            {
+                "quiz_id": ada_quiz["id"],
+                "current_item_id": ada_item["id"],
+                "answers": [{"item_id": ada_item["id"], "choice_id": "A"}],
+            },
+        )
+        await call_tool(
+            atlas,
             "quiz_progress_save",
             {
                 "quiz_id": euler_quiz["id"],
@@ -1101,8 +1183,9 @@ async def test_attempt_history_and_detail_survive_quiz_deletion(
                 },
             )
         )["attempt"]
+    async with mcp_session(app, "atlas", atlas_token) as atlas:
         await call_tool(
-            ada,
+            atlas,
             "quiz_progress_save",
             {
                 "quiz_id": quiz["id"],
@@ -1151,3 +1234,42 @@ async def test_attempt_history_and_detail_survive_quiz_deletion(
         own = await call_tool(ada, "quiz_attempts", {"attempt_id": attempt["id"]})
         assert own["attempt"]["quiz_id"] is None
         assert own["attempt"]["course"] == "ada"
+
+
+async def test_atlas_failed_quiz_view_strips_raw_model_attempts(
+    app: Any,
+    database: Database,
+    fake_upstream: Any,
+) -> None:
+    concept_id = "ada.concept.recursion"
+    await publish_source(app, database)
+    fake_upstream.quiz_mode = "bad_answer_key"
+    ada_token = await issue_token(database, "ada")
+    atlas_token = await issue_token(database, "atlas")
+
+    async with mcp_session(app, "ada", ada_token) as ada:
+        failed = await ada.call_tool(
+            "quiz_generate",
+            {
+                "concept_ids": [concept_id],
+                "mode": "multiple_choice",
+                "count": 1,
+                "difficulty": "medium",
+            },
+        )
+        failed_error = error_payload(failed)
+        assert failed_error["code"] == "mcp.validation_error"
+        quiz_id = failed_error["details"]["quiz_id"]
+        tutor_detail = await call_tool(ada, "quiz_get", {"quiz_id": quiz_id})
+        assert tutor_detail["quiz"]["status"] == "failed"
+        assert len(tutor_detail["quiz"]["error_detail"]["raw_attempts"]) == 3
+
+    async with mcp_session(app, "atlas", atlas_token) as atlas:
+        safe = await call_tool(atlas, "quiz_get", {"quiz_id": quiz_id})
+        detail = safe["quiz"]
+        assert detail["status"] == "failed"
+        assert detail["items"] == []
+        assert detail["error_detail"]["code"] == "quiz.validation_failed"
+        assert detail["error_detail"]["attempts"] == 3
+        assert detail["error_detail"]["validation_errors"]
+        assert "raw_attempts" not in detail["error_detail"]

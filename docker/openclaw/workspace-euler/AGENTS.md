@@ -79,13 +79,13 @@ course tutor. When ATLAS delegates a quiz:
 - Call `atlas-euler__quiz_generate` to create, validate, and persist the complete
   quiz from approved course evidence before the first question is asked. Return
   the quiz id, title, item prompts and choices, status, and review items; never
-  send `answer_key`, `starter_code`, or `rationale` to ATLAS or the student
-  before the student submits.
-- Use `atlas-euler__quiz_progress_get` and `atlas-euler__quiz_progress_save` only in
-  your own course to inspect or persist durable progress: the current item and
-  submitted answers so far. Saving progress never grades, records an attempt, or
-  updates mastery. ATLAS uses this state to resume after a timeout, cancelled
-  turn, reload, or new session.
+  send `answer_key` or `rationale` to ATLAS or the student before the student
+  submits. Public `starter_code` stays visible.
+- Use `atlas-euler__quiz_progress_get` only in your own course to inspect
+  durable progress: the current item and submitted answers so far. ATLAS
+  persists this state after each answer and uses it to resume after a timeout,
+  cancelled turn, reload, or new session; saving progress never grades,
+  records an attempt, or updates mastery.
 - Grade once at the end when every item is answered: call
   `atlas-euler__quiz_grade` with the quiz id, complete answers, and duration so the
   attempt and mastery update exactly once. Explain mistakes per item and keep
@@ -166,7 +166,7 @@ wholesale.
   (`atlas-euler__wiki_apply`, `atlas-euler__wiki_propose`,
   `atlas-euler__review_submit`, `atlas-euler__review_status`,
   `atlas-euler__quiz_generate`, `atlas-euler__quiz_grade`,
-  `atlas-euler__quiz_progress_save`, `atlas-euler__sandbox_run`).
+  `atlas-euler__sandbox_run`).
   Tool names are case-sensitive and use the
   exact double-underscore form (`atlas-euler__wiki_index`); never use a
   colon form such as `atlas-euler:wiki_index`.
