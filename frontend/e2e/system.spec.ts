@@ -103,7 +103,25 @@ test("Tailscale-style HTTPS origin renders the pinned Control UI port", async ({
     "href",
     "https://atlas-node.tailnet.ts.net:8443/chat/atlas",
   );
+
+  await page.goto("https://atlas-node.tailnet.ts.net/system");
+  await expect(page.getByTestId("system-open-atlas")).toHaveAttribute(
+    "href",
+    "https://atlas-node.tailnet.ts.net:8443/chat/atlas",
+  );
+  await expect(page.getByTestId("system-open-router")).toHaveCount(0);
   await context.close();
+});
+
+test("anonymous old dashboard URL lands on Wiki after sign-in", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await expect(page).toHaveURL(/\/login$/);
+  await page.getByLabel("Username").fill("student");
+  await page.getByLabel("Password").fill(password);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page).toHaveURL("http://127.0.0.1:8010/wiki");
 });
 
 test("System merges operations, links Approvals, and shows the server pending count", async ({
@@ -171,8 +189,4 @@ test("old review redirects and the old dashboard URL points to ATLAS chat", asyn
     "href",
     "http://127.0.0.1:18789/chat/atlas",
   );
-
-  await page.goto("/dashboard");
-  await expect(page).toHaveURL("http://127.0.0.1:8010/dashboard");
-  await expect(page.getByTestId("chat-moved-notice")).toBeVisible();
 });

@@ -10,12 +10,12 @@ const DEFAULT_CONTROL_UI_PORTS = {
   "https:": "8443",
 } as const;
 
-function bareHostname(hostname: string): string {
+function withoutIpv6Brackets(hostname: string): string {
   return hostname.replace(/^\[(.*)\]$/, "$1");
 }
 
-function urlHostname(hostname: string): string {
-  const bare = bareHostname(hostname);
+function hostnameForUrl(hostname: string): string {
+  const bare = withoutIpv6Brackets(hostname);
   return bare.includes(":") ? `[${bare}]` : bare;
 }
 
@@ -23,10 +23,10 @@ function urlHostname(hostname: string): string {
  * Direct loopback keeps the local Control UI port over HTTP. A Tailscale Serve
  * HTTPS origin uses the pinned remote port from the deployment contract.
  */
-export function controlUiOrigin(origin: BrowserOrigin = window.location): string {
+function controlUiOrigin(origin: BrowserOrigin): string {
   const protocol = origin.protocol === "https:" ? "https:" : "http:";
   const port = DEFAULT_CONTROL_UI_PORTS[protocol];
-  return `${protocol}//${urlHostname(origin.hostname)}:${port}`;
+  return `${protocol}//${hostnameForUrl(origin.hostname)}:${port}`;
 }
 
 export function studySessionUrl(origin: BrowserOrigin = window.location): string {
@@ -34,5 +34,5 @@ export function studySessionUrl(origin: BrowserOrigin = window.location): string
 }
 
 export function isLoopbackOrigin(origin: BrowserOrigin = window.location): boolean {
-  return LOOPBACK_HOSTS.has(bareHostname(origin.hostname));
+  return LOOPBACK_HOSTS.has(withoutIpv6Brackets(origin.hostname));
 }

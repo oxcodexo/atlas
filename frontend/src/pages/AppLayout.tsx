@@ -2,7 +2,7 @@ import { useTranslation } from "react-i18next";
 import { NavLink, Outlet, useNavigate } from "react-router-dom";
 
 import { useAuth } from "../auth";
-import { studySessionUrl } from "../controlUi";
+import { OpenAtlasLink } from "../components/OpenAtlasLink";
 
 export function AppLayout() {
   const { t } = useTranslation();
@@ -34,15 +34,10 @@ export function AppLayout() {
           <NavLink to="/system">{t("nav.system")}</NavLink>
           <NavLink to="/settings">{t("nav.settings")}</NavLink>
         </nav>
-        <a
+        <OpenAtlasLink
           className="button-link open-atlas"
-          data-testid="open-atlas"
-          href={studySessionUrl()}
-          target="_blank"
-          rel="noreferrer"
-        >
-          {t("nav.openAtlas")}
-        </a>
+          testId="open-atlas"
+        />
         <div className="account">
           <span>{user?.username}</span>
           <button type="button" className="ghost" onClick={handleLogout}>

@@ -19,7 +19,8 @@ import {
   type UsageSummary,
 } from "../api";
 import { TechnicalDetails } from "../components/TechnicalDetails";
-import { isLoopbackOrigin, studySessionUrl } from "../controlUi";
+import { OpenAtlasLink } from "../components/OpenAtlasLink";
+import { isLoopbackOrigin } from "../controlUi";
 import { translateApiError, translateCode } from "../errors";
 import { formatBytes, formatDate, formatNumber } from "../format";
 import { hasTranslation } from "../i18n";
@@ -142,15 +143,7 @@ export function SystemPage() {
           <h2>{t("system.quickLinks")}</h2>
         </div>
         <div className="link-stack">
-          <a
-            className="button-link"
-            data-testid="system-open-atlas"
-            href={studySessionUrl()}
-            target="_blank"
-            rel="noreferrer"
-          >
-            {t("system.openAtlas")}
-          </a>
+          <OpenAtlasLink testId="system-open-atlas" />
           <Link
             className="approvals-link"
             data-testid="system-approvals-link"

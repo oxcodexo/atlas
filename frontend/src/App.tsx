@@ -69,15 +69,6 @@ export function App() {
             />
           }
         />
-        <Route
-          path="/dashboard"
-          element={
-            <MovedToChatPage
-              titleKey="moved.dashboard.title"
-              leadKey="moved.dashboard.lead"
-            />
-          }
-        />
         <Route path="/sources" element={<SourcesPage />} />
         <Route path="/sources/:sourceId" element={<SourceViewerPage />} />
         <Route path="/search" element={<LegacySearchRedirect />} />

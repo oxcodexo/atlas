@@ -1,6 +1,6 @@
 import { useTranslation } from "react-i18next";
 
-import { studySessionUrl } from "../controlUi";
+import { OpenAtlasLink } from "../components/OpenAtlasLink";
 
 interface MovedToChatPageProps {
   titleKey: string;
@@ -24,15 +24,7 @@ export function MovedToChatPage({ titleKey, leadKey }: MovedToChatPageProps) {
         <h2>{t("moved.title")}</h2>
         <p className="muted">{t("moved.body")}</p>
         <div className="link-stack">
-          <a
-            className="button-link"
-            data-testid="chat-moved-open-atlas"
-            href={studySessionUrl()}
-            target="_blank"
-            rel="noreferrer"
-          >
-            {t("moved.openAtlas")}
-          </a>
+          <OpenAtlasLink testId="chat-moved-open-atlas" />
         </div>
       </article>
     </section>

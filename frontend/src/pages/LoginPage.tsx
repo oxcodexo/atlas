@@ -35,7 +35,9 @@ export function LoginPage() {
     try {
       await login(username, password);
       const state = location.state as LoginLocationState | null;
-      navigate(state?.from ?? "/wiki", { replace: true });
+      const destination =
+        state?.from && state.from !== "/" ? state.from : "/wiki";
+      navigate(destination, { replace: true });
     } catch (caught) {
       setError(translateApiError(caught, t, "login.failed"));
       setSubmitting(false);
