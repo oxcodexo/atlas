@@ -13,9 +13,11 @@ from tests.test_mcp import (
     error_payload,
     issue_token,
     mcp_session,
+    post_jsonrpc,
     seed_wiki_page,
     sync_wiki,
 )
+from tests.test_review import add_source_page
 from tests.test_wiki import git
 
 
@@ -23,6 +25,34 @@ async def call_tool(session: Any, name: str, arguments: dict[str, Any]) -> dict[
     result = await session.call_tool(name, arguments)
     assert result.is_error is False, error_payload(result)
     return cast(dict[str, Any], result.structured_content)
+
+
+async def submit_draft_for_review(
+    app: Any,
+    database: Database,
+    *,
+    slug: str,
+    title: str,
+    body: str = "A draft awaiting a human decision.",
+) -> tuple[str, str]:
+    page_id = seed_wiki_page(
+        app,
+        course="ada",
+        page_type="concept",
+        slug=slug,
+        title=title,
+        body=body,
+        status="draft",
+    )
+    await sync_wiki(app, database)
+    token = await issue_token(database, "ada")
+    async with mcp_session(app, "ada", token) as session:
+        submitted = await call_tool(
+            session,
+            "review_submit",
+            {"kind": "wiki_page", "target_id": page_id, "reason": "Ready for review."},
+        )
+    return cast(str, submitted["review_item"]["id"]), page_id
 
 
 async def test_wiki_apply_creates_and_updates_a_draft_with_git_history_and_audit(
@@ -492,6 +522,250 @@ async def test_review_submit_creates_a_tiered_item_and_review_status_respects_sc
         )
     assert {row.actor for row in audits} == {"ada", "atlas"}
     assert {row.details["scope"] for row in audits} == {"ada", "atlas"}
+
+
+async def test_review_decide_approves_from_the_atlas_token_and_audits_the_decision(
+    app: Any, database: Database, settings: Any
+) -> None:
+    item_id, page_id = await submit_draft_for_review(
+        app,
+        database,
+        slug="review-decide-approve",
+        title="Review decide approval",
+    )
+
+    atlas_token = await issue_token(database, "atlas")
+    async with mcp_session(app, "atlas", atlas_token) as session:
+        read = await call_tool(session, "review_status", {"review_item_id": item_id})
+        assert read["items"][0]["approvals_url"] == f"{settings.public_base_url}/system/approvals"
+
+        decided = await call_tool(
+            session,
+            "review_decide",
+            {
+                "review_item_id": item_id,
+                "decision": "approved",
+                "reason": "Read the diff and evidence.",
+            },
+        )
+
+    assert decided["actor"] == "atlas"
+    assert decided["decision"] == "approved"
+    assert decided["commit"]
+    item = decided["review_item"]
+    assert item["id"] == item_id
+    assert item["status"] == "approved"
+    assert item["decided_by"] == "atlas"
+    assert item["decided_at"] is not None
+    assert item["reason"] == "Read the diff and evidence."
+    actions = [entry["action"] for entry in item["audit"]]
+    assert "review.submit" in actions
+    assert actions[-2:] == ["mcp.review_submit", "review.approved"]
+    approval = item["audit"][-1]
+    assert approval["actor"] == "atlas"
+    assert approval["details"]["decision"] == "approved"
+    assert approval["details"]["reviewer"] == "atlas"
+    assert approval["details"]["reason"] == "Read the diff and evidence."
+    assert approval["details"]["decided_at"]
+
+    approved = app.state.wiki.repository.find(page_id)
+    assert approved.status == "approved"
+
+    async with database.session() as db:
+        decision_audits = list(
+            await db.scalars(select(AuditLog).where(AuditLog.action == "mcp.review_decide"))
+        )
+        tool_calls = list(
+            await db.scalars(
+                select(AuditLog)
+                .where(
+                    AuditLog.action == "mcp.tool_call",
+                    AuditLog.target_id == "review_decide",
+                )
+                .order_by(AuditLog.id)
+            )
+        )
+    assert len(decision_audits) == 1
+    assert decision_audits[0].actor == "atlas"
+    assert decision_audits[0].details["scope"] == "atlas"
+    assert decision_audits[0].details["review_item_id"] == item_id
+    assert decision_audits[0].details["decision"] == "approved"
+    assert tool_calls and tool_calls[-1].details["status"] == "ok"
+
+
+async def test_review_decide_requires_a_reason_for_reject_and_changes_requested(
+    app: Any, database: Database
+) -> None:
+    item_id, page_id = await submit_draft_for_review(
+        app,
+        database,
+        slug="review-decide-changes",
+        title="Review decide changes",
+    )
+    atlas_token = await issue_token(database, "atlas")
+
+    async with mcp_session(app, "atlas", atlas_token) as session:
+        for decision in ("rejected", "changes_requested"):
+            refused = await session.call_tool(
+                "review_decide",
+                {"review_item_id": item_id, "decision": decision},
+            )
+            error = error_payload(refused)
+            assert error["code"] == "mcp.validation_error"
+            assert error["details"]["review_error"] == "review.reason_required"
+            assert error["details"]["decision"] == decision
+
+        changed = await call_tool(
+            session,
+            "review_decide",
+            {
+                "review_item_id": item_id,
+                "decision": "changes_requested",
+                "reason": "Add a worked example.",
+            },
+        )
+
+    assert changed["decision"] == "changes_requested"
+    item = changed["review_item"]
+    assert item["status"] == "changes_requested"
+    assert item["decided_by"] == "atlas"
+    assert item["reason"] == "Add a worked example."
+    assert item["audit"][-1]["action"] == "review.changes_requested"
+    assert item["audit"][-1]["details"]["reason"] == "Add a worked example."
+    assert app.state.wiki.repository.find(page_id).status == "draft"
+    assert changed["commit"] is None
+
+    rejected_item, _ = await submit_draft_for_review(
+        app,
+        database,
+        slug="review-decide-reject",
+        title="Review decide reject",
+    )
+    atlas_token = await issue_token(database, "atlas")
+    async with mcp_session(app, "atlas", atlas_token) as session:
+        rejected = await call_tool(
+            session,
+            "review_decide",
+            {
+                "review_item_id": rejected_item,
+                "decision": "rejected",
+                "reason": "The claim has no evidence.",
+            },
+        )
+    assert rejected["review_item"]["status"] == "rejected"
+    assert rejected["review_item"]["audit"][-1]["action"] == "review.rejected"
+    assert rejected["review_item"]["audit"][-1]["details"]["reason"] == "The claim has no evidence."
+
+
+async def test_review_decide_blocks_approval_until_the_evidence_gate_is_satisfied(
+    app: Any, database: Database
+) -> None:
+    source, _page = await add_source_page(database)
+    ada_token = await issue_token(database, "ada")
+    async with mcp_session(app, "ada", ada_token) as session:
+        blocked = await call_tool(
+            session,
+            "review_submit",
+            {
+                "kind": "quiz_item",
+                "target_id": "ada-exam-quiz-1",
+                "tier": "exam-critical",
+                "title": "Exam question on recursion",
+                "proposal": {"question": "What stops a recursive function?"},
+            },
+        )
+        blocked_item = blocked["review_item"]["id"]
+        evidence = {
+            "source_id": str(source.id),
+            "page": 1,
+            "quote": "Une fonction récursive s'appelle elle-même.",
+            "bbox": [0.1, 0.2, 0.8, 0.4],
+        }
+        supported = await call_tool(
+            session,
+            "review_submit",
+            {
+                "kind": "quiz_item",
+                "target_id": "ada-exam-quiz-2",
+                "tier": "exam-critical",
+                "title": "Exam question with evidence",
+                "proposal": {
+                    "question": "What stops a recursive function?",
+                    "sources": [evidence],
+                },
+            },
+        )
+        supported_item = supported["review_item"]["id"]
+
+    atlas_token = await issue_token(database, "atlas")
+    async with mcp_session(app, "atlas", atlas_token) as session:
+        refused = await session.call_tool(
+            "review_decide",
+            {
+                "review_item_id": blocked_item,
+                "decision": "approved",
+                "reason": "Attempt without evidence.",
+            },
+        )
+        error = error_payload(refused)
+        assert error["code"] == "mcp.conflict"
+        assert error["details"]["review_error"] == "review.evidence_required"
+        assert error["details"]["block_reason"] == "review.evidence.missing"
+        assert error["details"]["satisfied"] is False
+
+        pending = await call_tool(session, "review_status", {"review_item_id": blocked_item})
+        assert pending["items"][0]["status"] == "pending"
+
+        approved = await call_tool(
+            session,
+            "review_decide",
+            {
+                "review_item_id": supported_item,
+                "decision": "approved",
+                "reason": "Evidence checked.",
+            },
+        )
+
+    assert approved["review_item"]["status"] == "approved"
+    assert approved["review_item"]["evidence"]["official_external"] == 1
+
+
+async def test_review_decide_rejects_tutor_tokens_even_through_the_atlas_prefix(
+    app: Any, database: Database
+) -> None:
+    item_id, _page_id = await submit_draft_for_review(
+        app,
+        database,
+        slug="review-decide-tutor",
+        title="Review decide tutor",
+    )
+    ada_token = await issue_token(database, "ada")
+
+    async with mcp_session(app, "ada", ada_token) as session:
+        refused = await session.call_tool(
+            "review_decide",
+            {
+                "review_item_id": item_id,
+                "decision": "approved",
+                "reason": "A tutor must not decide.",
+            },
+        )
+        error = error_payload(refused)
+        assert error["code"] == "mcp.forbidden_scope"
+        assert error["details"] == {"scope": "ada", "action": "review_decide"}
+
+    borrowed = await post_jsonrpc(app, "/mcp/atlas", token=ada_token)
+    assert borrowed.status_code == 403
+    assert borrowed.json()["error"]["code"] == "mcp.forbidden_scope"
+
+    atlas_token = await issue_token(database, "atlas")
+    unknown = await post_jsonrpc(app, "/mcp/unknown", token=atlas_token)
+    assert unknown.status_code == 404
+    assert unknown.json()["error"]["code"] == "mcp.not_found"
+
+    async with mcp_session(app, "atlas", atlas_token) as session:
+        pending = await call_tool(session, "review_status", {"review_item_id": item_id})
+    assert pending["items"][0]["status"] == "pending"
 
 
 async def test_review_and_proposal_isolation_covers_every_course_pair(

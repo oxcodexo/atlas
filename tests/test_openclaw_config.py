@@ -103,15 +103,18 @@ ATLAS_WRITE_TOOLS = {
     "wiki_apply",
     "review_submit",
     "review_status",
+    "review_decide",
 }
 MCP_WRITE_TOOLS = {
     "wiki_apply",
     "wiki_propose",
     "review_submit",
+    "review_decide",
     "quiz_generate",
     "quiz_grade",
     "sandbox_run",
 }
+ATLAS_ONLY_WRITE_TOOLS = {"review_decide"}
 ASSESSMENT_READ_TOOLS = {
     "quiz_get",
     "progress_get",
@@ -425,6 +428,13 @@ def test_entrypoint_generates_one_token_scoped_bundle_per_agent() -> None:
     for tool in READ_TOOLS | TUTOR_WRITE_TOOLS | ATLAS_WRITE_TOOLS:
         assert f'"{tool}"' in script
 
+    tutor_line = next(line for line in script.splitlines() if line.startswith("TUTOR_WRITE_TOOLS="))
+    atlas_line = next(line for line in script.splitlines() if line.startswith("ATLAS_WRITE_TOOLS="))
+    for tool in ATLAS_ONLY_WRITE_TOOLS:
+        assert f'"{tool}"' in atlas_line
+        assert f'"{tool}"' not in tutor_line
+        assert tool not in TUTOR_WRITE_TOOLS
+
     plugins = config()["plugins"]
     assert plugins["load"]["paths"] == ["/opt/atlas/plugin-scope-guard"]
     assert plugins["entries"]["atlas-scope-guard"] == {"enabled": True}
@@ -447,6 +457,8 @@ def test_scope_guard_blocks_cross_scope_mcp_writes_and_assessment_reads() -> Non
     assert "ctx.agentId" in source
     assert "block: true" in source
     assert "scope === agentId" in source
+    # A review decision is ATLAS-only even through the caller's own prefix.
+    assert "ATLAS_ONLY_WRITE_TOOLS.has(tool)" in source
 
     for tool in MCP_WRITE_TOOLS | ASSESSMENT_READ_TOOLS:
         assert f'"{tool}"' in source
@@ -555,6 +567,26 @@ def test_atlas_workspace_states_the_delegation_and_synthesis_contract() -> None:
     assert "atlas-atlas__user_profile" in folded
     for field in ("course:", "question:", "mode:", "language:", "context:"):
         assert field in folded
+
+
+def test_atlas_workspace_states_the_chat_approval_contract() -> None:
+    prompt = prompt_text("atlas")
+    folded = prompt.casefold()
+
+    assert "atlas-atlas__review_status" in folded
+    assert "atlas-atlas__review_decide" in folded
+    assert "ask_user" in folded
+    for decision in ("approve", "reject", "request changes"):
+        assert decision in folded
+    assert "reason" in folded
+    assert "review.evidence_required" in folded
+    assert "block_reason" in folded
+    assert "exam-critical" in folded
+    assert "approvals_url" in folded
+    assert "unsolicited" in folded
+    assert "cron" in folded
+    for agent_id in TUTOR_IDS:
+        assert "review_decide" not in prompt_text(agent_id).casefold()
 
 
 def test_compose_passes_every_agent_secret_and_mounts_the_scope_guard() -> None:

@@ -119,9 +119,10 @@ recorded.
 **Approvals** — The human approval queue, renamed from Review and placed under
 System at `/system/approvals`. Chat is the primary path: ATLAS summarizes the
 item through `review_status`, asks **Approve**, **Reject**, or **Request
-changes** with `ask_user`, and records the decision through `review_decide`.
-The Approvals page remains the full-diff fallback. It is human approval, not
-spaced repetition.
+changes** with `ask_user`, and records the decision through the ATLAS-only
+`review_decide`. Reject and Request changes need a reason, and the evidence gate
+applies exactly as on the page. The Approvals page remains the full-diff
+fallback. It is human approval, not spaced repetition.
 
 **Tiered review** — Auto-approved source pages and validated practice quizzes;
 normal review for AI-written concept and synthesis pages, plus low-confidence

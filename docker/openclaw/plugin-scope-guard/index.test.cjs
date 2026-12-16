@@ -55,6 +55,24 @@ test("allows assessment reads through the caller's own prefix", () => {
   assert.equal(call("atlas-atlas__review_status", "atlas"), undefined);
 });
 
+test("allows only ATLAS to decide review items", () => {
+  assert.equal(call("atlas-atlas__review_decide", "atlas"), undefined);
+
+  for (const agentId of ["ada", "euler", "turing", "codd", "shannon", "berners"]) {
+    const own = call(`atlas-${agentId}__review_decide`, agentId);
+    assert.equal(own.block, true);
+    assert.match(own.blockReason, /ATLAS-only write blocked/);
+
+    const borrowed = call("atlas-atlas__review_decide", agentId);
+    assert.equal(borrowed.block, true);
+    assert.match(borrowed.blockReason, /ATLAS-only write blocked/);
+  }
+
+  const unknown = call("atlas-atlas__review_decide");
+  assert.equal(unknown.block, true);
+  assert.match(unknown.blockReason, /calling agent is unknown/);
+});
+
 test("blocks every scoped write through another agent's prefix", () => {
   for (const tool of [
     "wiki_apply",
@@ -79,7 +97,7 @@ test("blocks assessment reads through another agent's prefix", () => {
 });
 
 test("fails closed when the calling agent is unknown", () => {
-  for (const tool of ["wiki_apply", "progress_get"]) {
+  for (const tool of ["wiki_apply", "review_decide", "progress_get"]) {
     const result = call(`atlas-ada__${tool}`);
     assert.equal(result.block, true);
     assert.match(result.blockReason, /calling agent is unknown/);

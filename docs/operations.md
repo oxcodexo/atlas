@@ -584,10 +584,13 @@ prefix. Two layers keep writes and assessment reads scoped:
   progress and review items;
 - the `atlas-scope-guard` gateway plugin's `before_tool_call` hook blocks write
   and execution tools (`wiki_apply`, `wiki_propose`, `review_submit`,
-  `quiz_generate`, `quiz_grade`, `sandbox_run`) and assessment reads (`quiz_get`,
-  `progress_get`, `mastery_get`, `review_status`) when the prefix does not match
-  the calling agent. ATLAS writes only `atlas-atlas__*` (synthesis); each tutor
-  writes, runs exercises, and reads assessments only in its own course.
+  `review_decide`, `quiz_generate`, `quiz_grade`, `sandbox_run`) and assessment
+  reads (`quiz_get`, `progress_get`, `mastery_get`, `review_status`) when the
+  prefix does not match the calling agent. ATLAS writes only `atlas-atlas__*`
+  (synthesis); each tutor writes, runs exercises, and reads assessments only in
+  its own course. `review_decide` is stricter: it is ATLAS-only, so the guard
+  blocks it for a tutor even through that tutor's own prefix, and an unknown
+  agent fails closed.
 
 The chat-first UI tools are enabled for ATLAS only: `ask_user` (structured
 questions and approvals), `show_widget` (inline and pinned mastery widget), and
@@ -641,6 +644,33 @@ messages, explicit evidence gaps, the four modes, the external-source label
 configured), and the personal/restricted boundary. Do not replace those
 instructions with a shorter prompt in a different layer.
 
+### Approvals in chat
+
+Chat is the primary approval path. The study-app **Approvals** page at
+`/system/approvals` keeps the tiered queue, full diff, evidence, and decision
+actions as the fallback.
+
+ATLAS reads a pending item with `atlas-atlas__review_status`, which returns the
+proposal, current and proposed content, diff, evidence status, audit trail, and
+an `approvals_url` for the full page. ATLAS summarizes the item, asks
+**Approve**, **Reject**, or **Request changes** through `ask_user`, and records
+the choice with `atlas-atlas__review_decide`. Reject and Request changes require
+a reason; approval is refused while the evidence gate is unsatisfied
+(`review.evidence_required` with a `block_reason` in the MCP error details).
+ATLAS links the full Approvals page for exam-critical items or when the chat
+summary is not enough.
+
+`review_decide` is ATLAS-only in both layers. The study service rejects a
+non-ATLAS token by scope, including a tutor token posted to `/mcp/atlas`, and
+the scope guard blocks a tutor call through its own prefix or an unknown agent.
+Each decision writes the existing `review.*` audit row with the actor, decision,
+timestamp, and reason, plus an `mcp.review_decide` row and the normal
+`mcp.tool_call` metadata.
+
+There is no unsolicited approval push and no daily cron. System shows a
+pending-approval badge, and ATLAS mentions pending items only when the student
+asks about quizzes or progress.
+
 ### ATLAS delegation smoke tests and audits
 
 Run the six-course delegation smoke after the gateway and study fixtures are
@@ -677,6 +707,10 @@ status, source/page, quiz, and exercise targets, and `mcp.sensitivity_blocked`
 errors, but never search text, prompts, credentials, or tool output.
 `mcp.quiz_generate` and `mcp.quiz_grade` rows add the course, quiz, attempt, and
 grading result.
+`mcp.review_decide` rows add the review item, kind, target, course, tier,
+decision, reason, decided timestamp, and the Git commit when an approval
+changed a wiki page; the matching `review.*` row records the same decision on
+the item itself.
 `mcp.sandbox_run` rows add the course, exercise ID, status, test counts, and
 duration without storing the submitted source. `sensitivity.blocked` rows remain
 the hard-boundary audit trail.

@@ -40,6 +40,7 @@ WRITE_TOOLS = {
     "wiki_propose",
     "review_submit",
     "review_status",
+    "review_decide",
     "quiz_generate",
     "quiz_grade",
     "sandbox_run",
@@ -339,6 +340,8 @@ async def test_mcp_exposes_stable_write_tool_schemas(app: Any, database: Databas
     assert tools["wiki_propose"].annotations.read_only_hint is False
     assert tools["review_submit"].annotations.read_only_hint is False
     assert tools["review_status"].annotations.read_only_hint is True
+    assert tools["review_decide"].annotations.read_only_hint is False
+    assert "ATLAS only" in tools["review_decide"].description
     assert tools["quiz_generate"].annotations.read_only_hint is False
     assert tools["quiz_grade"].annotations.read_only_hint is False
     assert tools["sandbox_run"].annotations.read_only_hint is False
@@ -350,6 +353,10 @@ async def test_mcp_exposes_stable_write_tool_schemas(app: Any, database: Databas
     assert tools["wiki_propose"].input_schema["required"] == ["page_id"]
     assert tools["review_submit"].input_schema["required"] == ["kind", "target_id"]
     assert tools["review_status"].input_schema.get("required", []) == []
+    assert tools["review_decide"].input_schema["required"] == [
+        "review_item_id",
+        "decision",
+    ]
     assert tools["quiz_generate"].input_schema["required"] == ["concept_ids"]
     assert tools["quiz_get"].input_schema["required"] == ["quiz_id"]
     assert tools["quiz_grade"].input_schema["required"] == ["quiz_id", "answers"]
@@ -358,6 +365,8 @@ async def test_mcp_exposes_stable_write_tool_schemas(app: Any, database: Databas
     assert tools["mastery_get"].input_schema.get("required", []) == []
     assert "review_item" in tools["wiki_propose"].output_schema["properties"]
     assert "items" in tools["review_status"].output_schema["properties"]
+    assert "review_item" in tools["review_decide"].output_schema["properties"]
+    assert "commit" in tools["review_decide"].output_schema["properties"]
     assert "quiz" in tools["quiz_generate"].output_schema["properties"]
     assert "attempt" in tools["quiz_grade"].output_schema["properties"]
     assert "concepts" in tools["progress_get"].output_schema["properties"]

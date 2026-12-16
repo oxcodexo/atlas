@@ -16,10 +16,15 @@ const WRITE_TOOLS = new Set([
   "wiki_apply",
   "wiki_propose",
   "review_submit",
+  "review_decide",
   "quiz_generate",
   "quiz_grade",
   "sandbox_run",
 ]);
+// A review decision is the human approval of a proposal, so only ATLAS may
+// make it. The study service also rejects a non-ATLAS token; this rule stops a
+// tutor from borrowing the ATLAS prefix at the gateway first.
+const ATLAS_ONLY_WRITE_TOOLS = new Set(["review_decide"]);
 const ASSESSMENT_READ_TOOLS = new Set([
   "quiz_get",
   "progress_get",
@@ -31,7 +36,7 @@ module.exports = {
   id: "atlas-scope-guard",
   name: "ATLAS scope guard",
   description:
-    "Blocks an agent from writing or reading assessments through another agent's scoped MCP prefix.",
+    "Blocks an agent from writing, deciding approvals, or reading assessments through another agent's scoped MCP prefix.",
   configSchema: {
     type: "object",
     additionalProperties: false,
@@ -54,6 +59,13 @@ module.exports = {
             block: true,
             blockReason:
               `Cross-scope ${kind} blocked: the calling agent is unknown, so the scope guard cannot verify the target.`,
+          };
+        }
+        if (ATLAS_ONLY_WRITE_TOOLS.has(tool) && (scope !== "atlas" || agentId !== "atlas")) {
+          return {
+            block: true,
+            blockReason:
+              `ATLAS-only write blocked: ${event.toolName} may be called only by the atlas agent through its own prefix.`,
           };
         }
         if (scope === agentId) return;

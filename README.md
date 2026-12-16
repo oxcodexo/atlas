@@ -72,7 +72,11 @@ Open <http://127.0.0.1:8000>, log in as `student` with that password, and land
 on **Wiki**. Use the **Open ATLAS** link to open the Control UI learning home
 (`http://127.0.0.1:18789/chat/atlas`); paste `OPENCLAW_GATEWAY_TOKEN` from
 `.env` when the Control UI asks for it. The Control UI is where quizzes,
-progress, and approvals happen. In the study app, open **System** to see
+progress, and approvals happen. ATLAS reads a pending approval with
+`review_status`, summarizes the proposal, diff, evidence, and audit trail, asks
+**Approve**, **Reject**, or **Request changes** through the structured question
+tool, and records the decision with `review_decide`; the **Approvals** page
+remains the full-diff fallback. In the study app, open **System** to see
 database, API, worker, gateway, and router health, run the model doctor, and
 reach **Approvals**; **Sources** and **Wiki** manage the library. The interface
 defaults to English; choose French under **Settings → Language**. The preference
@@ -143,18 +147,23 @@ pending review item without changing the approved page; approved and deprecated
 pages cannot be overwritten through either tool. `review_submit` files a normal
 or exam-critical review item, and `review_status` reads one item or lists
 items. Tutors see only their own course in `review_status`; ATLAS sees every
-course. `quiz_generate` and `quiz_grade` are tutor-only and use the token's
-course; `quiz_get` reads a quiz only inside that course. Exam-critical quizzes
-remain `pending_review` and `quiz_grade` refuses them until a human approves
-every item. `sandbox_run` is tutor-only and runs one registered exercise from
-the token's course; it returns only sanitized status, feedback, test counts, and
-duration, never raw pytest output or hidden tests. `progress_get` and
-`mastery_get` read mastery for a tutor's own course and for every course when
-called with the ATLAS token. At the gateway,
-assessment reads (`quiz_get`, `progress_get`, `mastery_get`, and
-`review_status`) are bound to the caller's own prefix; wiki and source reads
-stay cross-course. Every write is audited, and `wiki_apply` also updates the
-wiki indexes and write log in its Git commit.
+course. `review_decide` is the ATLAS-only approval write: it approves, rejects,
+or requests changes on a pending item, requires a reason for Reject and Request
+changes, applies the same evidence gate as the Approvals page, and audits the
+decision, actor, timestamp, and reason. A tutor token cannot decide a review
+item, even when it calls the ATLAS prefix, and the scope guard blocks the call
+at the gateway. `quiz_generate` and `quiz_grade` are tutor-only and use the
+token's course; `quiz_get` reads a quiz only inside that course. Exam-critical
+quizzes remain `pending_review` and `quiz_grade` refuses them until a human
+approves every item. `sandbox_run` is tutor-only and runs one registered
+exercise from the token's course; it returns only sanitized status, feedback,
+test counts, and duration, never raw pytest output or hidden tests.
+`progress_get` and `mastery_get` read mastery for a tutor's own course and for
+every course when called with the ATLAS token. At the gateway, assessment reads
+(`quiz_get`, `progress_get`, `mastery_get`, and `review_status`) are bound to
+the caller's own prefix, `review_decide` is bound to the ATLAS agent and its own
+prefix, and wiki and source reads stay cross-course. Every write is audited, and
+`wiki_apply` also updates the wiki indexes and write log in its Git commit.
 
 `personal` and `restricted` source material is excluded from every MCP result;
 an explicit read attempt returns the structured `mcp.sensitivity_blocked` error

@@ -66,7 +66,7 @@ from atlas.retrieval import (
     wiki_payload,
     wiki_signals,
 )
-from atlas.review import ReviewService
+from atlas.review import ReviewError, ReviewService
 from atlas.sandbox import SandboxClient, SandboxError, SandboxStatus
 from atlas.scopes import COURSE_CODES, MCP_SCOPES, Course, SourceKind
 from atlas.search import reciprocal_rank_fusion
@@ -114,6 +114,7 @@ WikiOrigin = Literal["official", "external", "student", "ai", "mixed"]
 ReviewKind = Literal["wiki_page", "quiz_item", "short_answer_grade", "exam_simulation"]
 ReviewTier = Literal["normal", "exam-critical"]
 ReviewStatus = Literal["pending", "approved", "rejected", "changes_requested"]
+ReviewDecision = Literal["approved", "rejected", "changes_requested"]
 EXERCISE_ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9.-]{0,80}$")
 
 
@@ -429,6 +430,7 @@ class ReviewItemDetail(_Output):
     diff: list[ReviewDiffLine] = Field(default_factory=list)
     evidence: dict[str, Any] = Field(default_factory=dict)
     audit: list[dict[str, Any]] = Field(default_factory=list)
+    approvals_url: str | None = None
 
 
 class WikiProposeInput(_Input):
@@ -475,6 +477,23 @@ class ReviewStatusInput(_Input):
 
 class ReviewStatusOutput(_Output):
     items: list[ReviewItemDetail]
+
+
+class ReviewDecideInput(_Input):
+    review_item_id: str = Field(min_length=1, max_length=64)
+    decision: ReviewDecision
+    reason: str | None = Field(
+        default=None,
+        max_length=4000,
+        description="Required for rejected and changes_requested; audited with the decision.",
+    )
+
+
+class ReviewDecideOutput(_Output):
+    actor: str
+    decision: ReviewDecision
+    review_item: ReviewItemDetail
+    commit: str | None = None
 
 
 class QuizGenerateInput(_Input):
@@ -924,6 +943,19 @@ TOOL_DEFINITIONS = [
         annotations=READ_ONLY_ANNOTATIONS,
     ),
     types.Tool(
+        name="review_decide",
+        title="Decide a pending review item",
+        description=(
+            "Approve, reject, or request changes on a pending review item. ATLAS "
+            "only: tutor tokens are rejected. Reject and Request changes require a "
+            "reason, and approval is blocked while the evidence gate is unsatisfied. "
+            "The decision, actor, timestamp, and reason are audited."
+        ),
+        input_schema=ReviewDecideInput.model_json_schema(),
+        output_schema=ReviewDecideOutput.model_json_schema(),
+        annotations=WRITE_ANNOTATIONS,
+    ),
+    types.Tool(
         name="quiz_generate",
         title="Generate a course quiz",
         description=(
@@ -1195,6 +1227,28 @@ def _forbidden_scope(scope: str, message: str, **details: Any) -> MCPToolError:
     )
 
 
+def _error_code_for_status(status_code: int) -> str:
+    if status_code == 404:
+        return "mcp.not_found"
+    if status_code in (401, 403):
+        return "mcp.forbidden_scope"
+    if status_code == 409:
+        return "mcp.conflict"
+    if status_code == 422:
+        return "mcp.validation_error"
+    return "mcp.internal_error"
+
+
+def _mcp_review_error(exc: WikiError) -> MCPToolError:
+    """Preserve the review-domain code beside the stable MCP error code."""
+
+    return MCPToolError(
+        _error_code_for_status(exc.status_code),
+        exc.message,
+        details={"review_error": exc.code, **exc.details},
+    )
+
+
 def _require_tutor(scope: str, *, action: str) -> Course:
     if scope not in COURSE_CODES:
         raise _forbidden_scope(
@@ -1354,6 +1408,7 @@ class MCPTools:
             "wiki_propose": (WikiProposeInput, self._wiki_propose),
             "review_submit": (ReviewSubmitInput, self._review_submit),
             "review_status": (ReviewStatusInput, self._review_status),
+            "review_decide": (ReviewDecideInput, self._review_decide),
             "quiz_generate": (QuizGenerateInput, self._quiz_generate),
             "quiz_get": (QuizGetInput, self._quiz_get),
             "quiz_grade": (QuizGradeInput, self._quiz_grade),
@@ -1391,17 +1446,11 @@ class MCPTools:
                 details=exc.details,
             ) from exc
         except WikiError as exc:
-            if exc.status_code == 404:
-                code = "mcp.not_found"
-            elif exc.status_code in (401, 403):
-                code = "mcp.forbidden_scope"
-            elif exc.status_code == 409:
-                code = "mcp.conflict"
-            elif exc.status_code == 422:
-                code = "mcp.validation_error"
-            else:
-                code = "mcp.internal_error"
-            raise MCPToolError(code, exc.message, details=exc.details) from exc
+            raise MCPToolError(
+                _error_code_for_status(exc.status_code),
+                exc.message,
+                details=exc.details,
+            ) from exc
         except Exception as exc:
             logger.exception("MCP tool failed", extra={"tool": name})
             raise MCPToolError(
@@ -2353,6 +2402,85 @@ class MCPTools:
                     continue
                 items.append(ReviewItemDetail.model_validate(detail))
             return ReviewStatusOutput(items=items)
+
+    async def _review_decide(
+        self,
+        arguments: ReviewDecideInput,
+        scope: str,
+    ) -> ReviewDecideOutput:
+        # The ATLAS token is the only approval credential: a tutor token that
+        # reaches this handler (even through the ATLAS prefix) is rejected.
+        if scope != "atlas":
+            raise _forbidden_scope(
+                scope,
+                "review_decide is available only to ATLAS.",
+                action="review_decide",
+            )
+        try:
+            item_id = uuid.UUID(arguments.review_item_id)
+        except ValueError as exc:
+            raise MCPToolError(
+                "mcp.validation_error",
+                "review_item_id must be a UUID.",
+                details={
+                    "errors": [
+                        {
+                            "loc": ["review_item_id"],
+                            "msg": "must be a UUID",
+                            "type": "value_error",
+                        }
+                    ]
+                },
+            ) from exc
+
+        review = self._review()
+        async with self.app.state.db.session() as session:
+            try:
+                current = await review.get_item(session, item_id)
+            except ReviewError as exc:
+                raise _mcp_review_error(exc) from exc
+            if not await self._review_item_visible(session, current):
+                raise MCPToolError(
+                    "mcp.not_found",
+                    "The requested review item was not found.",
+                    details={"review_item_id": arguments.review_item_id},
+                )
+            try:
+                detail = await review.decide(
+                    session,
+                    actor=scope,
+                    item_id=item_id,
+                    decision=arguments.decision,
+                    reason=arguments.reason,
+                )
+            except ReviewError as exc:
+                raise _mcp_review_error(exc) from exc
+            await _audit_write(
+                session,
+                actor=scope,
+                action="mcp.review_decide",
+                target_type="review_item",
+                target_id=str(item_id),
+                details={
+                    "scope": scope,
+                    "review_item_id": str(item_id),
+                    "kind": detail["kind"],
+                    "target_id": detail["target_id"],
+                    "course": detail["course"],
+                    "tier": detail["tier"],
+                    "decision": detail["decision"],
+                    "reason": detail["reason"],
+                    "decided_at": detail["decided_at"],
+                    "commit": detail.get("commit"),
+                },
+            )
+        commit = detail.pop("commit", None)
+        return ReviewDecideOutput(
+            actor=scope,
+            decision=arguments.decision,
+            review_item=ReviewItemDetail.model_validate(detail),
+            commit=commit,
+        )
 
     def _quizzes(self) -> QuizService:
         return QuizService(
