@@ -66,7 +66,7 @@ from atlas.retrieval import (
     wiki_payload,
     wiki_signals,
 )
-from atlas.review import ReviewError, ReviewService
+from atlas.review import ReviewService
 from atlas.sandbox import SandboxClient, SandboxError, SandboxStatus
 from atlas.scopes import COURSE_CODES, MCP_SCOPES, Course, SourceKind
 from atlas.search import reciprocal_rank_fusion
@@ -1334,6 +1334,25 @@ def _review_scope_course(scope: str, item_course: str) -> None:
     )
 
 
+def _parse_review_item_id(value: str) -> uuid.UUID:
+    try:
+        return uuid.UUID(value)
+    except ValueError as exc:
+        raise MCPToolError(
+            "mcp.validation_error",
+            "review_item_id must be a UUID.",
+            details={
+                "errors": [
+                    {
+                        "loc": ["review_item_id"],
+                        "msg": "must be a UUID",
+                        "type": "value_error",
+                    }
+                ]
+            },
+        ) from exc
+
+
 def _evidence_payload(values: list[WikiEvidenceInput] | None) -> list[dict[str, Any]] | None:
     if values is None:
         return None
@@ -2343,35 +2362,54 @@ class MCPTools:
         sensitive_pages = await _sensitive_evidence_pages(session, ids)
         return page.id not in sensitive_pages and _page_frontmatter_visible(page, ids)
 
+    async def _visible_review_item(
+        self,
+        session: AsyncSession,
+        review: ReviewService,
+        item_id: uuid.UUID,
+        *,
+        scope: str,
+    ) -> dict[str, Any]:
+        item = await review.get_item(session, item_id)
+        _review_scope_course(scope, item["course"])
+        if not await self._review_item_visible(session, item):
+            raise MCPToolError(
+                "mcp.not_found",
+                "The requested review item was not found.",
+                details={"review_item_id": str(item_id)},
+            )
+        return item
+
+    def _review_item_output(
+        self,
+        detail: dict[str, Any],
+        *,
+        include_approvals_url: bool,
+    ) -> ReviewItemDetail:
+        if include_approvals_url:
+            detail = {
+                **detail,
+                # The Approvals page stays the full-diff fallback for chat, so
+                # ATLAS gets a stable link instead of assembling one from the
+                # public base URL.
+                "approvals_url": f"{self.settings.public_base_url.rstrip('/')}/system/approvals",
+            }
+        return ReviewItemDetail.model_validate(detail)
+
     async def _review_status(self, arguments: ReviewStatusInput, scope: str) -> ReviewStatusOutput:
         review = self._review()
         async with self.app.state.db.session() as session:
             if arguments.review_item_id is not None:
-                try:
-                    item_id = uuid.UUID(arguments.review_item_id)
-                except ValueError as exc:
-                    raise MCPToolError(
-                        "mcp.validation_error",
-                        "review_item_id must be a UUID.",
-                        details={
-                            "errors": [
-                                {
-                                    "loc": ["review_item_id"],
-                                    "msg": "must be a UUID",
-                                    "type": "value_error",
-                                }
-                            ]
-                        },
-                    ) from exc
-                item = await review.get_item(session, item_id)
-                _review_scope_course(scope, item["course"])
-                if not await self._review_item_visible(session, item):
-                    raise MCPToolError(
-                        "mcp.not_found",
-                        "The requested review item was not found.",
-                        details={"review_item_id": arguments.review_item_id},
-                    )
-                return ReviewStatusOutput(items=[ReviewItemDetail.model_validate(item)])
+                item_id = _parse_review_item_id(arguments.review_item_id)
+                item = await self._visible_review_item(session, review, item_id, scope=scope)
+                return ReviewStatusOutput(
+                    items=[
+                        self._review_item_output(
+                            item,
+                            include_approvals_url=scope == "atlas",
+                        )
+                    ]
+                )
 
             if arguments.course is not None and scope != "atlas" and arguments.course != scope:
                 raise _forbidden_scope(
@@ -2400,7 +2438,12 @@ class MCPTools:
                     sensitive_ids=sensitive_ids,
                 ):
                     continue
-                items.append(ReviewItemDetail.model_validate(detail))
+                items.append(
+                    self._review_item_output(
+                        detail,
+                        include_approvals_url=scope == "atlas",
+                    )
+                )
             return ReviewStatusOutput(items=items)
 
     async def _review_decide(
@@ -2416,45 +2459,21 @@ class MCPTools:
                 "review_decide is available only to ATLAS.",
                 action="review_decide",
             )
-        try:
-            item_id = uuid.UUID(arguments.review_item_id)
-        except ValueError as exc:
-            raise MCPToolError(
-                "mcp.validation_error",
-                "review_item_id must be a UUID.",
-                details={
-                    "errors": [
-                        {
-                            "loc": ["review_item_id"],
-                            "msg": "must be a UUID",
-                            "type": "value_error",
-                        }
-                    ]
-                },
-            ) from exc
-
+        item_id = _parse_review_item_id(arguments.review_item_id)
         review = self._review()
         async with self.app.state.db.session() as session:
             try:
-                current = await review.get_item(session, item_id)
-            except ReviewError as exc:
-                raise _mcp_review_error(exc) from exc
-            if not await self._review_item_visible(session, current):
-                raise MCPToolError(
-                    "mcp.not_found",
-                    "The requested review item was not found.",
-                    details={"review_item_id": arguments.review_item_id},
-                )
-            try:
-                detail = await review.decide(
+                await self._visible_review_item(session, review, item_id, scope=scope)
+                decided = await review.decide(
                     session,
                     actor=scope,
                     item_id=item_id,
                     decision=arguments.decision,
                     reason=arguments.reason,
                 )
-            except ReviewError as exc:
+            except WikiError as exc:
                 raise _mcp_review_error(exc) from exc
+            commit = decided.pop("commit", None)
             await _audit_write(
                 session,
                 actor=scope,
@@ -2464,21 +2483,23 @@ class MCPTools:
                 details={
                     "scope": scope,
                     "review_item_id": str(item_id),
-                    "kind": detail["kind"],
-                    "target_id": detail["target_id"],
-                    "course": detail["course"],
-                    "tier": detail["tier"],
-                    "decision": detail["decision"],
-                    "reason": detail["reason"],
-                    "decided_at": detail["decided_at"],
-                    "commit": detail.get("commit"),
+                    "kind": decided["kind"],
+                    "target_id": decided["target_id"],
+                    "course": decided["course"],
+                    "tier": decided["tier"],
+                    "decision": decided["decision"],
+                    "reason": arguments.reason,
+                    "decided_at": decided["decided_at"],
+                    "commit": commit,
                 },
             )
-        commit = detail.pop("commit", None)
+            # Re-read after the tool audit so the returned item matches a
+            # subsequent review_status read.
+            updated = await self._visible_review_item(session, review, item_id, scope=scope)
         return ReviewDecideOutput(
             actor=scope,
             decision=arguments.decision,
-            review_item=ReviewItemDetail.model_validate(detail),
+            review_item=self._review_item_output(updated, include_approvals_url=True),
             commit=commit,
         )
 

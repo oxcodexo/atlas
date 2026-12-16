@@ -33,7 +33,6 @@ async def submit_draft_for_review(
     *,
     slug: str,
     title: str,
-    body: str = "A draft awaiting a human decision.",
 ) -> tuple[str, str]:
     page_id = seed_wiki_page(
         app,
@@ -41,7 +40,7 @@ async def submit_draft_for_review(
         page_type="concept",
         slug=slug,
         title=title,
-        body=body,
+        body="A draft awaiting a human decision.",
         status="draft",
     )
     await sync_wiki(app, database)
@@ -559,14 +558,18 @@ async def test_review_decide_approves_from_the_atlas_token_and_audits_the_decisi
     assert item["decided_at"] is not None
     assert item["reason"] == "Read the diff and evidence."
     actions = [entry["action"] for entry in item["audit"]]
-    assert "review.submit" in actions
-    assert actions[-2:] == ["mcp.review_submit", "review.approved"]
-    approval = item["audit"][-1]
+    assert actions[-3:] == ["mcp.review_submit", "review.approved", "mcp.review_decide"]
+    approval = next(entry for entry in item["audit"] if entry["action"] == "review.approved")
     assert approval["actor"] == "atlas"
     assert approval["details"]["decision"] == "approved"
     assert approval["details"]["reviewer"] == "atlas"
     assert approval["details"]["reason"] == "Read the diff and evidence."
     assert approval["details"]["decided_at"]
+    tool_decision = item["audit"][-1]
+    assert tool_decision["actor"] == "atlas"
+    assert tool_decision["details"]["decision"] == "approved"
+    assert tool_decision["details"]["reason"] == "Read the diff and evidence."
+    assert tool_decision["details"]["commit"] == decided["commit"]
 
     approved = app.state.wiki.repository.find(page_id)
     assert approved.status == "approved"
@@ -590,6 +593,7 @@ async def test_review_decide_approves_from_the_atlas_token_and_audits_the_decisi
     assert decision_audits[0].details["scope"] == "atlas"
     assert decision_audits[0].details["review_item_id"] == item_id
     assert decision_audits[0].details["decision"] == "approved"
+    assert decision_audits[0].details["reason"] == "Read the diff and evidence."
     assert tool_calls and tool_calls[-1].details["status"] == "ok"
 
 
@@ -630,8 +634,10 @@ async def test_review_decide_requires_a_reason_for_reject_and_changes_requested(
     assert item["status"] == "changes_requested"
     assert item["decided_by"] == "atlas"
     assert item["reason"] == "Add a worked example."
-    assert item["audit"][-1]["action"] == "review.changes_requested"
-    assert item["audit"][-1]["details"]["reason"] == "Add a worked example."
+    changed_audit = next(
+        entry for entry in item["audit"] if entry["action"] == "review.changes_requested"
+    )
+    assert changed_audit["details"]["reason"] == "Add a worked example."
     assert app.state.wiki.repository.find(page_id).status == "draft"
     assert changed["commit"] is None
 
@@ -653,8 +659,10 @@ async def test_review_decide_requires_a_reason_for_reject_and_changes_requested(
             },
         )
     assert rejected["review_item"]["status"] == "rejected"
-    assert rejected["review_item"]["audit"][-1]["action"] == "review.rejected"
-    assert rejected["review_item"]["audit"][-1]["details"]["reason"] == "The claim has no evidence."
+    rejected_audit = next(
+        entry for entry in rejected["review_item"]["audit"] if entry["action"] == "review.rejected"
+    )
+    assert rejected_audit["details"]["reason"] == "The claim has no evidence."
 
 
 async def test_review_decide_blocks_approval_until_the_evidence_gate_is_satisfied(

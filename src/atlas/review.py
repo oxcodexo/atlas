@@ -949,10 +949,6 @@ class ReviewService:
                 "diff": diff,
                 "evidence": await self._evidence_status(session, row),
                 "audit": await self._audit_entries(session, row),
-                # The Approvals page stays the full-diff fallback for chat, so the
-                # decision output carries a stable link rather than a path the
-                # agent has to assemble from the public base URL.
-                "approvals_url": f"{self.public_base_url.rstrip('/')}/system/approvals",
             }
         )
         return item

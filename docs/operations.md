@@ -655,8 +655,9 @@ proposal, current and proposed content, diff, evidence status, audit trail, and
 an `approvals_url` for the full page. ATLAS summarizes the item, asks
 **Approve**, **Reject**, or **Request changes** through `ask_user`, and records
 the choice with `atlas-atlas__review_decide`. Reject and Request changes require
-a reason; approval is refused while the evidence gate is unsatisfied
-(`review.evidence_required` with a `block_reason` in the MCP error details).
+a reason; approval is refused while the evidence gate is unsatisfied, returning
+`mcp.conflict` with `details.review_error` set to `review.evidence_required` and
+a `block_reason` in the error details.
 ATLAS links the full Approvals page for exam-critical items or when the chat
 summary is not enough.
 

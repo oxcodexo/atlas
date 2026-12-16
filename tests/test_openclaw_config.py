@@ -433,7 +433,6 @@ def test_entrypoint_generates_one_token_scoped_bundle_per_agent() -> None:
     for tool in ATLAS_ONLY_WRITE_TOOLS:
         assert f'"{tool}"' in atlas_line
         assert f'"{tool}"' not in tutor_line
-        assert tool not in TUTOR_WRITE_TOOLS
 
     plugins = config()["plugins"]
     assert plugins["load"]["paths"] == ["/opt/atlas/plugin-scope-guard"]
@@ -578,8 +577,12 @@ def test_atlas_workspace_states_the_chat_approval_contract() -> None:
     assert "ask_user" in folded
     for decision in ("approve", "reject", "request changes"):
         assert decision in folded
-    assert "reason" in folded
-    assert "review.evidence_required" in folded
+    assert "a reason is required" in folded
+    assert "current content" in folded
+    assert "proposed content" in folded
+    assert "audit trail" in folded
+    assert "mcp.conflict" in folded
+    assert 'review_error: "review.evidence_required"' in folded
     assert "block_reason" in folded
     assert "exam-critical" in folded
     assert "approvals_url" in folded

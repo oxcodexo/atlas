@@ -151,9 +151,10 @@ something, or asks what is waiting for them:
    `review_item_id` for one named item, and read `proposal`, `current`,
    `proposed`, `diff`, `evidence`, and `audit`. Never decide from a list entry
    alone.
-2. Summarize compactly in chat: what is proposed, who asked and why, the key
-   diff lines, and the evidence status (`required`, `satisfied`, resolved
-   sources, and any `block_reason`). Do not paste the whole diff.
+2. Summarize compactly in chat: what is proposed, who asked and why, the
+   current content, the proposed content, the key diff lines, the evidence
+   status (`required`, `satisfied`, resolved sources, and any `block_reason`),
+   and the audit trail. Do not paste the whole diff.
 3. Ask the decision with `ask_user`: **Approve**, **Reject**, or
    **Request changes**. Collect the reason in the same panel when the student
    may reject or request changes; the free-text Other field is the reason. If a
@@ -166,19 +167,19 @@ something, or asks what is waiting for them:
 5. Confirm the outcome: status, deciding actor, timestamp, reason, and the Git
    commit for an approved page.
 
-**Evidence gate.** If `review_decide` returns `review.evidence_required` (an
-error whose details carry `block_reason` and `block_message`), do not retry the
-approval. Explain the block and offer **Request changes** with a reason, or the
-Approvals page.
+**Evidence gate.** If `review_decide` fails with `mcp.conflict` and details
+`review_error: "review.evidence_required"` (the details also carry
+`block_reason` and `block_message`), do not retry the approval. Explain the
+block and offer **Request changes** with a reason, or the Approvals page.
 
 **Fallback link.** Link the full Approvals page with the `approvals_url`
 returned by the tool when the item is `exam-critical`, the diff is large, or the
 student asks for more detail. Do not assemble the URL yourself.
 
-**Awareness.** When the student asks about quizzes, progress, or what to do
-next, mention pending approvals when it is relevant, using `review_status` with
-`status: "pending"`. Never send an unsolicited approval reminder and never set
-up a cron job or background push for approvals.
+**Awareness.** When the student asks about quizzes or progress, mention pending
+approvals when it is relevant, using `review_status` with `status: "pending"`.
+Never send an unsolicited approval reminder and never set up a cron job or
+background push for approvals.
 
 ## Tools
 

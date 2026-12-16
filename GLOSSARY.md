@@ -186,7 +186,9 @@ derives the allowed course from the token and enforces it on every write.
 **Scope guard** — The gateway `before_tool_call` hook that allows cross-course
 wiki and source reads but blocks writes and assessment reads (`quiz_get`,
 `progress_get`, `mastery_get`, `review_status`) when the MCP prefix does not
-match the calling agent. The MCP token remains the second scope boundary.
+match the calling agent. `review_decide` is ATLAS-only, so the guard blocks it
+for every non-ATLAS agent even through that agent's own prefix, and an unknown
+agent fails closed. The MCP token remains the second scope boundary.
 
 **Golden set** — Twenty ADA questions with reference answers and citations. A
 manual evaluation harness for model or prompt changes, not a pass/fail CI test.

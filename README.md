@@ -73,10 +73,10 @@ on **Wiki**. Use the **Open ATLAS** link to open the Control UI learning home
 (`http://127.0.0.1:18789/chat/atlas`); paste `OPENCLAW_GATEWAY_TOKEN` from
 `.env` when the Control UI asks for it. The Control UI is where quizzes,
 progress, and approvals happen. ATLAS reads a pending approval with
-`review_status`, summarizes the proposal, diff, evidence, and audit trail, asks
-**Approve**, **Reject**, or **Request changes** through the structured question
-tool, and records the decision with `review_decide`; the **Approvals** page
-remains the full-diff fallback. In the study app, open **System** to see
+`review_status`, summarizes the proposal, current and proposed content, diff,
+evidence, and audit trail, asks **Approve**, **Reject**, or **Request changes**
+through the structured question tool, and records the decision with
+`review_decide`; the **Approvals** page remains the full-diff fallback. In the study app, open **System** to see
 database, API, worker, gateway, and router health, run the model doctor, and
 reach **Approvals**; **Sources** and **Wiki** manage the library. The interface
 defaults to English; choose French under **Settings → Language**. The preference
