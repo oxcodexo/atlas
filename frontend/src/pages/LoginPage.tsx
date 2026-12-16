@@ -25,7 +25,7 @@ export function LoginPage() {
   }
 
   if (status === "authenticated" && !submitting) {
-    return <Navigate to="/" replace />;
+    return <Navigate to="/wiki" replace />;
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -35,7 +35,7 @@ export function LoginPage() {
     try {
       await login(username, password);
       const state = location.state as LoginLocationState | null;
-      navigate(state?.from ?? "/", { replace: true });
+      navigate(state?.from ?? "/wiki", { replace: true });
     } catch (caught) {
       setError(translateApiError(caught, t, "login.failed"));
       setSubmitting(false);

@@ -91,7 +91,7 @@ function auditLabel(t: TFunction, action: string): string {
   return translated === key ? action : translated;
 }
 
-export function ReviewPage() {
+export function ApprovalsPage() {
   const { t, i18n } = useTranslation();
   const [kind, setKind] = useState<Filter<ReviewKind>>("all");
   const [tier, setTier] = useState<Filter<ReviewTier>>("all");
@@ -228,6 +228,9 @@ export function ReviewPage() {
           <p className="muted">{t("review.lead")}</p>
         </div>
         <div className="wiki-actions">
+          <Link className="ghost" to="/system">
+            {t("review.backToSystem")}
+          </Link>
           <button
             type="button"
             className="ghost"

@@ -1071,6 +1071,14 @@ export async function seedReviewItem(): Promise<ReviewItemResponse> {
   });
 }
 
+export interface PendingReviewCountResponse {
+  pending_count: number;
+}
+
+export async function getPendingReviewCount(): Promise<PendingReviewCountResponse> {
+  return request<PendingReviewCountResponse>("/api/review/pending-count");
+}
+
 export type QuizMode =
   | "multiple_choice"
   | "numeric"

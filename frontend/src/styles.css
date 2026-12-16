@@ -360,6 +360,37 @@ textarea:focus {
   font-weight: 600;
 }
 
+.open-atlas {
+  flex: none;
+  white-space: nowrap;
+}
+
+.quick-links .link-stack {
+  justify-items: start;
+}
+
+.approvals-link {
+  display: flex;
+  width: min(100%, 22rem);
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.6rem 0.8rem;
+  border: 1px solid var(--line);
+  border-radius: 0.65rem;
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.approvals-link:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.quick-links .sensitivity-note {
+  margin-bottom: 0;
+}
+
 /* System page */
 
 .overall-banner {

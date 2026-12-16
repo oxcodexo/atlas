@@ -14,7 +14,7 @@ import uuid
 from datetime import datetime
 from typing import Any, Literal, cast
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from atlas.config import Settings
@@ -208,6 +208,12 @@ class ReviewService:
         statement = statement.order_by(ReviewItem.created_at.desc(), ReviewItem.id).limit(limit)
         rows = list(await session.scalars(statement))
         return [self._summary(row) for row in rows]
+
+    async def count_pending(self, session: AsyncSession) -> int:
+        value = await session.scalar(
+            select(func.count()).select_from(ReviewItem).where(ReviewItem.status == "pending")
+        )
+        return int(value or 0)
 
     async def get_item(self, session: AsyncSession, item_id: uuid.UUID) -> dict[str, Any]:
         row = await session.get(ReviewItem, item_id)

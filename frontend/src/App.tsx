@@ -4,13 +4,13 @@ import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { useAuth } from "./auth";
 import { LoadingScreen } from "./components/LoadingScreen";
 import { AppLayout } from "./pages/AppLayout";
-import { DashboardPage } from "./pages/DashboardPage";
+import { ApprovalsPage } from "./pages/ApprovalsPage";
 import { LoginPage } from "./pages/LoginPage";
+import { MovedToChatPage } from "./pages/MovedToChatPage";
 import { ProgressConceptPage } from "./pages/ProgressConceptPage";
 import { ProgressPage } from "./pages/ProgressPage";
 import { QuizDetailPage } from "./pages/QuizDetailPage";
 import { QuizIndexPage } from "./pages/QuizIndexPage";
-import { ReviewPage } from "./pages/ReviewPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { SourcesPage } from "./pages/SourcesPage";
 import { SourceViewerPage } from "./pages/SourceViewerPage";
@@ -60,7 +60,24 @@ export function App() {
     <Routes>
       <Route path="/login" element={<LoginPage />} />
       <Route element={<ProtectedRoutes />}>
-        <Route path="/" element={<DashboardPage />} />
+        <Route
+          path="/"
+          element={
+            <MovedToChatPage
+              titleKey="moved.dashboard.title"
+              leadKey="moved.dashboard.lead"
+            />
+          }
+        />
+        <Route
+          path="/dashboard"
+          element={
+            <MovedToChatPage
+              titleKey="moved.dashboard.title"
+              leadKey="moved.dashboard.lead"
+            />
+          }
+        />
         <Route path="/sources" element={<SourcesPage />} />
         <Route path="/sources/:sourceId" element={<SourceViewerPage />} />
         <Route path="/search" element={<LegacySearchRedirect />} />
@@ -73,11 +90,15 @@ export function App() {
           path="/progress/concepts/:conceptId"
           element={<ProgressConceptPage />}
         />
-        <Route path="/review" element={<ReviewPage />} />
+        <Route
+          path="/review"
+          element={<Navigate to="/system/approvals" replace />}
+        />
         <Route path="/system" element={<SystemPage />} />
+        <Route path="/system/approvals" element={<ApprovalsPage />} />
         <Route path="/settings" element={<SettingsPage />} />
       </Route>
-      <Route path="*" element={<Navigate to="/" replace />} />
+      <Route path="*" element={<Navigate to="/wiki" replace />} />
     </Routes>
   );
 }

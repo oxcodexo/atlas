@@ -14,7 +14,7 @@ test("creates, edits, approves, and searches a Git-backed wiki note", async ({
   await page.getByLabel("Username").fill("student");
   await page.getByLabel("Password").fill(password);
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page).toHaveURL("http://127.0.0.1:8010/");
+  await expect(page).toHaveURL("http://127.0.0.1:8010/wiki");
 
   await page.goto("/settings");
   const english = page.locator('input[name="language"][value="en"]');
@@ -86,7 +86,7 @@ test("creates, edits, approves, and searches a Git-backed wiki note", async ({
     "needs a base case",
   );
 
-  await page.getByRole("link", { name: "Review" }).click();
+  await page.goto("/system/approvals");
   await expect(page.getByTestId("review-detail")).toContainText(title);
   await page.getByTestId("review-reason").fill("Proposal reviewed in e2e.");
   await page.getByTestId("review-approve").click();

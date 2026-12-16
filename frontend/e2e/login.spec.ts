@@ -20,12 +20,6 @@ test("the interface defaults to English and remembers French after reload", asyn
   await expect(page).toHaveURL("http://127.0.0.1:8010/system");
   await expect(page.getByRole("heading", { name: "System", exact: true })).toBeVisible();
 
-  await page.getByRole("link", { name: "Dashboard" }).click();
-  await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
-
-  await page.getByRole("link", { name: "System", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "System", exact: true })).toBeVisible();
-
   for (const service of ["api", "database", "worker", "gateway", "router"]) {
     await expect(page.getByTestId(`service-${service}`)).toBeVisible();
   }
@@ -56,7 +50,7 @@ test("the interface defaults to English and remembers French after reload", asyn
   await expect(
     page.getByRole("heading", { name: "Paramètres" }),
   ).toBeVisible();
-  await expect(page.getByRole("link", { name: "Tableau de bord" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Sources" })).toBeVisible();
 
   await page.getByRole("radio", { name: "Anglais" }).click();
   await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();

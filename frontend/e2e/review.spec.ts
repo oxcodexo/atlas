@@ -9,7 +9,7 @@ test("seeded draft shows a diff and can be approved end to end", async ({
   await page.getByLabel("Username").fill("student");
   await page.getByLabel("Password").fill(password);
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page).toHaveURL("http://127.0.0.1:8010/");
+  await expect(page).toHaveURL("http://127.0.0.1:8010/wiki");
 
   await page.goto("/settings");
   const english = page.locator('input[name="language"][value="en"]');
@@ -18,9 +18,9 @@ test("seeded draft shows a diff and can be approved end to end", async ({
     await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
   }
 
-  await page.getByRole("link", { name: "Review" }).click();
+  await page.goto("/system/approvals");
   await expect(
-    page.getByRole("heading", { name: "Review queue" }),
+    page.getByRole("heading", { name: "Approvals", exact: true }),
   ).toBeVisible();
 
   await page.getByTestId("review-seed").click();
@@ -32,6 +32,7 @@ test("seeded draft shows a diff and can be approved end to end", async ({
   );
   await expect(page.getByTestId("review-diff")).toContainText("Recursion");
   await expect(page.getByTestId("review-evidence-block")).toHaveCount(0);
+  await expect(page.getByTestId("review-detail")).toContainText("Submitted");
 
   await page.getByTestId("review-reason").fill("Verified in the demo.");
   await page.getByTestId("review-approve").click();
@@ -45,16 +46,16 @@ test("seeded draft shows a diff and can be approved end to end", async ({
   await expect(page.getByTestId("wiki-readonly")).toBeVisible();
 });
 
-test("requests changes with a reason from the review queue", async ({ page }) => {
+test("requests changes with a reason from Approvals", async ({ page }) => {
   await page.goto("/login");
   await page.getByLabel("Username").fill("student");
   await page.getByLabel("Password").fill(password);
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page).toHaveURL("http://127.0.0.1:8010/");
+  await expect(page).toHaveURL("http://127.0.0.1:8010/wiki");
 
-  await page.getByRole("link", { name: "Review" }).click();
+  await page.goto("/system/approvals");
   await expect(
-    page.getByRole("heading", { name: "Review queue" }),
+    page.getByRole("heading", { name: "Approvals", exact: true }),
   ).toBeVisible();
 
   await page.getByTestId("review-seed").click();
@@ -81,7 +82,7 @@ test("reviewer inspects and approves a low-confidence short-answer grade", async
   await page.getByLabel("Username").fill("student");
   await page.getByLabel("Password").fill(password);
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page).toHaveURL("http://127.0.0.1:8010/");
+  await expect(page).toHaveURL("http://127.0.0.1:8010/wiki");
 
   await page.goto("/settings");
   const english = page.locator('input[name="language"][value="en"]');

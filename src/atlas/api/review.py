@@ -78,6 +78,15 @@ async def list_review_items(
     return {"items": items}
 
 
+@router.get("/pending-count")
+async def pending_review_count(
+    request: Request,
+    session: Annotated[AuthSession, Depends(get_current_session)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> dict[str, int]:
+    return {"pending_count": await _review(request).count_pending(db)}
+
+
 @router.get("/items/{item_id}")
 async def get_review_item(
     item_id: str,

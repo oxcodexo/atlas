@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Link } from "react-router-dom";
 
 import {
   getAudit,
   getBackups,
   getDoctor,
   getHealth,
+  getPendingReviewCount,
   getUsage,
   runDoctor,
   type AuditEntry,
@@ -17,6 +19,7 @@ import {
   type UsageSummary,
 } from "../api";
 import { TechnicalDetails } from "../components/TechnicalDetails";
+import { isLoopbackOrigin, studySessionUrl } from "../controlUi";
 import { translateApiError, translateCode } from "../errors";
 import { formatBytes, formatDate, formatNumber } from "../format";
 import { hasTranslation } from "../i18n";
@@ -38,7 +41,10 @@ export function SystemPage() {
   const [backups, setBackups] = useState<BackupSnapshot | null>(null);
   const [audit, setAudit] = useState<AuditEntry[]>([]);
   const [usage, setUsage] = useState<UsageSummary | null>(null);
+  const [pendingCount, setPendingCount] = useState<number | null>(null);
+  const [pendingError, setPendingError] = useState<string | null>(null);
   const [operationsError, setOperationsError] = useState<string | null>(null);
+  const showRouter = isLoopbackOrigin();
 
   const load = useCallback(async () => {
     try {
@@ -80,16 +86,30 @@ export function SystemPage() {
     }
   }, [t]);
 
+  const loadPendingApprovals = useCallback(async () => {
+    try {
+      const approvals = await getPendingReviewCount();
+      setPendingCount(approvals.pending_count);
+      setPendingError(null);
+    } catch (caught) {
+      setPendingError(
+        translateApiError(caught, t, "system.approvalsLoadFailed"),
+      );
+    }
+  }, [t]);
+
   useEffect(() => {
     void load();
     void loadDoctor();
     void loadOperations();
+    void loadPendingApprovals();
     const timer = window.setInterval(() => {
       void load();
       void loadOperations();
+      void loadPendingApprovals();
     }, 15_000);
     return () => window.clearInterval(timer);
-  }, [load, loadDoctor, loadOperations]);
+  }, [load, loadDoctor, loadOperations, loadPendingApprovals]);
 
   async function handleRunDoctor() {
     setRunningDoctor(true);
@@ -116,6 +136,54 @@ export function SystemPage() {
           {t("system.checkNow")}
         </button>
       </header>
+
+      <article className="panel quick-links" data-testid="system-quick-links">
+        <div className="panel-heading">
+          <h2>{t("system.quickLinks")}</h2>
+        </div>
+        <div className="link-stack">
+          <a
+            className="button-link"
+            data-testid="system-open-atlas"
+            href={studySessionUrl()}
+            target="_blank"
+            rel="noreferrer"
+          >
+            {t("system.openAtlas")}
+          </a>
+          <Link
+            className="approvals-link"
+            data-testid="system-approvals-link"
+            to="/system/approvals"
+          >
+            <span>{t("system.approvalsLink")}</span>
+            <span
+              className="badge pending"
+              data-testid="pending-approvals-badge"
+            >
+              {pendingCount === null
+                ? "…"
+                : formatNumber(pendingCount, i18n.language)}
+            </span>
+          </Link>
+          {showRouter ? (
+            <a
+              data-testid="system-open-router"
+              href="http://127.0.0.1:20128"
+              target="_blank"
+              rel="noreferrer"
+            >
+              {t("system.openRouter")}
+            </a>
+          ) : null}
+        </div>
+        {pendingError ? (
+          <p className="form-error">{pendingError}</p>
+        ) : null}
+        <p className="sensitivity-note" data-testid="chat-cloud-warning">
+          {t("sensitivity.chatWarning")}
+        </p>
+      </article>
 
       {loading && health === null ? (
         <p className="muted">{t("system.checking")}</p>

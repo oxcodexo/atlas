@@ -50,7 +50,7 @@ test("sensitivity badges and the cloud-chat warning are visible to the owner", a
   await page.getByLabel("Username").fill("student");
   await page.getByLabel("Password").fill(password);
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page).toHaveURL("http://127.0.0.1:8010/");
+  await expect(page).toHaveURL("http://127.0.0.1:8010/wiki");
 
   await page.goto("/settings");
   const english = page.locator('input[name="language"][value="en"]');
@@ -59,7 +59,7 @@ test("sensitivity badges and the cloud-chat warning are visible to the owner", a
     await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
   }
 
-  await page.goto("/");
+  await page.goto("/system");
   await expect(page.getByTestId("chat-cloud-warning")).toContainText(
     "cloud-bound",
   );

@@ -515,6 +515,7 @@ and citation deep links, and logout.
 - `POST /api/wiki/pages/{id}/approve` and `/deprecate` — approve a draft through the review rules or deprecate a page, committing the result to Git (CSRF required).
 - `GET /api/wiki/lint` and `POST /api/wiki/reindex` — lint findings on demand and rebuild the database index from Markdown.
 - `GET /api/review/items` — list review items with `kind`, `tier`, `status`, and `course` filters.
+- `GET /api/review/pending-count` — total pending approval items, independent of list filters and page limits.
 - `GET /api/review/items/{id}` — review detail with the current/proposed diff, evidence status, and audit trail.
 - `POST /api/review/items` — submit a page, quiz item, or exam simulation for review (CSRF required).
 - `POST /api/review/items/{id}/decide` — approve, reject, or request changes; decisions are audited and page approvals commit to Git (CSRF required).

@@ -196,8 +196,9 @@ on the tailnet client. The gateway adds the tailnet Control UI origin to
 `controlUi.allowedOrigins`; the loopback origins stay allowlisted.
 
 The study app's **Open ATLAS** link follows the browser host: loopback opens
-`http://127.0.0.1:18789` or `http://localhost:18789`, while an HTTPS tailnet
-origin opens port `8443`. The 9Router dashboard link is shown only on loopback;
+`http://127.0.0.1:18789/chat/atlas` or `http://localhost:18789/chat/atlas`,
+while an HTTPS tailnet origin opens the pinned port `8443` at the same
+`/chat/atlas` path. The 9Router dashboard link is shown only on loopback;
 9Router is not exposed remotely by this script.
 
 ### Remote verification checklist

@@ -73,6 +73,50 @@ async def add_source_page(
     return source, page
 
 
+async def test_pending_review_count_comes_from_the_server_not_a_page_of_items(
+    client: httpx.AsyncClient, login
+) -> None:
+    headers = await authenticate(client, login)
+    item_ids: list[str] = []
+    for index in range(2):
+        page = (
+            await create_note(
+                client,
+                headers,
+                title=f"Pending count {index}",
+                body="A recursive function calls itself.",
+            )
+        ).json()["page"]
+        response = await submit_review(
+            client,
+            headers,
+            kind="wiki_page",
+            target_id=page["id"],
+        )
+        assert response.status_code == 201, response.text
+        item_ids.append(response.json()["item"]["id"])
+
+    listing = await client.get("/api/review/items", params={"status": "pending", "limit": 1})
+    assert listing.status_code == 200, listing.text
+    assert len(listing.json()["items"]) == 1
+
+    count = await client.get("/api/review/pending-count")
+    assert count.status_code == 200, count.text
+    assert count.json()["pending_count"] == 2
+
+    closed = await decide_review(
+        client,
+        headers,
+        item_ids[0],
+        "changes_requested",
+        reason="Needs an example.",
+    )
+    assert closed.status_code == 200, closed.text
+
+    count = await client.get("/api/review/pending-count")
+    assert count.json()["pending_count"] == 1
+
+
 async def test_review_queue_approves_a_draft_with_a_diff_git_commit_and_audit(
     client: httpx.AsyncClient, login, settings
 ) -> None:

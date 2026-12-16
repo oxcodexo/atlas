@@ -2,6 +2,7 @@ import { useTranslation } from "react-i18next";
 import { NavLink, Outlet, useNavigate } from "react-router-dom";
 
 import { useAuth } from "../auth";
+import { studySessionUrl } from "../controlUi";
 
 export function AppLayout() {
   const { t } = useTranslation();
@@ -26,17 +27,22 @@ export function AppLayout() {
           </div>
         </div>
         <nav aria-label={t("nav.label")}>
-          <NavLink to="/" end>
-            {t("nav.dashboard")}
-          </NavLink>
           <NavLink to="/sources">{t("nav.sources")}</NavLink>
           <NavLink to="/wiki">{t("nav.wiki")}</NavLink>
           <NavLink to="/quizzes">{t("nav.quizzes")}</NavLink>
           <NavLink to="/progress">{t("nav.progress")}</NavLink>
-          <NavLink to="/review">{t("nav.review")}</NavLink>
           <NavLink to="/system">{t("nav.system")}</NavLink>
           <NavLink to="/settings">{t("nav.settings")}</NavLink>
         </nav>
+        <a
+          className="button-link open-atlas"
+          data-testid="open-atlas"
+          href={studySessionUrl()}
+          target="_blank"
+          rel="noreferrer"
+        >
+          {t("nav.openAtlas")}
+        </a>
         <div className="account">
           <span>{user?.username}</span>
           <button type="button" className="ghost" onClick={handleLogout}>
