@@ -24,7 +24,14 @@ function call(toolName, agentId) {
   return handler({ toolName }, agentId === undefined ? {} : { agentId });
 }
 
-const ASSESSMENT_READ_TOOLS = ["quiz_get", "progress_get", "mastery_get", "review_status"];
+const ASSESSMENT_READ_TOOLS = [
+  "quiz_get",
+  "quiz_attempts",
+  "quiz_progress_get",
+  "progress_get",
+  "mastery_get",
+  "review_status",
+];
 
 test("allows cross-course wiki and source reads through any scoped prefix", () => {
   for (const tool of ["source_search", "source_get_page", "wiki_get", "wiki_index"]) {
@@ -40,6 +47,7 @@ test("allows an agent to write through its own prefix", () => {
     "review_submit",
     "quiz_generate",
     "quiz_grade",
+    "quiz_progress_save",
     "sandbox_run",
   ]) {
     assert.equal(call(`atlas-ada__${tool}`, "ada"), undefined);
@@ -50,6 +58,9 @@ test("allows assessment reads through the caller's own prefix", () => {
   for (const tool of ASSESSMENT_READ_TOOLS) {
     assert.equal(call(`atlas-ada__${tool}`, "ada"), undefined);
   }
+  assert.equal(call("atlas-atlas__quiz_get", "atlas"), undefined);
+  assert.equal(call("atlas-atlas__quiz_attempts", "atlas"), undefined);
+  assert.equal(call("atlas-atlas__quiz_progress_get", "atlas"), undefined);
   assert.equal(call("atlas-atlas__progress_get", "atlas"), undefined);
   assert.equal(call("atlas-atlas__mastery_get", "atlas"), undefined);
   assert.equal(call("atlas-atlas__review_status", "atlas"), undefined);
@@ -80,6 +91,7 @@ test("blocks every scoped write through another agent's prefix", () => {
     "review_submit",
     "quiz_generate",
     "quiz_grade",
+    "quiz_progress_save",
     "sandbox_run",
   ]) {
     const result = call(`atlas-codd__${tool}`, "ada");

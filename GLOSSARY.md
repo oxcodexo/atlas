@@ -185,10 +185,12 @@ derives the allowed course from the token and enforces it on every write.
 
 **Scope guard** — The gateway `before_tool_call` hook that allows cross-course
 wiki and source reads but blocks writes and assessment reads (`quiz_get`,
-`progress_get`, `mastery_get`, `review_status`) when the MCP prefix does not
-match the calling agent. `review_decide` is ATLAS-only, so the guard blocks it
-for every non-ATLAS agent even through that agent's own prefix, and an unknown
-agent fails closed. The MCP token remains the second scope boundary.
+`quiz_attempts`, `quiz_progress_get`, `progress_get`, `mastery_get`,
+`review_status`) when the MCP prefix does not match the calling agent.
+`review_decide` is ATLAS-only, so the guard blocks it for every non-ATLAS agent
+even through that agent's own prefix, and an unknown agent fails closed. The
+MCP token remains the second scope boundary and also enforces own-course access
+for `quiz_progress_save`, `quiz_progress_get`, and `quiz_attempts`.
 
 **Golden set** — Twenty ADA questions with reference answers and citations. A
 manual evaluation harness for model or prompt changes, not a pass/fail CI test.
@@ -208,11 +210,27 @@ folding accents, case, punctuation, and whitespace.
 ## Assessment and learning
 
 **Attempt** — One student submission to a generated quiz, with per-item
-answers, scores, feedback, citations, duration, and item/concept IDs.
+answers, scores, feedback, rationale, citations, mastery deltas, duration, and
+item/concept IDs. The stored attempt is a self-contained snapshot (`course`,
+`quiz_title`, `tier`, `difficulty`, `quiz_provenance`) so history and detail
+remain readable through `quiz_attempts` after the quiz is removed. ATLAS reads
+attempts across courses; a tutor reads only its own course.
 
 **Student-safe quiz view** — The quiz payload ATLAS receives while asking
-questions, with each item's `answer_key` omitted. Generation and grading remain
-tutor-only; no answer key reaches the asking path before the student submits.
+questions, with each item's `answer_key`, `starter_code`, and `rationale`
+withheld. `quiz_get`, `quiz_progress_get`, and `quiz_progress_save` use this
+view for ATLAS; a tutor sees full detail only for its own course, and
+cross-course tutor reads return `mcp.forbidden_scope`. Generation and grading
+remain tutor-only; no answer key reaches the asking path before the student
+submits.
+
+**Quiz progress** — Durable in-progress quiz state stored per quiz and student:
+`current_item_id`, submitted answers, `started_at`, and `updated_at`. ATLAS
+saves it with `quiz_progress_save` after each answer and resumes with
+`quiz_progress_get` after a timeout, cancelled turn, reload, or new session.
+Saving validates choices without grading, recording an attempt, or touching
+mastery. Pending-review, exam-critical unapproved, and otherwise unready
+quizzes are blocked until every item is approved.
 
 **Rubric** — The ordered criteria attached to a short-answer item. Each
 criterion has an ID, a label, a description, and a weight used to compute the

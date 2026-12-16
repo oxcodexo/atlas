@@ -32,6 +32,8 @@ READ_TOOLS = {
     "wiki_lint",
     "user_profile",
     "quiz_get",
+    "quiz_attempts",
+    "quiz_progress_get",
     "progress_get",
     "mastery_get",
 }
@@ -43,6 +45,7 @@ WRITE_TOOLS = {
     "review_decide",
     "quiz_generate",
     "quiz_grade",
+    "quiz_progress_save",
     "sandbox_run",
 }
 
@@ -344,8 +347,11 @@ async def test_mcp_exposes_stable_write_tool_schemas(app: Any, database: Databas
     assert "ATLAS only" in tools["review_decide"].description
     assert tools["quiz_generate"].annotations.read_only_hint is False
     assert tools["quiz_grade"].annotations.read_only_hint is False
+    assert tools["quiz_progress_save"].annotations.read_only_hint is False
     assert tools["sandbox_run"].annotations.read_only_hint is False
     assert tools["quiz_get"].annotations.read_only_hint is True
+    assert tools["quiz_attempts"].annotations.read_only_hint is True
+    assert tools["quiz_progress_get"].annotations.read_only_hint is True
     assert tools["progress_get"].annotations.read_only_hint is True
     assert tools["mastery_get"].annotations.read_only_hint is True
 
@@ -359,7 +365,10 @@ async def test_mcp_exposes_stable_write_tool_schemas(app: Any, database: Databas
     ]
     assert tools["quiz_generate"].input_schema["required"] == ["concept_ids"]
     assert tools["quiz_get"].input_schema["required"] == ["quiz_id"]
+    assert tools["quiz_attempts"].input_schema.get("required", []) == []
+    assert tools["quiz_progress_get"].input_schema.get("required", []) == []
     assert tools["quiz_grade"].input_schema["required"] == ["quiz_id", "answers"]
+    assert tools["quiz_progress_save"].input_schema["required"] == ["quiz_id"]
     assert tools["sandbox_run"].input_schema["required"] == ["exercise_id", "code"]
     assert tools["progress_get"].input_schema.get("required", []) == []
     assert tools["mastery_get"].input_schema.get("required", []) == []
@@ -369,6 +378,11 @@ async def test_mcp_exposes_stable_write_tool_schemas(app: Any, database: Databas
     assert "commit" in tools["review_decide"].output_schema["properties"]
     assert "quiz" in tools["quiz_generate"].output_schema["properties"]
     assert "attempt" in tools["quiz_grade"].output_schema["properties"]
+    assert "items" in tools["quiz_attempts"].output_schema["properties"]
+    assert "attempt" in tools["quiz_attempts"].output_schema["properties"]
+    assert "in_progress" in tools["quiz_progress_get"].output_schema["properties"]
+    assert "progress" in tools["quiz_progress_get"].output_schema["properties"]
+    assert "progress" in tools["quiz_progress_save"].output_schema["properties"]
     assert "concepts" in tools["progress_get"].output_schema["properties"]
     assert "concept" in tools["mastery_get"].output_schema["properties"]
     assert set(tools["sandbox_run"].output_schema["properties"]) == {

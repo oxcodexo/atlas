@@ -25,10 +25,11 @@ import re
 import time
 import uuid
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any, Literal, cast
 
 import httpx
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from atlas.code_exercises import get_code_exercise, select_code_exercises
@@ -36,8 +37,25 @@ from atlas.config import Settings
 from atlas.drafting import LANGUAGE_NAMES, resolve_request_language
 from atlas.evidence import EvidenceRecord, EvidenceResolver, ResolvedEvidence
 from atlas.language import LanguageSource, UserLanguage
-from atlas.models import AuditLog, Quiz, QuizAttempt, QuizItem, WikiEvidence, WikiPage, utcnow
-from atlas.progress import GradedAnswer
+from atlas.models import (
+    AuditLog,
+    ConceptMastery,
+    Quiz,
+    QuizAttempt,
+    QuizItem,
+    QuizProgress,
+    WikiEvidence,
+    WikiPage,
+    utcnow,
+)
+from atlas.progress import (
+    DIFFICULTY_WEIGHTS,
+    MASTERY_PRIOR_ALPHA,
+    MASTERY_PRIOR_BETA,
+    GradedAnswer,
+    apply_score,
+    decay_estimate,
+)
 from atlas.progress import record_attempt as record_mastery_attempt
 from atlas.review import ReviewService
 from atlas.sandbox import SandboxClient, SandboxError
@@ -801,17 +819,11 @@ class QuizService:
         reveal = quiz.status != "approved" if include_answers is None else include_answers
         return await self._detail(session, quiz, include_answers=reveal)
 
-    async def submit_attempt(
+    async def _ready_items(
         self,
         session: AsyncSession,
-        *,
-        quiz_id: uuid.UUID,
-        user_id: int,
-        actor: str,
-        answers: list[SubmittedAnswer],
-        duration_seconds: int,
-    ) -> dict[str, Any]:
-        quiz = await self._quiz_or_raise(session, quiz_id)
+        quiz: Quiz,
+    ) -> list[QuizItem]:
         rows = list(
             await session.scalars(
                 select(QuizItem)
@@ -826,6 +838,229 @@ class QuizService:
                 status_code=409,
                 details={"quiz_id": str(quiz.id), "status": quiz.status},
             )
+        return rows
+
+    async def _progress_or_none(
+        self,
+        session: AsyncSession,
+        *,
+        quiz_id: uuid.UUID,
+        user_id: int,
+    ) -> QuizProgress | None:
+        return await session.scalar(
+            select(QuizProgress).where(
+                QuizProgress.quiz_id == quiz_id,
+                QuizProgress.user_id == user_id,
+            )
+        )
+
+    @staticmethod
+    def _progress_detail(progress: QuizProgress, quiz: Quiz) -> dict[str, Any]:
+        return {
+            "quiz_id": str(quiz.id),
+            "course": quiz.course,
+            "quiz_title": quiz.title,
+            "current_item_id": progress.current_item_id,
+            "answers": json_safe(progress.answers or []),
+            "started_at": isoformat(progress.started_at),
+            "updated_at": isoformat(progress.updated_at),
+        }
+
+    async def get_progress(
+        self,
+        session: AsyncSession,
+        *,
+        quiz_id: uuid.UUID,
+        user_id: int,
+    ) -> dict[str, Any]:
+        quiz = await self._quiz_or_raise(session, quiz_id)
+        await self._ready_items(session, quiz)
+        progress = await self._progress_or_none(session, quiz_id=quiz.id, user_id=user_id)
+        return {
+            "quiz": await self._detail(session, quiz, include_answers=False),
+            "progress": (self._progress_detail(progress, quiz) if progress is not None else None),
+        }
+
+    async def list_progress(
+        self,
+        session: AsyncSession,
+        *,
+        user_id: int,
+        course: str | None = None,
+        limit: int = 20,
+    ) -> list[dict[str, Any]]:
+        statement = (
+            select(QuizProgress)
+            .join(Quiz, Quiz.id == QuizProgress.quiz_id)
+            .where(
+                QuizProgress.user_id == user_id,
+                Quiz.status == "approved",
+            )
+            .order_by(QuizProgress.updated_at.desc(), QuizProgress.id)
+            .limit(limit)
+        )
+        if course is not None:
+            statement = statement.where(Quiz.course == course)
+        rows = list(await session.scalars(statement))
+        entries: list[dict[str, Any]] = []
+        for progress in rows:
+            quiz = await session.get(Quiz, progress.quiz_id)
+            if quiz is None:
+                continue
+            try:
+                await self._ready_items(session, quiz)
+            except QuizError:
+                continue
+            entries.append(
+                {
+                    "progress": self._progress_detail(progress, quiz),
+                    "quiz": await self._detail(session, quiz, include_answers=False),
+                }
+            )
+        return entries
+
+    async def save_progress(
+        self,
+        session: AsyncSession,
+        *,
+        quiz_id: uuid.UUID,
+        user_id: int,
+        current_item_id: str | None,
+        answers: list[SubmittedAnswer],
+    ) -> dict[str, Any]:
+        quiz = await self._quiz_or_raise(session, quiz_id)
+        rows = await self._ready_items(session, quiz)
+        items_by_id = {str(row.id): row for row in rows}
+        if current_item_id is not None and current_item_id not in items_by_id:
+            raise QuizError(
+                "quiz.progress_invalid_item",
+                "The current item does not belong to this quiz.",
+                status_code=422,
+                details={"quiz_id": str(quiz.id), "item_id": current_item_id},
+            )
+        seen: set[str] = set()
+        normalized: list[dict[str, Any]] = []
+        for submitted in answers:
+            if submitted.item_id not in items_by_id:
+                raise QuizError(
+                    "quiz.attempt_unknown_item",
+                    "The attempt references an item that does not belong to this quiz.",
+                    status_code=422,
+                    details={"item_id": submitted.item_id},
+                )
+            if submitted.item_id in seen:
+                raise QuizError(
+                    "quiz.attempt_duplicate_item",
+                    "The attempt contains more than one answer for the same item.",
+                    status_code=422,
+                    details={"item_id": submitted.item_id},
+                )
+            seen.add(submitted.item_id)
+            self._validate_progress_answer(items_by_id[submitted.item_id], submitted)
+            normalized.append(
+                {
+                    "item_id": submitted.item_id,
+                    "choice_id": submitted.choice_id,
+                    "value": submitted.value,
+                }
+            )
+        progress = await self._progress_or_none(session, quiz_id=quiz.id, user_id=user_id)
+        now = utcnow()
+        if progress is None:
+            progress = QuizProgress(
+                quiz_id=quiz.id,
+                user_id=user_id,
+                started_at=now,
+                updated_at=now,
+            )
+            session.add(progress)
+        progress.current_item_id = current_item_id
+        progress.answers = json_safe(normalized)
+        progress.updated_at = now
+        await session.commit()
+        return {
+            "quiz": await self._detail(session, quiz, include_answers=False),
+            "progress": self._progress_detail(progress, quiz),
+        }
+
+    @staticmethod
+    def _validate_progress_answer(item: QuizItem, submitted: SubmittedAnswer) -> None:
+        if item.mode == "multiple_choice":
+            if submitted.choice_id is None or submitted.value is not None:
+                raise QuizError(
+                    "quiz.attempt_invalid_answer",
+                    "A multiple-choice answer must name exactly one choice.",
+                    status_code=422,
+                    details={"item_id": str(item.id), "mode": item.mode},
+                )
+            choices = {
+                str(choice.get("id"))
+                for choice in item.choices or []
+                if isinstance(choice, dict) and choice.get("id") is not None
+            }
+            if submitted.choice_id not in choices:
+                raise QuizError(
+                    "quiz.attempt_invalid_choice",
+                    "The submitted choice does not belong to this item.",
+                    status_code=422,
+                    details={"item_id": str(item.id), "choice_id": submitted.choice_id},
+                )
+            return
+        if item.mode == "numeric":
+            if submitted.value is None or submitted.choice_id is not None:
+                raise QuizError(
+                    "quiz.attempt_invalid_answer",
+                    "A numeric answer must provide one numeric value.",
+                    status_code=422,
+                    details={"item_id": str(item.id), "mode": item.mode},
+                )
+            if _parse_numeric_answer(submitted.value) is None:
+                raise QuizError(
+                    "quiz.attempt_invalid_number",
+                    "The submitted numeric answer is not a finite number.",
+                    status_code=422,
+                    details={"item_id": str(item.id)},
+                )
+            return
+        if item.mode in {SHORT_ANSWER, CODE}:
+            if submitted.value is None or submitted.choice_id is not None:
+                raise QuizError(
+                    "quiz.attempt_invalid_answer",
+                    "This item requires exactly one written answer.",
+                    status_code=422,
+                    details={"item_id": str(item.id), "mode": item.mode},
+                )
+            if not submitted.value.strip():
+                raise QuizError(
+                    "quiz.attempt_invalid_answer",
+                    (
+                        "A code answer must not be empty."
+                        if item.mode == CODE
+                        else "A short answer must provide one written response."
+                    ),
+                    status_code=422,
+                    details={"item_id": str(item.id), "mode": item.mode},
+                )
+            return
+        raise QuizError(
+            "quiz.attempt_invalid_answer",
+            "This item type cannot be answered.",
+            status_code=409,
+            details={"item_id": str(item.id), "mode": item.mode},
+        )
+
+    async def submit_attempt(
+        self,
+        session: AsyncSession,
+        *,
+        quiz_id: uuid.UUID,
+        user_id: int,
+        actor: str,
+        answers: list[SubmittedAnswer],
+        duration_seconds: int,
+    ) -> dict[str, Any]:
+        quiz = await self._quiz_or_raise(session, quiz_id)
+        rows = await self._ready_items(session, quiz)
         if duration_seconds < 0 or duration_seconds > QUIZ_ATTEMPT_MAX_DURATION_SECONDS:
             raise QuizError(
                 "quiz.attempt_invalid_duration",
@@ -909,11 +1144,22 @@ class QuizService:
             )
         ]
         now = utcnow()
+        await self._attach_mastery_deltas(
+            session,
+            user_id=user_id,
+            graded=graded,
+            submitted_at=now,
+        )
         attempt = QuizAttempt(
             id=attempt_id,
             quiz_id=quiz.id,
             user_id=user_id,
             created_by=actor,
+            course=quiz.course,
+            quiz_title=quiz.title,
+            tier=quiz.tier,
+            difficulty=quiz.difficulty,
+            quiz_provenance=json_safe(quiz.provenance or {}),
             mode=quiz.mode,
             score=sum(float(answer["score"]) for answer in graded) / len(rows),
             correct_count=correct_count,
@@ -965,8 +1211,98 @@ class QuizService:
                 ),
             )
         )
+        await session.execute(
+            delete(QuizProgress).where(
+                QuizProgress.quiz_id == quiz.id,
+                QuizProgress.user_id == user_id,
+            )
+        )
         await session.commit()
-        return self._attempt_detail(attempt, quiz)
+        return self._attempt_detail(attempt)
+
+    async def _attach_mastery_deltas(
+        self,
+        session: AsyncSession,
+        *,
+        user_id: int,
+        graded: list[dict[str, Any]],
+        submitted_at: datetime,
+    ) -> None:
+        eligible = [
+            answer
+            for answer in graded
+            if not (
+                isinstance(answer.get("judge"), dict)
+                and answer["judge"].get("review_status") == "pending"
+            )
+        ]
+        concept_ids = sorted(
+            {
+                str(concept_id).strip()
+                for answer in eligible
+                for concept_id in answer.get("concept_ids") or []
+                if str(concept_id).strip()
+            }
+        )
+        stored = (
+            {
+                row.concept_id: row
+                for row in await session.scalars(
+                    select(ConceptMastery).where(
+                        ConceptMastery.user_id == user_id,
+                        ConceptMastery.concept_id.in_(concept_ids),
+                    )
+                )
+            }
+            if concept_ids
+            else {}
+        )
+        state: dict[str, tuple[float, float]] = {}
+        for concept_id in concept_ids:
+            row = stored.get(concept_id)
+            if row is None:
+                state[concept_id] = (MASTERY_PRIOR_ALPHA, MASTERY_PRIOR_BETA)
+            else:
+                evidence_at = submitted_at
+                if row.last_evidence_at is not None and row.last_evidence_at > evidence_at:
+                    evidence_at = row.last_evidence_at
+                state[concept_id] = decay_estimate(
+                    row.alpha,
+                    row.beta,
+                    last_evidence_at=row.last_evidence_at,
+                    now=evidence_at,
+                )
+        for answer in graded:
+            deltas: list[dict[str, Any]] = []
+            judge = answer.get("judge")
+            pending = isinstance(judge, dict) and judge.get("review_status") == "pending"
+            if not pending:
+                score = max(0.0, min(1.0, float(answer.get("score", 0.0))))
+                weight = DIFFICULTY_WEIGHTS.get(str(answer.get("difficulty")), 1.0)
+                for concept_id in dict.fromkeys(
+                    str(concept_id).strip()
+                    for concept_id in answer.get("concept_ids") or []
+                    if str(concept_id).strip()
+                ):
+                    alpha, beta = state.get(concept_id, (MASTERY_PRIOR_ALPHA, MASTERY_PRIOR_BETA))
+                    before = alpha / (alpha + beta)
+                    alpha, beta = apply_score(
+                        alpha,
+                        beta,
+                        score=score,
+                        weight=weight,
+                    )
+                    after = alpha / (alpha + beta)
+                    state[concept_id] = (alpha, beta)
+                    deltas.append(
+                        {
+                            "concept_id": concept_id,
+                            "before": before,
+                            "after": after,
+                            "delta": after - before,
+                        }
+                    )
+            answer["mastery_delta"] = deltas
 
     async def list_attempts(
         self,
@@ -988,7 +1324,51 @@ class QuizService:
                 .limit(limit)
             )
         )
-        return [self._attempt_detail(row, quiz) for row in rows]
+        return [self._attempt_detail(row) for row in rows]
+
+    async def get_attempt(
+        self,
+        session: AsyncSession,
+        *,
+        attempt_id: uuid.UUID,
+        user_id: int,
+    ) -> dict[str, Any]:
+        attempt = await session.scalar(
+            select(QuizAttempt).where(
+                QuizAttempt.id == attempt_id,
+                QuizAttempt.user_id == user_id,
+            )
+        )
+        if attempt is None:
+            raise QuizError(
+                "quiz.attempt_not_found",
+                "The quiz attempt was not found.",
+                status_code=404,
+                details={"attempt_id": str(attempt_id)},
+            )
+        return self._attempt_detail(attempt)
+
+    async def list_attempt_history(
+        self,
+        session: AsyncSession,
+        *,
+        user_id: int,
+        course: str | None = None,
+        quiz_id: uuid.UUID | None = None,
+        limit: int = 20,
+    ) -> list[dict[str, Any]]:
+        statement = (
+            select(QuizAttempt)
+            .where(QuizAttempt.user_id == user_id)
+            .order_by(QuizAttempt.submitted_at.desc(), QuizAttempt.id)
+            .limit(limit)
+        )
+        if course is not None:
+            statement = statement.where(QuizAttempt.course == course)
+        if quiz_id is not None:
+            statement = statement.where(QuizAttempt.quiz_id == quiz_id)
+        rows = list(await session.scalars(statement))
+        return [self._attempt_detail(row) for row in rows]
 
     async def _grade_item(
         self,
@@ -1775,12 +2155,12 @@ class QuizService:
         resolved = await resolver.resolve_many(records)
         return [json_safe(evidence.as_dict()) for evidence in resolved]
 
-    def _attempt_detail(self, attempt: QuizAttempt, quiz: Quiz) -> dict[str, Any]:
+    def _attempt_detail(self, attempt: QuizAttempt) -> dict[str, Any]:
         return {
             "id": str(attempt.id),
-            "quiz_id": str(attempt.quiz_id),
-            "course": quiz.course,
-            "quiz_title": quiz.title,
+            "quiz_id": str(attempt.quiz_id) if attempt.quiz_id is not None else None,
+            "course": attempt.course,
+            "quiz_title": attempt.quiz_title,
             "mode": attempt.mode,
             "score": attempt.score,
             "correct_count": attempt.correct_count,
@@ -1791,9 +2171,9 @@ class QuizService:
             "answers": json_safe(attempt.answers or []),
             "ai_generated": attempt.ai_generated,
             "origin": attempt.origin,
-            "tier": quiz.tier,
-            "difficulty": quiz.difficulty,
-            "quiz_provenance": json_safe(quiz.provenance or {}),
+            "tier": attempt.tier,
+            "difficulty": attempt.difficulty,
+            "quiz_provenance": json_safe(attempt.quiz_provenance or {}),
             "created_by": attempt.created_by,
             "submitted_at": isoformat(attempt.submitted_at),
             "created_at": isoformat(attempt.created_at),
@@ -3070,7 +3450,9 @@ class QuizService:
                     "prompt": row.prompt,
                     "choices": json_safe(row.choices or []),
                     "answer_key": json_safe(answer_key) if include_answers else {},
-                    "starter_code": starter_code if isinstance(starter_code, str) else "",
+                    "starter_code": (
+                        starter_code if include_answers and isinstance(starter_code, str) else ""
+                    ),
                     "rationale": row.rationale if include_answers else "",
                     "difficulty": row.difficulty,
                     "concept_ids": list(row.concept_ids or []),

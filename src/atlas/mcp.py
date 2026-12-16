@@ -594,6 +594,13 @@ class QuizGradeInput(_Input):
     duration_seconds: int = Field(default=0, ge=0)
 
 
+class QuizMasteryDelta(_Output):
+    concept_id: str
+    before: float
+    after: float
+    delta: float
+
+
 class QuizGradedAnswer(_Output):
     item_id: str
     position: int
@@ -607,13 +614,14 @@ class QuizGradedAnswer(_Output):
     score: float
     rationale: str
     citations: list[QuizCitation]
+    mastery_delta: list[QuizMasteryDelta] = Field(default_factory=list)
     judge: dict[str, Any] | None = None
     sandbox: dict[str, Any] | None = None
 
 
 class QuizAttemptDetail(_Output):
     id: str
-    quiz_id: str
+    quiz_id: str | None = None
     course: str
     quiz_title: str
     mode: str
@@ -636,6 +644,68 @@ class QuizAttemptDetail(_Output):
 
 class QuizGradeOutput(_Output):
     attempt: QuizAttemptDetail
+
+
+class QuizAttemptsInput(_Input):
+    attempt_id: uuid.UUID | None = None
+    course: Course | None = None
+    quiz_id: uuid.UUID | None = None
+    limit: int = Field(default=20, ge=1, le=100)
+
+
+class QuizAttemptsOutput(_Output):
+    items: list[QuizAttemptDetail] = Field(default_factory=list)
+    attempt: QuizAttemptDetail | None = None
+
+
+class QuizProgressAnswer(_Output):
+    item_id: str
+    choice_id: str | None = None
+    value: str | None = None
+
+
+class QuizProgressState(_Output):
+    quiz_id: str
+    course: str
+    quiz_title: str
+    current_item_id: str | None = None
+    answers: list[QuizProgressAnswer] = Field(default_factory=list)
+    started_at: str
+    updated_at: str
+
+
+class QuizProgressGetInput(_Input):
+    quiz_id: uuid.UUID | None = None
+    course: Course | None = None
+    limit: int = Field(default=20, ge=1, le=100)
+
+
+class QuizProgressEntry(_Output):
+    quiz: QuizDetail
+    progress: QuizProgressState
+
+
+class QuizProgressGetOutput(_Output):
+    quiz: QuizDetail | None = None
+    progress: QuizProgressState | None = None
+    in_progress: list[QuizProgressEntry] = Field(default_factory=list)
+
+
+class QuizProgressAnswerInput(_Input):
+    item_id: str = Field(min_length=1, max_length=100)
+    choice_id: str | None = Field(default=None, max_length=100)
+    value: str | None = Field(default=None, max_length=8000)
+
+
+class QuizProgressSaveInput(_Input):
+    quiz_id: uuid.UUID
+    current_item_id: str | None = Field(default=None, min_length=1, max_length=100)
+    answers: list[QuizProgressAnswerInput] = Field(default_factory=list, max_length=100)
+
+
+class QuizProgressSaveOutput(_Output):
+    quiz: QuizDetail
+    progress: QuizProgressState
 
 
 class SandboxRunInput(_Input):
@@ -691,7 +761,7 @@ class SuggestedMasteryConcept(MasteryConcept):
 
 class ProgressAttempt(_Output):
     id: str
-    quiz_id: str
+    quiz_id: str | None = None
     quiz_title: str
     course: str
     score: float
@@ -791,6 +861,10 @@ def _audit_target(arguments: dict[str, Any]) -> dict[str, Any]:
     if isinstance(quiz_id, str):
         with contextlib.suppress(ValueError):
             target["quiz_id"] = str(uuid.UUID(quiz_id))
+    attempt_id = arguments.get("attempt_id")
+    if isinstance(attempt_id, str):
+        with contextlib.suppress(ValueError):
+            target["attempt_id"] = str(uuid.UUID(attempt_id))
     exercise_id = arguments.get("exercise_id")
     if isinstance(exercise_id, str) and EXERCISE_ID_PATTERN.fullmatch(exercise_id):
         target["exercise_id"] = exercise_id
@@ -971,11 +1045,40 @@ TOOL_DEFINITIONS = [
         name="quiz_get",
         title="Read a course quiz",
         description=(
-            "Read one quiz and its items. A tutor can read only its own course; "
-            "cross-course quizzes return mcp.forbidden_scope."
+            "Read one quiz and its items. ATLAS can read any course through the "
+            "student-safe view, which withholds every answer key, starter code, "
+            "and rationale. A tutor can read its own course with full detail; "
+            "cross-course tutor reads return mcp.forbidden_scope."
         ),
         input_schema=QuizGetInput.model_json_schema(),
         output_schema=QuizGetOutput.model_json_schema(),
+        annotations=READ_ONLY_ANNOTATIONS,
+    ),
+    types.Tool(
+        name="quiz_attempts",
+        title="Read quiz attempts",
+        description=(
+            "Read attempt history or one graded attempt detail with answers, "
+            "rationale, citations, and mastery deltas. ATLAS can read attempts "
+            "across courses; a tutor can read only its own course. Attempt "
+            "snapshots remain readable after their quiz is deleted."
+        ),
+        input_schema=QuizAttemptsInput.model_json_schema(),
+        output_schema=QuizAttemptsOutput.model_json_schema(),
+        annotations=READ_ONLY_ANNOTATIONS,
+    ),
+    types.Tool(
+        name="quiz_progress_get",
+        title="Read in-progress quiz state",
+        description=(
+            "Read durable in-progress state for one quiz, or list the student's "
+            "in-progress quizzes with their safe quiz views. ATLAS can read "
+            "every course; a tutor can read only its own course. Unready, "
+            "unapproved, or exam-critical quizzes still pending review are "
+            "blocked until every item is approved."
+        ),
+        input_schema=QuizProgressGetInput.model_json_schema(),
+        output_schema=QuizProgressGetOutput.model_json_schema(),
         annotations=READ_ONLY_ANNOTATIONS,
     ),
     types.Tool(
@@ -988,6 +1091,19 @@ TOOL_DEFINITIONS = [
         ),
         input_schema=QuizGradeInput.model_json_schema(),
         output_schema=QuizGradeOutput.model_json_schema(),
+        annotations=WRITE_ANNOTATIONS,
+    ),
+    types.Tool(
+        name="quiz_progress_save",
+        title="Save in-progress quiz state",
+        description=(
+            "Save durable in-progress quiz state: the current item and submitted "
+            "answers so far. ATLAS can save any course and a tutor can save only "
+            "its own course. Validation never grades, records an attempt, or "
+            "touches mastery; pending-review and unready quizzes are blocked."
+        ),
+        input_schema=QuizProgressSaveInput.model_json_schema(),
+        output_schema=QuizProgressSaveOutput.model_json_schema(),
         annotations=WRITE_ANNOTATIONS,
     ),
     types.Tool(
@@ -1430,6 +1546,9 @@ class MCPTools:
             "review_decide": (ReviewDecideInput, self._review_decide),
             "quiz_generate": (QuizGenerateInput, self._quiz_generate),
             "quiz_get": (QuizGetInput, self._quiz_get),
+            "quiz_attempts": (QuizAttemptsInput, self._quiz_attempts),
+            "quiz_progress_get": (QuizProgressGetInput, self._quiz_progress_get),
+            "quiz_progress_save": (QuizProgressSaveInput, self._quiz_progress_save),
             "quiz_grade": (QuizGradeInput, self._quiz_grade),
             "sandbox_run": (SandboxRunInput, self._sandbox_run),
             "progress_get": (ProgressGetInput, self._progress_get),
@@ -2539,6 +2658,7 @@ class MCPTools:
         *,
         scope: str,
         action: str,
+        allow_atlas: bool = False,
     ) -> Quiz:
         quiz = await session.get(Quiz, quiz_id)
         if quiz is None:
@@ -2547,7 +2667,7 @@ class MCPTools:
                 "The requested quiz was not found.",
                 details={"quiz_id": str(quiz_id)},
             )
-        if quiz.course != scope:
+        if not (allow_atlas and scope == "atlas") and quiz.course != scope:
             raise _forbidden_scope(
                 scope,
                 "This token cannot access quizzes outside its course.",
@@ -2599,7 +2719,20 @@ class MCPTools:
         )
 
     async def _quiz_get(self, arguments: QuizGetInput, scope: str) -> QuizGetOutput:
-        _require_tutor(scope, action="quiz_get")
+        if scope == "atlas":
+            async with self.app.state.db.session() as session:
+                detail = await self._quizzes().get_quiz(
+                    session,
+                    arguments.quiz_id,
+                    include_answers=False,
+                )
+            return QuizGetOutput(quiz=QuizDetail.model_validate(detail))
+        if scope not in COURSE_CODES:
+            raise _forbidden_scope(
+                scope,
+                "This tool is available only to ATLAS or a course tutor.",
+                action="quiz_get",
+            )
         async with self.app.state.db.session() as session:
             quiz = await self._load_quiz(
                 session,
@@ -2613,6 +2746,157 @@ class MCPTools:
                 include_answers=True,
             )
         return QuizGetOutput(quiz=QuizDetail.model_validate(detail))
+
+    async def _quiz_attempts(
+        self,
+        arguments: QuizAttemptsInput,
+        scope: str,
+    ) -> QuizAttemptsOutput:
+        course = _read_course_scope(scope, arguments.course, action="quiz_attempts")
+        async with self.app.state.db.session() as session:
+            user = await self._local_user(session)
+            quizzes = self._quizzes()
+            if arguments.attempt_id is not None:
+                attempt = await quizzes.get_attempt(
+                    session,
+                    attempt_id=arguments.attempt_id,
+                    user_id=user.id,
+                )
+                if scope in COURSE_CODES and attempt["course"] != scope:
+                    raise _forbidden_scope(
+                        scope,
+                        "This token cannot read quiz attempts outside its course.",
+                        action="quiz_attempts",
+                        course=attempt["course"],
+                        attempt_id=str(arguments.attempt_id),
+                    )
+                if course is not None and attempt["course"] != course:
+                    raise MCPToolError(
+                        "mcp.validation_error",
+                        "course does not match the attempt.",
+                        details={
+                            "errors": [
+                                {
+                                    "loc": ["course"],
+                                    "msg": "must match the attempt course",
+                                    "type": "value_error",
+                                }
+                            ],
+                            "attempt_id": str(arguments.attempt_id),
+                            "course": attempt["course"],
+                        },
+                    )
+                return QuizAttemptsOutput(attempt=QuizAttemptDetail.model_validate(attempt))
+            history = await quizzes.list_attempt_history(
+                session,
+                user_id=user.id,
+                course=course,
+                quiz_id=arguments.quiz_id,
+                limit=arguments.limit,
+            )
+        return QuizAttemptsOutput(
+            items=[QuizAttemptDetail.model_validate(item) for item in history]
+        )
+
+    async def _quiz_progress_get(
+        self,
+        arguments: QuizProgressGetInput,
+        scope: str,
+    ) -> QuizProgressGetOutput:
+        course = _read_course_scope(scope, arguments.course, action="quiz_progress_get")
+        async with self.app.state.db.session() as session:
+            user = await self._local_user(session)
+            quizzes = self._quizzes()
+            if arguments.quiz_id is not None:
+                quiz = await self._load_quiz(
+                    session,
+                    arguments.quiz_id,
+                    scope=scope,
+                    action="quiz_progress_get",
+                    allow_atlas=True,
+                )
+                if course is not None and quiz.course != course:
+                    raise MCPToolError(
+                        "mcp.validation_error",
+                        "course does not match the quiz.",
+                        details={
+                            "errors": [
+                                {
+                                    "loc": ["course"],
+                                    "msg": "must match the quiz course",
+                                    "type": "value_error",
+                                }
+                            ],
+                            "quiz_id": str(quiz.id),
+                            "course": quiz.course,
+                        },
+                    )
+                payload = await quizzes.get_progress(
+                    session,
+                    quiz_id=quiz.id,
+                    user_id=user.id,
+                )
+                progress = payload["progress"]
+                return QuizProgressGetOutput(
+                    quiz=QuizDetail.model_validate(payload["quiz"]),
+                    progress=(
+                        QuizProgressState.model_validate(progress) if progress is not None else None
+                    ),
+                )
+            entries = await quizzes.list_progress(
+                session,
+                user_id=user.id,
+                course=course,
+                limit=arguments.limit,
+            )
+        return QuizProgressGetOutput(
+            in_progress=[
+                QuizProgressEntry(
+                    quiz=QuizDetail.model_validate(entry["quiz"]),
+                    progress=QuizProgressState.model_validate(entry["progress"]),
+                )
+                for entry in entries
+            ]
+        )
+
+    async def _quiz_progress_save(
+        self,
+        arguments: QuizProgressSaveInput,
+        scope: str,
+    ) -> QuizProgressSaveOutput:
+        if scope != "atlas" and scope not in COURSE_CODES:
+            raise _forbidden_scope(
+                scope,
+                "This tool is available only to ATLAS or a course tutor.",
+                action="quiz_progress_save",
+            )
+        async with self.app.state.db.session() as session:
+            quiz = await self._load_quiz(
+                session,
+                arguments.quiz_id,
+                scope=scope,
+                action="quiz_progress_save",
+                allow_atlas=True,
+            )
+            user = await self._local_user(session)
+            payload = await self._quizzes().save_progress(
+                session,
+                quiz_id=quiz.id,
+                user_id=user.id,
+                current_item_id=arguments.current_item_id,
+                answers=[
+                    SubmittedAnswer(
+                        item_id=answer.item_id,
+                        choice_id=answer.choice_id,
+                        value=answer.value,
+                    )
+                    for answer in arguments.answers
+                ],
+            )
+        return QuizProgressSaveOutput(
+            quiz=QuizDetail.model_validate(payload["quiz"]),
+            progress=QuizProgressState.model_validate(payload["progress"]),
+        )
 
     async def _quiz_grade(self, arguments: QuizGradeInput, scope: str) -> QuizGradeOutput:
         _require_tutor(scope, action="quiz_grade")

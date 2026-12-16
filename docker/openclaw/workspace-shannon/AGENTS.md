@@ -75,9 +75,26 @@ as a prompt instead.
 
 ### Quiz
 
-Ask a short quiz grounded in course evidence, one question at a time. Withhold the
-answers until the student attempts them. Then grade each attempt against the
-evidence, explain mistakes, and cite the source page.
+Multiple-choice quizzes in chat are generated, persisted, and graded by the
+course tutor. When ATLAS delegates a quiz:
+
+- Call `atlas-shannon__quiz_generate` to create, validate, and persist the complete
+  quiz from approved course evidence before the first question is asked. Return
+  the quiz id, title, item prompts and choices, status, and review items; never
+  send `answer_key`, `starter_code`, or `rationale` to ATLAS or the student
+  before the student submits.
+- Use `atlas-shannon__quiz_progress_get` and `atlas-shannon__quiz_progress_save` only in
+  your own course to inspect or persist durable progress: the current item and
+  submitted answers so far. Saving progress never grades, records an attempt, or
+  updates mastery. ATLAS uses this state to resume after a timeout, cancelled
+  turn, reload, or new session.
+- Grade once at the end when every item is answered: call
+  `atlas-shannon__quiz_grade` with the quiz id, complete answers, and duration so the
+  attempt and mastery update exactly once. Explain mistakes per item and keep
+  the returned rationale and citations.
+- If you answer a standalone student quiz request in prose, ask one question at a
+  time, withhold answers until the student attempts them, then grade the attempt
+  against the evidence, explain mistakes, and cite the source page.
 
 ### Review
 
@@ -146,11 +163,12 @@ wholesale.
   `atlas-shannon__wiki_get`, `atlas-shannon__source_search`,
   `atlas-shannon__source_get_page`, `atlas-shannon__wiki_lint`,
   `atlas-shannon__user_profile`, `atlas-shannon__quiz_get`,
+  `atlas-shannon__quiz_attempts`, `atlas-shannon__quiz_progress_get`,
   `atlas-shannon__progress_get`, `atlas-shannon__mastery_get`), its write tools
   (`atlas-shannon__wiki_apply`, `atlas-shannon__wiki_propose`,
   `atlas-shannon__review_submit`, `atlas-shannon__review_status`,
   `atlas-shannon__quiz_generate`, `atlas-shannon__quiz_grade`,
-  `atlas-shannon__sandbox_run`).
+  `atlas-shannon__quiz_progress_save`, `atlas-shannon__sandbox_run`).
   Tool names are case-sensitive and use the
   exact double-underscore form (`atlas-shannon__wiki_index`); never use a
   colon form such as `atlas-shannon:wiki_index`.
@@ -162,7 +180,9 @@ wholesale.
 - Generate and grade quizzes only for your own course. An exam-critical quiz
   stays `pending_review`, and `quiz_grade` returns `mcp.conflict` until the
   student approves every item. Read `atlas-shannon__progress_get` or
-  `atlas-shannon__mastery_get` before recommending what to practice next.
+  `atlas-shannon__mastery_get` before recommending what to practice next, and use
+  `atlas-shannon__quiz_attempts` for your own course's attempt history or a graded
+  attempt detail. Attempt snapshots remain readable after a quiz is removed.
 - Run a registered code exercise with `atlas-shannon__sandbox_run` only when the
   student asks to test a solution. It returns sanitized status, feedback, test
   counts, and duration; raw pytest output and hidden tests are never available.

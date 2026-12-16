@@ -581,16 +581,18 @@ prefix. Two layers keep writes and assessment reads scoped:
 
 - the study service derives the course from the token and enforces own-course
   access to quizzes, progress, mastery, and review items; ATLAS can read all
-  progress and review items;
+  progress, quiz attempts, quizzes (student-safe view), and review items;
 - the `atlas-scope-guard` gateway plugin's `before_tool_call` hook blocks write
   and execution tools (`wiki_apply`, `wiki_propose`, `review_submit`,
-  `review_decide`, `quiz_generate`, `quiz_grade`, `sandbox_run`) and assessment
-  reads (`quiz_get`, `progress_get`, `mastery_get`, `review_status`) when the
+  `review_decide`, `quiz_generate`, `quiz_grade`, `quiz_progress_save`,
+  `sandbox_run`) and assessment reads (`quiz_get`, `quiz_attempts`,
+  `quiz_progress_get`, `progress_get`, `mastery_get`, `review_status`) when the
   prefix does not match the calling agent. ATLAS writes only `atlas-atlas__*`
-  (synthesis); each tutor writes, runs exercises, and reads assessments only in
-  its own course. `review_decide` is stricter: it is ATLAS-only, so the guard
-  blocks it for a tutor even through that tutor's own prefix, and an unknown
-  agent fails closed.
+  (syntheses and durable quiz progress through `quiz_progress_save`); each
+  tutor writes, runs exercises, and reads assessments only in its own course.
+  `review_decide` is stricter: it is ATLAS-only, so the guard blocks it for a
+  tutor even through that tutor's own prefix, and an unknown agent fails
+  closed.
 
 The chat-first UI tools are enabled for ATLAS only: `ask_user` (structured
 questions and approvals), `show_widget` (inline and pinned mastery widget), and
@@ -672,6 +674,58 @@ There is no unsolicited approval push and no daily cron. System shows a
 pending-approval badge, and ATLAS mentions pending items only when the student
 asks about quizzes or progress.
 
+### Multiple-choice quizzes in chat
+
+ATLAS orchestrates multiple-choice quizzes in the Control UI chat; the course
+tutor generates, validates, persists, and grades through its own scoped MCP
+token. ATLAS infers the course, concepts, count, difficulty, and mode from the
+request, prior context, and mastery (`progress_get` / `mastery_get` when
+useful), asks a clarifying question only when the course, concepts, or mode are
+genuinely ambiguous, and confirms the inferred setup in one line before
+generating.
+
+Generation is a `sessions_spawn` delegation to the matching tutor with
+`mode: quiz`. The tutor calls `quiz_generate`, which persists the whole quiz
+before the first question is asked. ATLAS reads the quiz through the
+student-safe view (`quiz_get` or `quiz_progress_get`): each item's `answer_key`,
+`starter_code`, and `rationale` are withheld until after submission. A tutor
+reads full detail only for its own course; cross-course tutor reads return
+`mcp.forbidden_scope`.
+
+ATLAS asks exactly one multiple-choice question at a time with `ask_user` and
+sets `timeoutSeconds` to a long study-session wait (the OpenClaw default is
+900 seconds; the accepted range is 30–3600). After every submitted answer it
+calls `quiz_progress_save` with the quiz id, the next `current_item_id`, and all
+submitted answers so far. The durable state is stored in `quiz_progress`
+(`started_at`, `updated_at`, current item, answers). Saving progress validates
+the answers but never grades, creates a `QuizAttempt`, or updates mastery. If
+the `ask_user` wait times out, a turn is cancelled, the page reloads, or a new
+session starts, ATLAS calls `quiz_progress_get` (one quiz, or the in-progress
+list) and resumes the same quiz from the saved `current_item_id` and answers
+without regenerating or regrading.
+
+When every item is answered, ATLAS delegates one final `quiz_grade` call to the
+course tutor with the complete answers and elapsed `duration_seconds`. The
+tutor records the single attempt and updates mastery once. ATLAS reads the
+result through `quiz_attempts` and reports overall score, correct/total,
+duration, and per-item submitted versus correct answer, rationale, citations
+(`citation_url` copied unchanged), and mastery delta.
+
+`quiz_attempts` exposes attempt history and detail to ATLAS across courses and
+to each tutor for its own course only. Attempts store self-contained snapshot
+fields (`course`, `quiz_title`, `tier`, `difficulty`, `quiz_provenance`);
+their `quiz_id` becomes null if the quiz row is eventually removed, and old
+attempts remain readable through `quiz_attempts` history and detail. Attempt
+history and detail are bound to the caller's prefix by the scope guard, and the
+MCP token enforces own-course access for tutors.
+
+Exam-critical quizzes remain `pending_review` until every item is approved.
+ATLAS checks the status before asking anything: a `pending_review` quiz is not
+asked, and `quiz_progress_get` / `quiz_progress_save` (and `quiz_grade`) return
+`mcp.conflict` with `details.status: "pending_review"`. ATLAS tells the student
+the quiz is waiting for approval and points to Approvals, where the chat
+`review_decide` flow or the full Approvals page can approve every item.
+
 ### ATLAS delegation smoke tests and audits
 
 Run the six-course delegation smoke after the gateway and study fixtures are
@@ -681,13 +735,18 @@ ready:
 make smoke-atlas
 ```
 
-It uploads or reuses one course fixture per tutor, asks one question per course
-through ATLAS, and checks the cited answer and reply language. It then verifies
-the ATLAS delegation envelope in each child session (falling back to ATLAS's own
-`sessions_spawn` call when a gateway transcript-writer race drops the child
-session), the `sessions_spawn` and per-tutor runs in the gateway audit, and the
-per-scope MCP calls in the study audit. `make smoke-ada` remains the deeper
-single-tutor API and browser suite.
+It uploads or reuses one course fixture per tutor, then exercises the scoped MCP
+quiz contract before asking one question per course through ATLAS: tutor
+generation, ATLAS student-safe view (`answer_key`, `starter_code`, and
+`rationale` withheld), durable progress save and resume in a new session
+without grading, one final grading with mastery deltas, attempt history and
+detail, the exam-critical review gate, and cross-scope isolation. Pass
+`--skip-quiz` to skip those MCP quiz checks. It checks each cited answer and
+reply language, verifies the ATLAS delegation envelope in each child session
+(falling back to ATLAS's own `sessions_spawn` call when a gateway
+transcript-writer race drops the child session), the `sessions_spawn` and
+per-tutor runs in the gateway audit, and the per-scope MCP calls in the study
+audit. `make smoke-ada` remains the deeper single-tutor API and browser suite.
 
 Audit commands:
 
@@ -707,7 +766,8 @@ MCP call at its own boundary. `mcp.tool_call` rows include the tool, scope,
 status, source/page, quiz, and exercise targets, and `mcp.sensitivity_blocked`
 errors, but never search text, prompts, credentials, or tool output.
 `mcp.quiz_generate` and `mcp.quiz_grade` rows add the course, quiz, attempt, and
-grading result.
+grading result. `quiz_progress_save` writes are recorded as MCP tool calls with
+the quiz target; they do not create a `QuizAttempt` or a mastery update.
 `mcp.review_decide` rows add the review item, kind, target, course, tier,
 decision, reason, decided timestamp, and the Git commit when an approval
 changed a wiki page; the matching `review.*` row records the same decision on

@@ -544,11 +544,16 @@ class QuizAttempt(Base):
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
-    quiz_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("quizzes.id", ondelete="CASCADE"), index=True
+    quiz_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("quizzes.id", ondelete="SET NULL"), index=True, nullable=True
     )
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     created_by: Mapped[str] = mapped_column(String(64))
+    course: Mapped[str] = mapped_column(String(16), default="")
+    quiz_title: Mapped[str] = mapped_column(String(300), default="")
+    tier: Mapped[str] = mapped_column(String(16), default="normal")
+    difficulty: Mapped[str] = mapped_column(String(16), default="mixed")
+    quiz_provenance: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
     mode: Mapped[str] = mapped_column(String(32))
     score: Mapped[float] = mapped_column(Float)
     correct_count: Mapped[int] = mapped_column(Integer)
@@ -562,6 +567,30 @@ class QuizAttempt(Base):
     submitted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, server_default=func.now()
+    )
+
+
+class QuizProgress(Base):
+    """Durable in-progress state for one quiz and one student."""
+
+    __tablename__ = "quiz_progress"
+    __table_args__ = (
+        UniqueConstraint("quiz_id", "user_id", name="uq_quiz_progress_quiz_user"),
+        Index("ix_quiz_progress_user_updated", "user_id", "updated_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    quiz_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("quizzes.id", ondelete="CASCADE"), index=True
+    )
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    current_item_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    answers: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list)
+    started_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow, server_default=func.now()
     )
 
 

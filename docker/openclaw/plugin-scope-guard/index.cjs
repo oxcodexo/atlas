@@ -19,6 +19,7 @@ const WRITE_TOOLS = new Set([
   "review_decide",
   "quiz_generate",
   "quiz_grade",
+  "quiz_progress_save",
   "sandbox_run",
 ]);
 // A review decision is the human approval of a proposal, so only ATLAS may
@@ -27,6 +28,8 @@ const WRITE_TOOLS = new Set([
 const ATLAS_ONLY_WRITE_TOOLS = new Set(["review_decide"]);
 const ASSESSMENT_READ_TOOLS = new Set([
   "quiz_get",
+  "quiz_attempts",
+  "quiz_progress_get",
   "progress_get",
   "mastery_get",
   "review_status",

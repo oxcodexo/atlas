@@ -24,7 +24,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from atlas.models import (
     ConceptEdge,
     ConceptMastery,
-    Quiz,
     QuizAttempt,
     WikiPage,
     utcnow,
@@ -284,9 +283,9 @@ def _attempt_summary(
             band = candidate
     return {
         "id": str(attempt.id),
-        "quiz_id": str(attempt.quiz_id),
-        "quiz_title": title,
-        "course": course,
+        "quiz_id": str(attempt.quiz_id) if attempt.quiz_id is not None else None,
+        "quiz_title": attempt.quiz_title or title,
+        "course": attempt.course or course,
         "score": attempt.score,
         "correct_count": attempt.correct_count,
         "item_count": attempt.item_count,
@@ -610,19 +609,19 @@ class ProgressService:
         concept_id: str | None = None,
     ) -> list[tuple[QuizAttempt, str, str]]:
         statement = (
-            select(QuizAttempt, Quiz.course, Quiz.title)
-            .join(Quiz, Quiz.id == QuizAttempt.quiz_id)
+            select(QuizAttempt)
             .where(QuizAttempt.user_id == user_id)
             .order_by(QuizAttempt.submitted_at.desc(), QuizAttempt.id)
         )
         if course is not None:
-            statement = statement.where(Quiz.course == course)
-        rows = list((await session.execute(statement)).all())
+            statement = statement.where(QuizAttempt.course == course)
+        rows = list(await session.scalars(statement))
+        attempt_rows = [(attempt, attempt.course, attempt.quiz_title) for attempt in rows]
         if concept_id is None:
-            return [(attempt, quiz_course, title) for attempt, quiz_course, title in rows]
+            return attempt_rows
         return [
             (attempt, quiz_course, title)
-            for attempt, quiz_course, title in rows
+            for attempt, quiz_course, title in attempt_rows
             if concept_id in (attempt.concept_ids or [])
         ]
 

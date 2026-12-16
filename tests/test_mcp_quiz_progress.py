@@ -9,7 +9,7 @@ import pytest
 from sqlalchemy import select
 
 from atlas.db import Database
-from atlas.models import AuditLog, User
+from atlas.models import AuditLog, ConceptMastery, Quiz, QuizAttempt, QuizProgress, User
 from atlas.review import ReviewService
 from atlas.scopes import COURSE_CODES
 from tests.test_drafting import publish_source
@@ -273,8 +273,14 @@ async def test_quiz_scope_isolation_and_atlas_progress_access(
         )
         assert error_payload(atlas_generate)["code"] == "mcp.forbidden_scope"
 
-        atlas_get = await atlas.call_tool("quiz_get", {"quiz_id": euler_quiz_id})
-        assert error_payload(atlas_get)["code"] == "mcp.forbidden_scope"
+        atlas_get = await call_tool(atlas, "quiz_get", {"quiz_id": euler_quiz_id})
+        assert atlas_get["quiz"]["id"] == euler_quiz_id
+        assert atlas_get["quiz"]["course"] == "euler"
+        safe_item = atlas_get["quiz"]["items"][0]
+        assert safe_item["answer_key"] == {}
+        assert safe_item["starter_code"] == ""
+        assert safe_item["rationale"] == ""
+        assert safe_item["prompt"]
 
         atlas_grade = await atlas.call_tool(
             "quiz_grade",
@@ -615,3 +621,533 @@ async def test_quiz_and_progress_errors_have_stable_structured_shapes(
         assert invalid_choice_error["code"] == "mcp.validation_error"
         assert invalid_choice_error["details"]["item_id"] == item["id"]
         assert invalid_choice_error["details"]["choice_id"] == "Z"
+
+
+async def test_progress_saves_resume_without_grading_and_grades_once_with_review(
+    app: Any,
+    database: Database,
+    fake_upstream: Any,
+) -> None:
+    concepts = ["ada.concept.recursion", "ada.concept.base-case"]
+    await publish_source(app, database)
+    fake_upstream.quiz_content = quiz_body(concepts=concepts)
+    ada_token = await issue_token(database, "ada")
+    atlas_token = await issue_token(database, "atlas")
+
+    async with mcp_session(app, "ada", ada_token) as ada:
+        generated = await generate_quiz(ada, concepts=concepts)
+    quiz = generated["quiz"]
+    quiz_id = quiz["id"]
+    items = quiz["items"]
+    assert len(items) == 2
+    assert quiz["status"] == "approved"
+
+    async with mcp_session(app, "atlas", atlas_token) as atlas:
+        saved = await call_tool(
+            atlas,
+            "quiz_progress_save",
+            {
+                "quiz_id": quiz_id,
+                "current_item_id": items[0]["id"],
+                "answers": [{"item_id": items[0]["id"], "choice_id": "A"}],
+            },
+        )
+        assert saved["quiz"]["id"] == quiz_id
+        for item in saved["quiz"]["items"]:
+            assert item["answer_key"] == {}
+            assert item["starter_code"] == ""
+            assert item["rationale"] == ""
+        assert saved["progress"]["quiz_id"] == quiz_id
+        assert saved["progress"]["course"] == "ada"
+        assert saved["progress"]["quiz_title"] == quiz["title"]
+        assert saved["progress"]["current_item_id"] == items[0]["id"]
+        first_answer = saved["progress"]["answers"][0]
+        assert first_answer["item_id"] == items[0]["id"]
+        assert first_answer["choice_id"] == "A"
+        assert first_answer.get("value") is None
+
+    async with database.session() as db:
+        assert list(await db.scalars(select(QuizAttempt))) == []
+        assert list(await db.scalars(select(ConceptMastery))) == []
+        progress_rows = list(await db.scalars(select(QuizProgress)))
+        assert len(progress_rows) == 1
+        assert progress_rows[0].current_item_id == items[0]["id"]
+
+    # A fresh MCP session resumes the same persisted quiz without grading.
+    async with mcp_session(app, "ada", ada_token) as ada:
+        resumed = await call_tool(ada, "quiz_progress_get", {"quiz_id": quiz_id})
+        assert resumed["progress"]["current_item_id"] == items[0]["id"]
+        assert resumed["progress"]["answers"][0]["choice_id"] == "A"
+        assert resumed["quiz"]["items"][0]["answer_key"] == {}
+        assert resumed["quiz"]["items"][1]["rationale"] == ""
+        listed = await call_tool(ada, "quiz_progress_get", {})
+        assert [entry["quiz"]["id"] for entry in listed["in_progress"]] == [quiz_id]
+        assert listed["in_progress"][0]["quiz"]["items"][0]["starter_code"] == ""
+
+        saved_again = await call_tool(
+            ada,
+            "quiz_progress_save",
+            {
+                "quiz_id": quiz_id,
+                "current_item_id": items[1]["id"],
+                "answers": [{"item_id": items[0]["id"], "choice_id": "A"}],
+            },
+        )
+        assert saved_again["progress"]["current_item_id"] == items[1]["id"]
+
+        invalid = await ada.call_tool(
+            "quiz_progress_save",
+            {
+                "quiz_id": quiz_id,
+                "current_item_id": items[1]["id"],
+                "answers": [{"item_id": items[1]["id"], "choice_id": "Z"}],
+            },
+        )
+        invalid_error = error_payload(invalid)
+        assert invalid_error["code"] == "mcp.validation_error"
+        assert invalid_error["details"]["choice_id"] == "Z"
+        unchanged = await call_tool(ada, "quiz_progress_get", {"quiz_id": quiz_id})
+        assert unchanged["progress"]["current_item_id"] == items[1]["id"]
+        assert unchanged["progress"]["answers"] == saved_again["progress"]["answers"]
+
+    async with database.session() as db:
+        assert list(await db.scalars(select(QuizAttempt))) == []
+        assert list(await db.scalars(select(ConceptMastery))) == []
+
+    # Grading happens once at the end through the tutor and records mastery once.
+    async with mcp_session(app, "ada", ada_token) as ada:
+        graded = await call_tool(
+            ada,
+            "quiz_grade",
+            {
+                "quiz_id": quiz_id,
+                "answers": [
+                    {"item_id": items[0]["id"], "choice_id": "A"},
+                    {"item_id": items[1]["id"], "choice_id": "B"},
+                ],
+                "duration_seconds": 77,
+            },
+        )
+        attempt = graded["attempt"]
+
+    assert attempt["quiz_id"] == quiz_id
+    assert attempt["course"] == "ada"
+    assert attempt["score"] == pytest.approx(0.5)
+    assert attempt["correct_count"] == 1
+    assert attempt["item_count"] == 2
+    assert attempt["duration_seconds"] == 77
+    first, second = attempt["answers"]
+    assert first["response"] == {"choice_id": "A", "choice_text": "A recursive call"}
+    assert first["answer_key"] == {"choice_id": "A", "choice_text": "A recursive call"}
+    assert first["is_correct"] is True
+    assert first["rationale"] == "The cited source describes the concept."
+    assert first["citations"][0]["quote"] == "Une fonction récursive s'appelle elle-même."
+    first_delta = first["mastery_delta"][0]
+    assert first_delta["concept_id"] == concepts[0]
+    assert first_delta["before"] == pytest.approx(0.5)
+    assert first_delta["after"] == pytest.approx(7 / 11)
+    assert first_delta["delta"] == pytest.approx(3 / 22)
+
+    assert second["response"] == {"choice_id": "B", "choice_text": "A base case"}
+    assert second["answer_key"] == {"choice_id": "A", "choice_text": "A recursive call"}
+    assert second["is_correct"] is False
+    assert second["score"] == 0.0
+    assert second["rationale"] == "The cited source describes the concept."
+    assert second["citations"][0]["quote"] == "Une fonction récursive s'appelle elle-même."
+    second_delta = second["mastery_delta"][0]
+    assert second_delta["concept_id"] == concepts[1]
+    assert second_delta["before"] == pytest.approx(0.5)
+    assert second_delta["after"] == pytest.approx(4 / 11)
+    assert second_delta["delta"] == pytest.approx(-3 / 22)
+
+    async with database.session() as db:
+        attempts = list(await db.scalars(select(QuizAttempt)))
+        assert [row.id for row in attempts] == [uuid.UUID(attempt["id"])]
+        assert attempts[0].quiz_id == uuid.UUID(quiz_id)
+        masteries = {row.concept_id: row for row in await db.scalars(select(ConceptMastery))}
+        assert set(masteries) == set(concepts)
+        assert masteries[concepts[0]].alpha == pytest.approx(3.5)
+        assert masteries[concepts[0]].beta == pytest.approx(2.0)
+        assert masteries[concepts[1]].alpha == pytest.approx(2.0)
+        assert masteries[concepts[1]].beta == pytest.approx(3.5)
+        assert list(await db.scalars(select(QuizProgress))) == []
+
+    async with mcp_session(app, "atlas", atlas_token) as atlas:
+        detail = await call_tool(atlas, "quiz_attempts", {"attempt_id": attempt["id"]})
+        assert detail["attempt"]["id"] == attempt["id"]
+        assert detail["attempt"]["answers"][1]["mastery_delta"][0]["delta"] == pytest.approx(
+            -3 / 22
+        )
+        history = await call_tool(atlas, "quiz_attempts", {"course": "ada"})
+        assert [item["id"] for item in history["items"]] == [attempt["id"]]
+        by_quiz = await call_tool(atlas, "quiz_attempts", {"quiz_id": quiz_id})
+        assert [item["id"] for item in by_quiz["items"]] == [attempt["id"]]
+        cleared = await call_tool(atlas, "quiz_progress_get", {"quiz_id": quiz_id})
+        assert cleared["progress"] is None
+        assert cleared["quiz"]["items"][0]["answer_key"] == {}
+
+
+async def test_exam_critical_progress_is_blocked_until_every_item_is_approved(
+    app: Any,
+    database: Database,
+    fake_upstream: Any,
+    settings: Any,
+) -> None:
+    concepts = ["ada.concept.recursion", "ada.concept.base-case"]
+    await publish_source(app, database)
+    fake_upstream.quiz_content = quiz_body(concepts=concepts)
+    ada_token = await issue_token(database, "ada")
+    atlas_token = await issue_token(database, "atlas")
+
+    async with mcp_session(app, "ada", ada_token) as ada:
+        generated = await generate_quiz(ada, concepts=concepts, exam_critical=True)
+    quiz = generated["quiz"]
+    quiz_id = quiz["id"]
+    review_items = generated["review_items"]
+    assert quiz["status"] == "pending_review"
+    assert len(review_items) == 2
+
+    async with mcp_session(app, "atlas", atlas_token) as atlas:
+        blocked_save = await atlas.call_tool(
+            "quiz_progress_save",
+            {
+                "quiz_id": quiz_id,
+                "current_item_id": quiz["items"][0]["id"],
+                "answers": [],
+            },
+        )
+        blocked_save_error = error_payload(blocked_save)
+        assert blocked_save_error["code"] == "mcp.conflict"
+        assert blocked_save_error["message"] == "This quiz is not ready to take yet."
+        assert blocked_save_error["details"] == {
+            "quiz_id": quiz_id,
+            "status": "pending_review",
+        }
+
+        blocked_get = await atlas.call_tool("quiz_progress_get", {"quiz_id": quiz_id})
+        blocked_get_error = error_payload(blocked_get)
+        assert blocked_get_error["code"] == "mcp.conflict"
+        assert blocked_get_error["details"] == {
+            "quiz_id": quiz_id,
+            "status": "pending_review",
+        }
+        listing = await call_tool(atlas, "quiz_progress_get", {})
+        assert listing["in_progress"] == []
+        safe_quiz = await call_tool(atlas, "quiz_get", {"quiz_id": quiz_id})
+        assert safe_quiz["quiz"]["status"] == "pending_review"
+        assert safe_quiz["quiz"]["items"][0]["answer_key"] == {}
+
+    async with mcp_session(app, "ada", ada_token) as ada:
+        own_blocked = await ada.call_tool(
+            "quiz_progress_save",
+            {
+                "quiz_id": quiz_id,
+                "current_item_id": quiz["items"][0]["id"],
+                "answers": [],
+            },
+        )
+        assert error_payload(own_blocked)["code"] == "mcp.conflict"
+
+    review = ReviewService(settings, app.state.wiki)
+    async with database.session() as db:
+        await review.decide(
+            db,
+            actor="student",
+            item_id=uuid.UUID(review_items[0]["id"]),
+            decision="approved",
+            reason="First item checked.",
+        )
+    async with mcp_session(app, "atlas", atlas_token) as atlas:
+        still_blocked = await atlas.call_tool("quiz_progress_get", {"quiz_id": quiz_id})
+        assert error_payload(still_blocked)["details"]["status"] == "pending_review"
+        still_blocked_save = await atlas.call_tool(
+            "quiz_progress_save",
+            {
+                "quiz_id": quiz_id,
+                "current_item_id": quiz["items"][0]["id"],
+                "answers": [],
+            },
+        )
+        assert error_payload(still_blocked_save)["code"] == "mcp.conflict"
+
+    async with database.session() as db:
+        await review.decide(
+            db,
+            actor="student",
+            item_id=uuid.UUID(review_items[1]["id"]),
+            decision="approved",
+            reason="Second item checked.",
+        )
+
+    async with mcp_session(app, "atlas", atlas_token) as atlas:
+        approved = await call_tool(atlas, "quiz_get", {"quiz_id": quiz_id})
+        assert approved["quiz"]["status"] == "approved"
+        assert approved["quiz"]["items"][0]["answer_key"] == {}
+        saved = await call_tool(
+            atlas,
+            "quiz_progress_save",
+            {
+                "quiz_id": quiz_id,
+                "current_item_id": quiz["items"][0]["id"],
+                "answers": [{"item_id": quiz["items"][0]["id"], "choice_id": "A"}],
+            },
+        )
+        assert saved["quiz"]["items"][0]["answer_key"] == {}
+        assert saved["quiz"]["items"][1]["rationale"] == ""
+        assert saved["progress"]["current_item_id"] == quiz["items"][0]["id"]
+        resumed = await call_tool(atlas, "quiz_progress_get", {"quiz_id": quiz_id})
+        assert resumed["progress"]["answers"][0]["choice_id"] == "A"
+
+
+async def test_quiz_attempts_and_progress_are_isolated_by_scope(
+    app: Any,
+    database: Database,
+    fake_upstream: Any,
+) -> None:
+    await publish_source(app, database, course="ada", title="ADA recursion slides")
+    await publish_source(
+        app,
+        database,
+        course="euler",
+        title="EULER graph slides",
+        text="Un graphe eulérien visite chaque arête exactement une fois.",
+    )
+    fake_upstream.quiz_contents = [
+        quiz_body(concepts=["ada.concept.recursion"]),
+        quiz_body(concepts=["euler.concept.graphs"]),
+    ]
+    ada_token = await issue_token(database, "ada")
+    euler_token = await issue_token(database, "euler")
+    atlas_token = await issue_token(database, "atlas")
+
+    async with mcp_session(app, "ada", ada_token) as ada:
+        ada_generated = await generate_quiz(ada, concepts=["ada.concept.recursion"])
+        ada_quiz = ada_generated["quiz"]
+        ada_item = ada_quiz["items"][0]
+        ada_attempt = (
+            await call_tool(
+                ada,
+                "quiz_grade",
+                {
+                    "quiz_id": ada_quiz["id"],
+                    "answers": [{"item_id": ada_item["id"], "choice_id": "A"}],
+                    "duration_seconds": 11,
+                },
+            )
+        )["attempt"]
+        await call_tool(
+            ada,
+            "quiz_progress_save",
+            {
+                "quiz_id": ada_quiz["id"],
+                "current_item_id": ada_item["id"],
+                "answers": [{"item_id": ada_item["id"], "choice_id": "A"}],
+            },
+        )
+
+    async with mcp_session(app, "euler", euler_token) as euler:
+        euler_generated = await generate_quiz(euler, concepts=["euler.concept.graphs"])
+        euler_quiz = euler_generated["quiz"]
+        euler_item = euler_quiz["items"][0]
+        euler_attempt = (
+            await call_tool(
+                euler,
+                "quiz_grade",
+                {
+                    "quiz_id": euler_quiz["id"],
+                    "answers": [{"item_id": euler_item["id"], "choice_id": "A"}],
+                    "duration_seconds": 12,
+                },
+            )
+        )["attempt"]
+        await call_tool(
+            euler,
+            "quiz_progress_save",
+            {
+                "quiz_id": euler_quiz["id"],
+                "current_item_id": euler_item["id"],
+                "answers": [{"item_id": euler_item["id"], "choice_id": "A"}],
+            },
+        )
+
+    missing_attempt_id = str(uuid.uuid4())
+    async with mcp_session(app, "ada", ada_token) as ada:
+        own_attempts = await call_tool(ada, "quiz_attempts", {})
+        assert [item["course"] for item in own_attempts["items"]] == ["ada"]
+        own_detail = await call_tool(ada, "quiz_attempts", {"attempt_id": ada_attempt["id"]})
+        assert own_detail["attempt"]["course"] == "ada"
+
+        foreign_attempt_list = await ada.call_tool("quiz_attempts", {"course": "euler"})
+        assert error_payload(foreign_attempt_list)["code"] == "mcp.forbidden_scope"
+        foreign_attempt_detail = await ada.call_tool(
+            "quiz_attempts", {"attempt_id": euler_attempt["id"]}
+        )
+        foreign_detail_error = error_payload(foreign_attempt_detail)
+        assert foreign_detail_error["code"] == "mcp.forbidden_scope"
+        assert foreign_detail_error["details"] == {
+            "scope": "ada",
+            "action": "quiz_attempts",
+            "course": "euler",
+            "attempt_id": euler_attempt["id"],
+        }
+        missing_attempt = await ada.call_tool("quiz_attempts", {"attempt_id": missing_attempt_id})
+        missing_attempt_error = error_payload(missing_attempt)
+        assert missing_attempt_error["code"] == "mcp.not_found"
+        assert missing_attempt_error["details"] == {"attempt_id": missing_attempt_id}
+
+        own_progress = await call_tool(ada, "quiz_progress_get", {})
+        assert [entry["quiz"]["course"] for entry in own_progress["in_progress"]] == ["ada"]
+        assert own_progress["in_progress"][0]["quiz"]["items"][0]["answer_key"] == {}
+        own_progress_detail = await call_tool(ada, "quiz_progress_get", {"quiz_id": ada_quiz["id"]})
+        assert own_progress_detail["progress"]["course"] == "ada"
+        assert own_progress_detail["quiz"]["items"][0]["rationale"] == ""
+
+        foreign_progress_list = await ada.call_tool("quiz_progress_get", {"course": "euler"})
+        assert error_payload(foreign_progress_list)["code"] == "mcp.forbidden_scope"
+        foreign_progress_detail = await ada.call_tool(
+            "quiz_progress_get", {"quiz_id": euler_quiz["id"]}
+        )
+        assert error_payload(foreign_progress_detail)["code"] == "mcp.forbidden_scope"
+        foreign_progress_save = await ada.call_tool(
+            "quiz_progress_save",
+            {
+                "quiz_id": euler_quiz["id"],
+                "current_item_id": euler_item["id"],
+                "answers": [],
+            },
+        )
+        assert error_payload(foreign_progress_save)["code"] == "mcp.forbidden_scope"
+
+    async with mcp_session(app, "atlas", atlas_token) as atlas:
+        all_attempts = await call_tool(atlas, "quiz_attempts", {})
+        assert {item["course"] for item in all_attempts["items"]} == {"ada", "euler"}
+        euler_attempts = await call_tool(atlas, "quiz_attempts", {"course": "euler"})
+        assert [item["course"] for item in euler_attempts["items"]] == ["euler"]
+        attempt_detail = await call_tool(
+            atlas, "quiz_attempts", {"attempt_id": euler_attempt["id"]}
+        )
+        assert attempt_detail["attempt"]["answers"][0]["answer_key"] == {
+            "choice_id": "A",
+            "choice_text": "A recursive call",
+        }
+        mismatch = await atlas.call_tool(
+            "quiz_attempts",
+            {"attempt_id": euler_attempt["id"], "course": "ada"},
+        )
+        mismatch_error = error_payload(mismatch)
+        assert mismatch_error["code"] == "mcp.validation_error"
+        assert mismatch_error["details"]["attempt_id"] == euler_attempt["id"]
+        assert mismatch_error["details"]["course"] == "euler"
+
+        all_progress = await call_tool(atlas, "quiz_progress_get", {})
+        assert {entry["quiz"]["course"] for entry in all_progress["in_progress"]} == {
+            "ada",
+            "euler",
+        }
+        euler_progress = await call_tool(atlas, "quiz_progress_get", {"course": "euler"})
+        assert [entry["progress"]["course"] for entry in euler_progress["in_progress"]] == ["euler"]
+        cross_save = await call_tool(
+            atlas,
+            "quiz_progress_save",
+            {
+                "quiz_id": euler_quiz["id"],
+                "current_item_id": euler_item["id"],
+                "answers": [{"item_id": euler_item["id"], "choice_id": "B"}],
+            },
+        )
+        assert cross_save["progress"]["quiz_id"] == euler_quiz["id"]
+        assert cross_save["progress"]["course"] == "euler"
+        mismatch_progress = await atlas.call_tool(
+            "quiz_progress_get", {"quiz_id": euler_quiz["id"], "course": "ada"}
+        )
+        mismatch_progress_error = error_payload(mismatch_progress)
+        assert mismatch_progress_error["code"] == "mcp.validation_error"
+        assert mismatch_progress_error["details"]["quiz_id"] == euler_quiz["id"]
+        assert mismatch_progress_error["details"]["course"] == "euler"
+
+    async with mcp_session(app, "euler", euler_token) as euler:
+        own_attempts = await call_tool(euler, "quiz_attempts", {})
+        assert [item["course"] for item in own_attempts["items"]] == ["euler"]
+        foreign_attempt = await euler.call_tool("quiz_attempts", {"attempt_id": ada_attempt["id"]})
+        assert error_payload(foreign_attempt)["code"] == "mcp.forbidden_scope"
+        own_progress = await call_tool(euler, "quiz_progress_get", {})
+        assert [entry["quiz"]["course"] for entry in own_progress["in_progress"]] == ["euler"]
+        assert own_progress["in_progress"][0]["progress"]["answers"][0]["choice_id"] == "B"
+
+
+async def test_attempt_history_and_detail_survive_quiz_deletion(
+    app: Any,
+    database: Database,
+    fake_upstream: Any,
+) -> None:
+    concept_id = "ada.concept.recursion"
+    await publish_source(app, database)
+    fake_upstream.quiz_content = quiz_body(concepts=[concept_id])
+    ada_token = await issue_token(database, "ada")
+    atlas_token = await issue_token(database, "atlas")
+
+    async with mcp_session(app, "ada", ada_token) as ada:
+        generated = await generate_quiz(ada, concepts=[concept_id])
+        quiz = generated["quiz"]
+        item = quiz["items"][0]
+        attempt = (
+            await call_tool(
+                ada,
+                "quiz_grade",
+                {
+                    "quiz_id": quiz["id"],
+                    "answers": [{"item_id": item["id"], "choice_id": "A"}],
+                    "duration_seconds": 21,
+                },
+            )
+        )["attempt"]
+        await call_tool(
+            ada,
+            "quiz_progress_save",
+            {
+                "quiz_id": quiz["id"],
+                "current_item_id": item["id"],
+                "answers": [{"item_id": item["id"], "choice_id": "B"}],
+            },
+        )
+
+    async with database.session() as db:
+        quiz_row = await db.get(Quiz, uuid.UUID(quiz["id"]))
+        assert quiz_row is not None
+        await db.delete(quiz_row)
+        await db.commit()
+
+    async with database.session() as db:
+        stored = await db.get(QuizAttempt, uuid.UUID(attempt["id"]))
+        assert stored is not None
+        assert stored.quiz_id is None
+        assert stored.course == "ada"
+        assert stored.quiz_title == quiz["title"]
+        assert stored.tier == "normal"
+        assert stored.difficulty == "medium"
+        assert stored.quiz_provenance["model"] == "openai/gpt-4o-mini"
+        assert list(await db.scalars(select(QuizProgress))) == []
+
+    async with mcp_session(app, "atlas", atlas_token) as atlas:
+        detail = await call_tool(atlas, "quiz_attempts", {"attempt_id": attempt["id"]})
+        snapshot = detail["attempt"]
+        assert snapshot["id"] == attempt["id"]
+        assert snapshot["quiz_id"] is None
+        assert snapshot["course"] == "ada"
+        assert snapshot["quiz_title"] == quiz["title"]
+        assert snapshot["score"] == 1.0
+        assert snapshot["duration_seconds"] == 21
+        assert snapshot["answers"][0]["answer_key"] == {
+            "choice_id": "A",
+            "choice_text": "A recursive call",
+        }
+        assert snapshot["quiz_provenance"]["model"] == "openai/gpt-4o-mini"
+        history = await call_tool(atlas, "quiz_attempts", {"course": "ada"})
+        assert [entry["id"] for entry in history["items"]] == [attempt["id"]]
+        by_deleted_quiz = await call_tool(atlas, "quiz_attempts", {"quiz_id": quiz["id"]})
+        assert by_deleted_quiz["items"] == []
+
+    async with mcp_session(app, "ada", ada_token) as ada:
+        own = await call_tool(ada, "quiz_attempts", {"attempt_id": attempt["id"]})
+        assert own["attempt"]["quiz_id"] is None
+        assert own["attempt"]["course"] == "ada"

@@ -136,8 +136,18 @@ The rotate command prints each plaintext token once. Configure the matching
 token in the agent as `Authorization: Bearer <token>`. A token only works at its
 own `/mcp/{scope}` URL, and a rotation invalidates the old token on the next
 request. The read tools are `wiki_index`, `wiki_search`, `wiki_get`,
-`source_search`, `source_get_page`, `wiki_lint`, `user_profile`, `progress_get`,
-and `mastery_get`; tutor tokens also expose `quiz_get`.
+`source_search`, `source_get_page`, `wiki_lint`, `user_profile`, `quiz_get`,
+`quiz_attempts`, `quiz_progress_get`, `progress_get`, and `mastery_get`.
+
+ATLAS reads any course's quiz through a **student-safe quiz view** that
+withholds every item's `answer_key`, `starter_code`, and `rationale`; a tutor
+reads full detail only for its own course, and cross-course tutor reads return
+`mcp.forbidden_scope`. `quiz_attempts` reads graded attempt history or one
+attempt detail (submitted versus correct answer, rationale, citations, and
+mastery delta): ATLAS sees across courses and each tutor sees only its own
+course. Attempts store quiz snapshot fields, so old attempts stay readable even
+after the quiz is removed. `quiz_progress_get` reads durable in-progress state
+for one quiz or lists in-progress quizzes with their safe views.
 
 The write tools are scoped to the token, never to arguments supplied by the
 model. `wiki_apply` creates or updates a draft and commits it to Git with the
@@ -153,21 +163,47 @@ changes, applies the same evidence gate as the Approvals page, and audits the
 decision, actor, timestamp, and reason. A tutor token cannot decide a review
 item, even when it calls the ATLAS prefix, and the scope guard blocks the call
 at the gateway. `quiz_generate` and `quiz_grade` are tutor-only and use the
-token's course; `quiz_get` reads a quiz only inside that course. Exam-critical
-quizzes remain `pending_review` and `quiz_grade` refuses them until a human
-approves every item. `sandbox_run` is tutor-only and runs one registered
-exercise from the token's course; it returns only sanitized status, feedback,
-test counts, and duration, never raw pytest output or hidden tests.
-`progress_get` and `mastery_get` read mastery for a tutor's own course and for
-every course when called with the ATLAS token. At the gateway, assessment reads
-(`quiz_get`, `progress_get`, `mastery_get`, and `review_status`) are bound to
-the caller's own prefix, `review_decide` is bound to the ATLAS agent and its own
-prefix, and wiki and source reads stay cross-course. Every write is audited, and
-`wiki_apply` also updates the wiki indexes and write log in its Git commit.
+token's course; `quiz_progress_get` and `quiz_progress_save` read and save
+durable progress for ATLAS across courses and for a tutor's own course only.
+Saving progress validates the current item and submitted answers but never
+grades, creates an attempt, or touches mastery. Exam-critical and other
+unapproved or unready quizzes remain blocked for progress and grading until a
+human approves every item; `quiz_get` still shows the safe view and
+`pending_review` status so ATLAS can point the student to Approvals.
+`sandbox_run` is tutor-only and runs one registered exercise from the token's
+course; it returns only sanitized status, feedback, test counts, and duration,
+never raw pytest output or hidden tests. `progress_get` and `mastery_get` read
+mastery for a tutor's own course and for every course when called with the
+ATLAS token. At the gateway, assessment reads (`quiz_get`, `quiz_attempts`,
+`quiz_progress_get`, `progress_get`, `mastery_get`, and `review_status`) are
+bound to the caller's own prefix, `review_decide` is bound to the ATLAS agent
+and its own prefix, and wiki and source reads stay cross-course.
+`quiz_progress_save` is scoped like a write; `quiz_generate` and `quiz_grade`
+remain tutor-only. Every write is audited, and `wiki_apply` also updates the
+wiki indexes and write log in its Git commit.
 
 `personal` and `restricted` source material is excluded from every MCP result;
 an explicit read attempt returns the structured `mcp.sensitivity_blocked` error
 and writes a `sensitivity.blocked` audit row.
+
+### Quizzes in chat
+
+ATLAS infers the multiple-choice quiz setup (course, concepts, count,
+difficulty, and mode) from the request, context, and mastery, asks a
+clarifying question only when course, concepts, or mode are genuinely
+ambiguous, and confirms the setup in one line before generating. The course
+tutor generates, validates, and persists the complete quiz before the first
+question; ATLAS reads the student-safe view and asks one multiple-choice
+question at a time through `ask_user` with a long `timeoutSeconds` wait
+(default 900, clamped 30–3600). Progress is persisted after each submitted
+answer through `quiz_progress_save`, so a timeout, cancelled turn, reload, or
+new session resumes the same quiz through `quiz_progress_get` without
+regrading. The tutor grades once at the end through `quiz_grade`; the final
+chat result shows score, correct/total, duration, submitted versus correct
+answer, rationale, citations, and mastery delta per item, and `quiz_attempts`
+keeps the history. Exam-critical quizzes stay `pending_review` until every item
+is approved; ATLAS does not ask their questions before approval and points the
+student to Approvals.
 
 ### 9Router and OpenClaw
 

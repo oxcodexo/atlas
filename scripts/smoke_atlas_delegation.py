@@ -7,7 +7,10 @@ delegates to the matching tutor with ``sessions_spawn``. Each tutor uses only it
 own scoped MCP server prefix. The script seeds one small course source per
 course, asks one question per course through ATLAS, checks the cited answer and
 reply language, and verifies the delegation chain and tool use in both the
-gateway audit and the study audit log.
+gateway audit and the study audit log. Before the chat questions it also
+exercises the scoped quiz contract through the MCP tokens: safe quiz view,
+durable progress and resume, one final grading with mastery deltas, attempt
+history, the exam-critical approval gate, and cross-scope isolation.
 
 Run it from the repository root after ``make dev`` and after putting every
 scoped MCP token from ``atlas mcp-token-rotate --scope <scope>`` in ``.env``:
@@ -18,6 +21,7 @@ scoped MCP token from ``atlas mcp-token-rotate --scope <scope>`` in ``.env``:
 from __future__ import annotations
 
 import argparse
+import asyncio
 import io
 import json
 import os
@@ -25,12 +29,16 @@ import re
 import subprocess
 import sys
 import time
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, NoReturn, cast
 from urllib.parse import quote, urljoin
 
 import httpx2 as httpx
+from mcp import ClientSession
+from mcp.client.streamable_http import streamable_http_client
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer
@@ -954,6 +962,304 @@ def check_gateway_audit(
             check_delegation_prompt(case["code"], case, after_ms=started_at_ms)
 
 
+@asynccontextmanager
+async def mcp_session(
+    study_url: str,
+    scope: str,
+    token: str,
+) -> AsyncIterator[ClientSession]:
+    async with (
+        httpx.AsyncClient(
+            base_url=study_url,
+            headers={"Authorization": f"Bearer {token}"},
+            timeout=120.0,
+        ) as http,
+        streamable_http_client(
+            f"{study_url.rstrip('/')}/mcp/{scope}",
+            http_client=http,
+        ) as (read, write),
+        ClientSession(read, write) as session,
+    ):
+        await session.initialize()
+        yield session
+
+
+async def mcp_tool(
+    session: ClientSession,
+    name: str,
+    arguments: dict[str, Any],
+) -> dict[str, Any]:
+    result = await session.call_tool(name, arguments)
+    if result.is_error:
+        fail(f"MCP {name} failed: {result.content[0].text[:1000]}")
+    return cast(dict[str, Any], result.structured_content)
+
+
+async def mcp_error(
+    session: ClientSession,
+    name: str,
+    arguments: dict[str, Any],
+) -> dict[str, Any]:
+    result = await session.call_tool(name, arguments)
+    if not result.is_error:
+        fail(f"MCP {name} unexpectedly succeeded: {result.structured_content}")
+    payload = json.loads(result.content[0].text)
+    return cast(dict[str, Any], payload["error"])
+
+
+async def check_quiz_loop_async(
+    study_url: str,
+    tokens: dict[str, str],
+    cases: tuple[dict[str, Any], ...],
+) -> None:
+    """Exercise the server-side chat quiz contract through scoped MCP tokens.
+
+    This covers the student-safe view, durable progress/resume without
+    regrading, one final tutor grading with mastery deltas, attempt history,
+    the exam-critical review gate, and cross-scope isolation. The gateway
+    prompt contract separately covers ATLAS asking one question at a time.
+    """
+
+    primary = cases[0]["code"]
+    secondary = cases[1]["code"] if len(cases) > 1 else primary
+    concept = f"{primary}.concept.smoke"
+
+    async with mcp_session(study_url, primary, tokens[primary]) as tutor:
+        generated = await mcp_tool(
+            tutor,
+            "quiz_generate",
+            {
+                "concept_ids": [concept],
+                "mode": "multiple_choice",
+                "count": 1,
+                "difficulty": "medium",
+            },
+        )
+        quiz = generated["quiz"]
+        if quiz["status"] != "approved" or len(quiz["items"]) != 1:
+            fail(f"{primary} quiz generation did not produce one approved item: {quiz}")
+        quiz_id = quiz["id"]
+        item = quiz["items"][0]
+        item_id = item["id"]
+        correct = item["answer_key"]["choice_id"]
+        if not item["choices"] or not item.get("rationale"):
+            fail(f"{primary} generated quiz item is incomplete: {item}")
+        ok(f"{primary} tutor generated and persisted quiz {quiz_id}")
+
+    async with mcp_session(study_url, "atlas", tokens["atlas"]) as atlas:
+        safe = await mcp_tool(atlas, "quiz_get", {"quiz_id": quiz_id})
+        safe_item = safe["quiz"]["items"][0]
+        if safe_item["answer_key"] != {} or safe_item["starter_code"] != "":
+            fail(f"ATLAS quiz_get exposed answers: {safe_item}")
+        if safe_item["rationale"] != "" or not safe_item["choices"]:
+            fail(f"ATLAS quiz_get did not return the student-safe view: {safe_item}")
+        history = await mcp_tool(atlas, "quiz_attempts", {"quiz_id": quiz_id})
+        if history["items"]:
+            fail(f"ATLAS found an attempt before grading: {history}")
+
+        saved = await mcp_tool(
+            atlas,
+            "quiz_progress_save",
+            {"quiz_id": quiz_id, "current_item_id": item_id, "answers": []},
+        )
+        if saved["progress"]["current_item_id"] != item_id:
+            fail(f"ATLAS progress save did not keep current_item_id: {saved}")
+        if saved["quiz"]["items"][0]["answer_key"] != {}:
+            fail(f"ATLAS progress save exposed an answer key: {saved['quiz']}")
+        if saved["quiz"]["items"][0]["rationale"] != "":
+            fail(f"ATLAS progress save exposed a rationale: {saved['quiz']}")
+
+    # A new session must resume the same persisted quiz without regrading.
+    async with mcp_session(study_url, "atlas", tokens["atlas"]) as atlas:
+        resumed = await mcp_tool(
+            atlas,
+            "quiz_progress_get",
+            {"quiz_id": quiz_id},
+        )
+        progress = resumed.get("progress")
+        if progress is None or progress["current_item_id"] != item_id:
+            fail(f"ATLAS could not resume quiz progress in a new session: {resumed}")
+        if progress["answers"]:
+            fail(f"resumed quiz already has an unexpected answer: {progress}")
+        saved = await mcp_tool(
+            atlas,
+            "quiz_progress_save",
+            {
+                "quiz_id": quiz_id,
+                "current_item_id": item_id,
+                "answers": [{"item_id": item_id, "choice_id": correct}],
+            },
+        )
+        if saved["progress"]["answers"][0]["choice_id"] != correct:
+            fail(f"ATLAS progress save lost the submitted answer: {saved}")
+        listed = await mcp_tool(atlas, "quiz_progress_get", {})
+        if not any(entry["quiz"]["id"] == quiz_id for entry in listed["in_progress"]):
+            fail(f"ATLAS in-progress listing did not include quiz {quiz_id}: {listed}")
+        ungraded = await mcp_tool(atlas, "quiz_attempts", {"quiz_id": quiz_id})
+        if ungraded["items"]:
+            fail(f"saving progress graded the quiz: {ungraded}")
+
+    async with mcp_session(study_url, primary, tokens[primary]) as tutor:
+        graded = await mcp_tool(
+            tutor,
+            "quiz_grade",
+            {
+                "quiz_id": quiz_id,
+                "answers": [{"item_id": item_id, "choice_id": correct}],
+                "duration_seconds": 12,
+            },
+        )
+        attempt = graded["attempt"]
+        if (
+            attempt["score"] != 1.0
+            or attempt["correct_count"] != 1
+            or attempt["item_count"] != 1
+            or attempt["duration_seconds"] != 12
+        ):
+            fail(f"{primary} final grading returned an unexpected attempt: {attempt}")
+        answer = attempt["answers"][0]
+        if not answer.get("rationale") or not answer.get("citations"):
+            fail(f"{primary} final grading omitted rationale or citations: {answer}")
+        if not answer.get("mastery_delta"):
+            fail(f"{primary} final grading omitted mastery deltas: {answer}")
+        ok(f"{primary} tutor graded quiz {quiz_id} once with mastery deltas")
+
+    async with mcp_session(study_url, "atlas", tokens["atlas"]) as atlas:
+        detail = await mcp_tool(
+            atlas,
+            "quiz_attempts",
+            {"attempt_id": attempt["id"]},
+        )
+        if detail["attempt"]["id"] != attempt["id"]:
+            fail(f"ATLAS attempt detail did not return the graded attempt: {detail}")
+        history = await mcp_tool(atlas, "quiz_attempts", {"course": primary})
+        if not any(entry["id"] == attempt["id"] for entry in history["items"]):
+            fail(f"ATLAS attempt history omitted attempt {attempt['id']}: {history}")
+        cleared = await mcp_tool(
+            atlas,
+            "quiz_progress_get",
+            {"quiz_id": quiz_id},
+        )
+        if cleared.get("progress") is not None:
+            fail(f"graded quiz still has in-progress state: {cleared}")
+        ok("ATLAS reads attempt detail, history, and cleared progress")
+
+    exam_concept = f"{secondary}.concept.smoke"
+    async with mcp_session(study_url, secondary, tokens[secondary]) as tutor:
+        gated = await mcp_tool(
+            tutor,
+            "quiz_generate",
+            {
+                "concept_ids": [exam_concept],
+                "mode": "multiple_choice",
+                "count": 1,
+                "difficulty": "medium",
+                "exam_critical": True,
+            },
+        )
+        gated_quiz = gated["quiz"]
+        if gated_quiz["status"] != "pending_review":
+            fail(f"exam-critical quiz was not held for review: {gated_quiz}")
+        review_items = gated["review_items"]
+        if not review_items:
+            fail(f"exam-critical quiz created no review items: {gated}")
+        gated_id = gated_quiz["id"]
+        gated_item_id = gated_quiz["items"][0]["id"]
+
+    async with mcp_session(study_url, "atlas", tokens["atlas"]) as atlas:
+        pending = await mcp_tool(atlas, "quiz_get", {"quiz_id": gated_id})
+        if pending["quiz"]["status"] != "pending_review":
+            fail(f"ATLAS quiz_get hid the pending review state: {pending}")
+        if pending["quiz"]["items"][0]["answer_key"] != {}:
+            fail(f"ATLAS quiz_get exposed a pending exam-critical key: {pending}")
+        blocked_get = await mcp_error(
+            atlas,
+            "quiz_progress_get",
+            {"quiz_id": gated_id},
+        )
+        if blocked_get["code"] != "mcp.conflict":
+            fail(f"pending exam-critical progress read was not blocked: {blocked_get}")
+        blocked_save = await mcp_error(
+            atlas,
+            "quiz_progress_save",
+            {"quiz_id": gated_id, "current_item_id": gated_item_id, "answers": []},
+        )
+        if blocked_save["code"] != "mcp.conflict":
+            fail(f"pending exam-critical progress save was not blocked: {blocked_save}")
+        ok(f"{secondary} exam-critical quiz is gated until review approval")
+
+        for review_item in review_items:
+            decided = await mcp_tool(
+                atlas,
+                "review_decide",
+                {
+                    "review_item_id": review_item["id"],
+                    "decision": "approved",
+                    "reason": "Quiz smoke approval.",
+                },
+            )
+            if decided["review_item"]["status"] != "approved":
+                fail(f"exam-critical quiz item was not approved: {decided}")
+        approved = await mcp_tool(atlas, "quiz_get", {"quiz_id": gated_id})
+        if approved["quiz"]["status"] != "approved":
+            fail(f"exam-critical quiz did not unlock after approval: {approved}")
+        if approved["quiz"]["items"][0]["answer_key"] != {}:
+            fail(f"approved ATLAS view exposed an answer key: {approved}")
+        unlocked = await mcp_tool(
+            atlas,
+            "quiz_progress_save",
+            {"quiz_id": gated_id, "current_item_id": gated_item_id, "answers": []},
+        )
+        if unlocked["progress"]["quiz_id"] != gated_id:
+            fail(f"approved exam-critical progress save failed: {unlocked}")
+        ok("exam-critical quiz unlocks after every item is approved")
+
+    if len(cases) > 1:
+        async with mcp_session(study_url, secondary, tokens[secondary]) as tutor:
+            foreign_attempt = await mcp_error(
+                tutor,
+                "quiz_attempts",
+                {"attempt_id": attempt["id"]},
+            )
+            if foreign_attempt["code"] != "mcp.forbidden_scope":
+                fail(f"foreign attempt read was not blocked: {foreign_attempt}")
+            foreign_quiz = await mcp_error(
+                tutor,
+                "quiz_get",
+                {"quiz_id": quiz_id},
+            )
+            if foreign_quiz["code"] != "mcp.forbidden_scope":
+                fail(f"foreign quiz read was not blocked: {foreign_quiz}")
+            foreign_progress = await mcp_error(
+                tutor,
+                "quiz_progress_get",
+                {"quiz_id": quiz_id},
+            )
+            if foreign_progress["code"] != "mcp.forbidden_scope":
+                fail(f"foreign progress read was not blocked: {foreign_progress}")
+        async with mcp_session(study_url, primary, tokens[primary]) as tutor:
+            foreign_progress_save = await mcp_error(
+                tutor,
+                "quiz_progress_save",
+                {
+                    "quiz_id": gated_id,
+                    "current_item_id": gated_item_id,
+                    "answers": [],
+                },
+            )
+            if foreign_progress_save["code"] != "mcp.forbidden_scope":
+                fail(f"foreign progress save was not blocked: {foreign_progress_save}")
+        ok("quiz attempts and progress stay isolated by token scope")
+
+
+def check_quiz_loop(
+    study_url: str,
+    tokens: dict[str, str],
+    cases: tuple[dict[str, Any], ...],
+) -> None:
+    asyncio.run(check_quiz_loop_async(study_url, tokens, cases))
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -984,6 +1290,11 @@ def main() -> int:
     )
     parser.add_argument("--skip-audit", action="store_true")
     parser.add_argument("--skip-prompts", action="store_true")
+    parser.add_argument(
+        "--skip-quiz",
+        action="store_true",
+        help="Skip the scoped MCP quiz-loop smoke (safe view, resume, grading, gate).",
+    )
     args = parser.parse_args()
     cases = tuple(case for case in COURSE_CASES if not args.course or case["code"] in args.course)
 
@@ -1012,6 +1323,10 @@ def main() -> int:
         )
 
     study_url = args.study_url.rstrip("/")
+    tokens = {
+        scope: os.environ[f"ATLAS_{scope.upper()}_MCP_TOKEN"]
+        for scope in ("atlas", *(case["code"] for case in cases))
+    }
     gateway = Gateway(args.gateway_url, gateway_token)
     started_at_ms = int(time.time() * 1000)
     run_id = f"{started_at_ms:x}"
@@ -1030,6 +1345,9 @@ def main() -> int:
                 case=case,
                 timeout=args.source_timeout,
             )
+
+        if not args.skip_quiz:
+            check_quiz_loop(study_url, tokens, cases)
 
         for index, case in enumerate(cases):
             if index and args.pause > 0:

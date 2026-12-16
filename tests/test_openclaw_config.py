@@ -87,6 +87,8 @@ READ_TOOLS = {
     "wiki_lint",
     "user_profile",
     "quiz_get",
+    "quiz_attempts",
+    "quiz_progress_get",
     "progress_get",
     "mastery_get",
 }
@@ -97,6 +99,7 @@ TUTOR_WRITE_TOOLS = {
     "review_status",
     "quiz_generate",
     "quiz_grade",
+    "quiz_progress_save",
     "sandbox_run",
 }
 ATLAS_WRITE_TOOLS = {
@@ -104,6 +107,7 @@ ATLAS_WRITE_TOOLS = {
     "review_submit",
     "review_status",
     "review_decide",
+    "quiz_progress_save",
 }
 MCP_WRITE_TOOLS = {
     "wiki_apply",
@@ -112,11 +116,14 @@ MCP_WRITE_TOOLS = {
     "review_decide",
     "quiz_generate",
     "quiz_grade",
+    "quiz_progress_save",
     "sandbox_run",
 }
 ATLAS_ONLY_WRITE_TOOLS = {"review_decide"}
 ASSESSMENT_READ_TOOLS = {
     "quiz_get",
+    "quiz_attempts",
+    "quiz_progress_get",
     "progress_get",
     "mastery_get",
     "review_status",
@@ -537,6 +544,25 @@ def test_each_tutor_workspace_states_the_course_contract(agent_id: str) -> None:
     # `user_profile` is not callable in the OpenClaw tool namespace.
     assert f"atlas-{agent_id}__user_profile" in folded
     assert f"atlas-{agent_id}__sandbox_run" in folded
+    # Quiz tools stay in the tutor's own prefix; ATLAS cannot generate/grade.
+    for tool in (
+        "quiz_get",
+        "quiz_attempts",
+        "quiz_progress_get",
+        "quiz_progress_save",
+        "quiz_generate",
+        "quiz_grade",
+    ):
+        assert f"atlas-{agent_id}__{tool}" in folded
+    for token in (
+        "answer_key",
+        "rationale",
+        "pending_review",
+        "quiz_progress_save",
+        "quiz_progress_get",
+        "quiz_attempts",
+    ):
+        assert token in folded
     # The delegation envelope fields are stable integration contract, unlike
     # the prose around them. Behavioral coverage lives in the live smoke.
     for field in ("course:", "question:", "mode:", "language:", "context:"):
@@ -566,6 +592,61 @@ def test_atlas_workspace_states_the_delegation_and_synthesis_contract() -> None:
     assert "atlas-atlas__user_profile" in folded
     for field in ("course:", "question:", "mode:", "language:", "context:"):
         assert field in folded
+
+
+def test_atlas_workspace_states_the_multiple_choice_quiz_contract() -> None:
+    prompt = prompt_text("atlas")
+    folded = prompt.casefold()
+    flat = " ".join(folded.split())
+
+    for tool in (
+        "quiz_get",
+        "quiz_attempts",
+        "quiz_progress_get",
+        "quiz_progress_save",
+    ):
+        assert f"atlas-atlas__{tool}" in folded
+    assert "quiz_generate" in folded
+    assert "quiz_grade" in folded
+    # Setup inference/confirmation and ambiguity gate.
+    assert "confirm the inferred setup in one line" in flat
+    assert "genuinely ambiguous" in folded
+    # Student-safe view and tutor-only generation/grading.
+    assert "student-safe" in folded
+    for key in ("answer_key", "starter_code", "rationale"):
+        assert key in folded
+    assert "never generate or grade a quiz yourself" in flat
+    assert "tutor-only" in folded
+    # One question at a time with a long ask_user wait, plus durable resume.
+    assert "one question at a time" in flat
+    assert "ask_user" in folded
+    assert "timeoutseconds" in folded
+    assert "900" in folded and "3600" in folded
+    assert "current_item_id" in folded
+    assert "saving progress never" in flat
+    assert "resume" in folded
+    assert "timeout" in folded and "reload" in folded and "new session" in folded
+    # One final grading and full per-item report.
+    assert "grade once at the end" in folded
+    assert "duration_seconds" in folded
+    for field in (
+        "score",
+        "correct/total",
+        "duration",
+        "submitted answer",
+        "correct answer",
+        "rationale",
+        "citations",
+        "mastery delta",
+        "citation_url",
+    ):
+        assert field in flat
+    # Attempt history snapshots and exam-critical approval gate.
+    assert "attempt history" in folded
+    assert "snapshot" in folded
+    assert "pending_review" in folded
+    assert "exam-critical" in folded
+    assert "approvals" in folded
 
 
 def test_atlas_workspace_states_the_chat_approval_contract() -> None:
@@ -641,6 +722,25 @@ def test_smoke_routes_one_question_per_course_and_checks_the_delegation_audit() 
     for code, course in COURSES.items():
         assert code in smoke
         assert course["fr"] in smoke
+    # The smoke also exercises the scoped MCP quiz loop: safe view, durable
+    # resume, single final grading, history, exam-critical gate, and isolation.
+    for token in (
+        "quiz_generate",
+        "quiz_get",
+        "quiz_attempts",
+        "quiz_progress_get",
+        "quiz_progress_save",
+        "quiz_grade",
+        "review_decide",
+        "answer_key",
+        "starter_code",
+        "rationale",
+        "current_item_id",
+        "pending_review",
+        "mcp.forbidden_scope",
+        "mastery_delta",
+    ):
+        assert token in smoke
     makefile = MAKEFILE_PATH.read_text(encoding="utf-8")
     assert "smoke-atlas:" in makefile
     assert "smoke_atlas_delegation.py" in makefile

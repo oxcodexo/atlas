@@ -18,10 +18,10 @@
 set -eu
 umask 077
 
-READ_TOOLS='"wiki_index", "wiki_search", "wiki_get", "source_search", "source_get_page", "wiki_lint", "user_profile", "progress_get", "mastery_get"'
-TUTOR_READ_TOOLS='"wiki_index", "wiki_search", "wiki_get", "source_search", "source_get_page", "wiki_lint", "user_profile", "progress_get", "mastery_get", "quiz_get"'
-TUTOR_WRITE_TOOLS='"wiki_apply", "wiki_propose", "review_submit", "review_status", "quiz_generate", "quiz_grade", "sandbox_run"'
-ATLAS_WRITE_TOOLS='"wiki_apply", "review_submit", "review_status", "review_decide"'
+READ_TOOLS='"wiki_index", "wiki_search", "wiki_get", "source_search", "source_get_page", "wiki_lint", "user_profile", "quiz_get", "quiz_attempts", "quiz_progress_get", "progress_get", "mastery_get"'
+TUTOR_READ_TOOLS='"wiki_index", "wiki_search", "wiki_get", "source_search", "source_get_page", "wiki_lint", "user_profile", "quiz_get", "quiz_attempts", "quiz_progress_get", "progress_get", "mastery_get"'
+TUTOR_WRITE_TOOLS='"wiki_apply", "wiki_propose", "review_submit", "review_status", "quiz_generate", "quiz_grade", "quiz_progress_save", "sandbox_run"'
+ATLAS_WRITE_TOOLS='"wiki_apply", "review_submit", "review_status", "review_decide", "quiz_progress_save"'
 
 for scope in atlas ada euler turing codd shannon berners; do
   upper=$(printf '%s' "$scope" | tr '[:lower:]' '[:upper:]')
