@@ -234,7 +234,7 @@ saves it with `quiz_progress_save` after each answer (merging new answers into
 the persisted list) and resumes with `quiz_progress_get` after a timeout,
 cancelled turn, reload, or new session. `quiz_progress_save` is ATLAS-only;
 `quiz_progress_get` is readable by ATLAS across courses and by a tutor for its
-own course. Saving validates choices without grading, recording an attempt, or
+own course. Saving validates answers without grading, recording an attempt, or
 touching mastery. Pending-review, exam-critical unapproved, and otherwise
 unready quizzes are blocked until every item is approved.
 
@@ -244,8 +244,9 @@ item score.
 
 **Judge** — The model that scores a short-answer response against its rubric
 and returns criterion-level feedback, citations, and a confidence value.
-Grades below the confidence threshold enter human review instead of updating
-mastery.
+Grades below the confidence threshold become provisional: they enter Approvals
+as a `short_answer_grade` review item, leave mastery unchanged until approved,
+and ATLAS explains that state in chat.
 
 **Code exercise** — A registered Python exercise with a stable exercise ID, a
 public prompt and starter code, and hidden pytest tests baked into the sandbox
@@ -265,7 +266,9 @@ only a status, short feedback, test counts, and a duration.
 **Sandbox result** — The sanitized outcome of a code submission: `passed`,
 `failed`, `timeout`, `violation`, `syntax_error`, or `error`, with test counts
 and non-leaking feedback. Raw pytest output and hidden test source never leave
-the runner.
+the runner. Quiz code grading records an attempt through `quiz_grade`; the
+practice `sandbox_run` tool remains a dry run that creates no attempt and never
+changes mastery. The OpenClaw agent sandbox is never used for grading.
 
 **Mastery** — A Beta posterior per concept derived from quiz evidence, with
 confidence and a `weak` (< 0.4), `developing` (0.4–0.7), or `strong` (> 0.7)

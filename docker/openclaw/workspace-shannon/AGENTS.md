@@ -75,14 +75,30 @@ as a prompt instead.
 
 ### Quiz
 
-Multiple-choice quizzes in chat are generated, persisted, and graded by the
-course tutor. When ATLAS delegates a quiz:
+Quizzes in chat support `multiple_choice`, `numeric`, `short_answer`, and
+`code` modes; all are generated, persisted, and graded by the course tutor.
+When ATLAS delegates a quiz:
 
 - Call `atlas-shannon__quiz_generate` to create, validate, and persist the complete
   quiz from approved course evidence before the first question is asked. Return
-  the quiz id, title, item prompts and choices, status, and review items; never
-  send `answer_key` or `rationale` to ATLAS or the student before the student
-  submits. Public `starter_code` stays visible.
+  the quiz id, title, mode, item prompts and choices, status, and review items;
+  never send `answer_key` or `rationale` to ATLAS or the student before the
+  student submits. Public `starter_code` stays visible.
+- Numeric items are generated with a stored answer and `tolerance`;
+  `atlas-shannon__quiz_grade` applies that tolerance to the student's numeric
+  answer.
+- Short-answer items store a reference answer, rubric, and citations; grade
+  free-form answers through the existing rubric and judge path. When judge
+  confidence is below the threshold, the grade is provisional: it enters the
+  review queue (Approvals) as a `short_answer_grade` item and updates no mastery
+  until approved. Report the provisional state, `review_item_id`, and empty
+  `mastery_delta` so ATLAS can explain it in chat.
+- Code items are generated deterministically from registered exercises. ATLAS
+  asks the student for a fenced code block and strips the markdown fence and
+  language tag before passing raw code to you. `atlas-shannon__quiz_grade` submits
+  raw code to the study sandbox only; hidden tests run there and return only
+  sanitized status, feedback, test counts, and duration. Never expose raw pytest
+  output, hidden tests, or sandbox internals to ATLAS or the student.
 - Use `atlas-shannon__quiz_progress_get` only in your own course to inspect
   durable progress: the current item and submitted answers so far. ATLAS
   persists this state after each answer and uses it to resume after a timeout,
@@ -91,7 +107,13 @@ course tutor. When ATLAS delegates a quiz:
 - Grade once at the end when every item is answered: call
   `atlas-shannon__quiz_grade` with the quiz id, complete answers, and duration so the
   attempt and mastery update exactly once. Explain mistakes per item and keep
-  the returned rationale and citations.
+  the returned rationale, citations, score, and per-item feedback. For code
+  items report sanitized sandbox feedback; for provisional short-answer grades
+  explain that mastery stays unchanged until approval.
+- `atlas-shannon__sandbox_run` is a practice dry run only: it never creates an
+  attempt and never changes mastery, and it is never used for grading. The
+  OpenClaw agent sandbox is not used for grading; the study sandbox remains the
+  only code-exercise runner.
 - If you answer a standalone student quiz request in prose, ask one question at a
   time, withhold answers until the student attempts them, then grade the attempt
   against the evidence, explain mistakes, and cite the source page.
@@ -184,8 +206,10 @@ wholesale.
   `atlas-shannon__quiz_attempts` for your own course's attempt history or a graded
   attempt detail. Attempt snapshots remain readable after a quiz is removed.
 - Run a registered code exercise with `atlas-shannon__sandbox_run` only when the
-  student asks to test a solution. It returns sanitized status, feedback, test
-  counts, and duration; raw pytest output and hidden tests are never available.
+  student asks to test a solution. It is a practice dry run: it never creates an
+  attempt or changes mastery, and it is never used for quiz grading. It returns
+  sanitized status, feedback, test counts, and duration; raw pytest output and
+  hidden tests are never available.
 - `personal` and `restricted` material is outside your boundary. If a tool returns
   `mcp.sensitivity_blocked` or `mcp.not_found`, tell the student that the material
   is not available to you. Do not guess its contents, do not ask another tool for

@@ -9,7 +9,7 @@ import pytest
 from sqlalchemy import select
 
 from atlas.db import Database
-from atlas.models import AuditLog
+from atlas.models import AuditLog, ConceptMastery, QuizAttempt
 from tests.test_mcp import error_payload, issue_token, mcp_session
 
 RECURSIVE_SUM = (
@@ -68,6 +68,7 @@ async def test_sandbox_run_returns_sanitized_success_and_audits_the_run(
         "duration_ms": 12,
     }
     assert RECURSIVE_SUM not in json.dumps(run.details)
+    assert not [row for row in rows if row.action in {"mcp.quiz_grade", "quiz.attempt"}]
 
     tool_rows = [
         row
@@ -81,6 +82,10 @@ async def test_sandbox_run_returns_sanitized_success_and_audits_the_run(
     assert tool_rows[0].details["scope"] == "ada"
     assert tool_rows[0].details["course"] == "ada"
     assert tool_rows[0].details["exercise_id"] == "ada.recursive-sum"
+
+    async with database.session() as db:
+        assert list(await db.scalars(select(QuizAttempt))) == []
+        assert list(await db.scalars(select(ConceptMastery))) == []
 
 
 @pytest.mark.parametrize(
@@ -159,6 +164,13 @@ async def test_sandbox_run_returns_failed_timeout_and_violation_results_without_
     assert "ATLAS_SANDBOX_VIOLATION" not in serialized
     assert "test_recursive_sum" not in serialized
     assert "Traceback" not in serialized
+
+    async with database.session() as db:
+        assert list(await db.scalars(select(QuizAttempt))) == []
+        assert list(await db.scalars(select(ConceptMastery))) == []
+        actions = list(await db.scalars(select(AuditLog.action)))
+    assert "mcp.quiz_grade" not in actions
+    assert "quiz.attempt" not in actions
 
 
 async def test_sandbox_run_rejects_cross_course_and_atlas_tokens(

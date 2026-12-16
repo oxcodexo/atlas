@@ -295,7 +295,10 @@ with no network, a read-only root, non-executable tmpfs workspaces, uid/gid
 wall-clock limits. The defaults are 15 s of execution, 256 MB of memory, 0.5
 CPU, 64 PIDs, and 8 KB of source code; Compose exposes them as
 `ATLAS_SANDBOX_*` settings. Tutor agents reach the same runner through the
-own-course `sandbox_run` MCP tool and receive only the sanitized result.
+own-course `sandbox_run` MCP tool and receive only the sanitized result. That
+tool is a practice dry run: it never creates a quiz attempt or changes mastery.
+Code quiz grading goes through `quiz_grade`, not `sandbox_run`, and the
+OpenClaw agent sandbox is never used for grading.
 
 Check the runner from inside the sandbox network:
 
@@ -675,11 +678,12 @@ There is no unsolicited approval push and no daily cron. System shows a
 pending-approval badge, and ATLAS mentions pending items only when the student
 asks about quizzes or progress.
 
-### Multiple-choice quizzes in chat
+### Quizzes in chat
 
-ATLAS orchestrates multiple-choice quizzes in the Control UI chat; the course
-tutor generates, validates, persists, and grades through its own scoped MCP
-token. ATLAS infers the course, concepts, count, difficulty, and mode from the
+ATLAS orchestrates quizzes in the Control UI chat for all four modes:
+`multiple_choice`, `numeric`, `short_answer`, and `code`. The course tutor
+generates, validates, persists, and grades through its own scoped MCP token.
+ATLAS infers the course, concepts, count, difficulty, and mode from the
 request, prior context, and mastery (`progress_get` / `mastery_get` when
 useful), asks a clarifying question only when the course, concepts, or mode are
 genuinely ambiguous, and confirms the inferred setup in one line before
@@ -693,9 +697,14 @@ and `rationale` are withheld while public `starter_code` stays visible. A tutor
 reads full detail only for its own course; cross-course tutor reads return
 `mcp.forbidden_scope`.
 
-ATLAS asks exactly one multiple-choice question at a time with `ask_user` and
-sets `timeoutSeconds` longer than the OpenClaw default of 900 seconds, for
-example 1800 (the accepted range is 30–3600). After every submitted answer it
+ATLAS asks exactly one question at a time with `ask_user` and sets
+`timeoutSeconds` longer than the OpenClaw default of 900 seconds, for example
+1800 (the accepted range is 30–3600). Multiple-choice questions show their
+choices; numeric and short-answer questions are asked in prose, with a numeric
+answer accepted as free text and graded against the stored tolerance; code
+questions include public `starter_code` and ask the student to paste a fenced
+code block. ATLAS strips the markdown fence and language tag before saving or
+grading, so the tutor receives raw code. After every submitted answer ATLAS
 calls `quiz_progress_save` with the quiz id, the next `current_item_id`, and
 new submitted answers; the server merges them into the persisted answers so a
 full-answer retry and an incremental save both stay durable. The durable state
@@ -703,18 +712,28 @@ is stored in `quiz_progress` (`started_at`, `updated_at`, current item,
 answers). `quiz_progress_save` is ATLAS-only and is not granted to tutors;
 `quiz_progress_get` remains readable by a tutor for its own course. Saving
 progress validates the answers but never grades, creates a `QuizAttempt`, or
-updates mastery. If
-the `ask_user` wait times out, a turn is cancelled, the page reloads, or a new
-session starts, ATLAS calls `quiz_progress_get` (one quiz, or the in-progress
-list) and resumes the same quiz from the saved `current_item_id` and answers
-without regenerating or regrading.
+updates mastery. If the `ask_user` wait times out, a turn is cancelled, the
+page reloads, or a new session starts, ATLAS calls `quiz_progress_get` (one
+quiz, or the in-progress list) and resumes the same quiz from the saved
+`current_item_id` and answers without regenerating or regrading.
 
 When every item is answered, ATLAS delegates one final `quiz_grade` call to the
 course tutor with the complete answers and elapsed `duration_seconds`. The
-tutor records the single attempt and updates mastery once. ATLAS reads the
-result through `quiz_attempts` and reports overall score, correct/total,
-duration, and per-item submitted versus correct answer, rationale, citations
-(`citation_url` copied unchanged), and mastery delta.
+tutor records the single attempt and updates mastery once. Numeric items apply
+the stored tolerance; short-answer items are graded through the stored rubric
+and judge path; code items run the registered exercise in the study sandbox
+with hidden tests and record only the attempt. Low-confidence short-answer
+grades remain provisional: the grade is not final, `mastery_delta` is empty and
+mastery is unchanged, and a `short_answer_grade` review item enters Approvals.
+ATLAS explains the provisional state in chat and points the student to
+Approvals; only approval applies the mastery evidence. ATLAS reads the result
+through `quiz_attempts` and reports overall score, correct/total, duration,
+score, rationale, citations (`citation_url` copied unchanged), and mastery
+delta per item. Code items expose only sanitized sandbox feedback; raw test
+output and hidden tests never cross the agent boundary. The OpenClaw agent
+sandbox is never used for grading. The tutor's practice `sandbox_run` tool
+remains a dry run in the study sandbox: it never creates an attempt or changes
+mastery.
 
 `quiz_attempts` exposes attempt history and detail to ATLAS across courses and
 to each tutor for its own course only. Attempts store self-contained snapshot
@@ -746,11 +765,15 @@ make smoke-atlas
 
 It uploads or reuses one course fixture per tutor, then exercises the scoped MCP
 quiz contract before asking one question per course through ATLAS: tutor
-generation, ATLAS student-safe view (`answer_key` and `rationale` withheld,
-public `starter_code` kept), durable progress save and resume in a new session
-without grading, one final grading with mastery deltas, attempt history and
-detail, the exam-critical review gate, and cross-scope isolation. Pass
-`--skip-quiz` to skip those MCP quiz checks. It checks each cited answer and
+generation and ATLAS student-safe views for numeric, short-answer, and (when
+`ada` is included) code modes, durable progress save and resume in a new session
+without grading, numeric tolerance, rubric/judge short-answer grading including
+the provisional approval path when the judge returns low confidence, code
+pass/fail/timeout/violation with sanitized feedback in the study sandbox,
+dry-run practice `sandbox_run` with no attempt or mastery change, one final
+grading with mastery deltas, attempt history and detail, the exam-critical
+review gate, and cross-scope isolation. Pass `--skip-quiz` to skip those MCP
+quiz checks. It checks each cited answer and
 reply language, verifies the ATLAS delegation envelope in each child session
 (falling back to ATLAS's own `sessions_spawn` call when a gateway
 transcript-writer race drops the child session), the `sessions_spawn` and

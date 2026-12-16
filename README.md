@@ -176,8 +176,9 @@ Approvals. Quiz-item review proposals redact `answer_key` and `rationale` from
 `proposal`, `proposed`, and `diff` for ATLAS; the Approvals page keeps the full
 view.
 `sandbox_run` is tutor-only and runs one registered exercise from the token's
-course; it returns only sanitized status, feedback, test counts, and duration,
-never raw pytest output or hidden tests. `progress_get` and `mastery_get` read
+course as a practice dry run: it never creates an attempt or changes mastery.
+It returns only sanitized status, feedback, test counts, and duration, never
+raw pytest output or hidden tests. `progress_get` and `mastery_get` read
 mastery for a tutor's own course and for every course when called with the
 ATLAS token. At the gateway, assessment reads (`quiz_get`, `quiz_attempts`,
 `quiz_progress_get`, `progress_get`, `mastery_get`, and `review_status`) are
@@ -193,24 +194,39 @@ and writes a `sensitivity.blocked` audit row.
 
 ### Quizzes in chat
 
-ATLAS infers the multiple-choice quiz setup (course, concepts, count,
-difficulty, and mode) from the request, context, and mastery, asks a
-clarifying question only when course, concepts, or mode are genuinely
-ambiguous, and confirms the setup in one line before generating. The course
-tutor generates, validates, and persists the complete quiz before the first
-question; ATLAS reads the student-safe view and asks one multiple-choice
-question at a time through `ask_user` with a `timeoutSeconds` wait longer
-than the 900-second default (for example 1800, clamped 30–3600). Progress is
-persisted after each submitted answer through `quiz_progress_save`, which
-merges answers into the persisted list, so a timeout, cancelled turn, reload,
-or new session resumes the same quiz through `quiz_progress_get` without
-regrading. The tutor grades once at the end through `quiz_grade`; the final
+ATLAS infers the quiz setup (course, concepts, count, difficulty, and mode)
+from the request, context, and mastery, asks a clarifying question only when
+course, concepts, or mode are genuinely ambiguous, and confirms the setup in
+one line before generating. All four modes share the loop: `multiple_choice`,
+`numeric`, `short_answer`, and `code`. The course tutor generates, validates,
+and persists the complete quiz before the first question; ATLAS reads the
+student-safe view and asks one question at a time through `ask_user` with a
+`timeoutSeconds` wait longer than the 900-second default (for example 1800,
+clamped 30–3600). Multiple-choice questions show their choices; numeric and
+short-answer questions are asked in prose; code questions include the public
+`starter_code` and ask the student to paste a fenced code block, from which
+ATLAS strips the fence and language tag before saving raw code.
+
+Progress is persisted after each submitted answer through `quiz_progress_save`,
+which merges answers into the persisted list, so a timeout, cancelled turn,
+reload, or new session resumes the same quiz through `quiz_progress_get`
+without regrading. The tutor grades once at the end through `quiz_grade`:
+numeric answers use the stored tolerance, short-answer answers go through the
+rubric and judge path, and code answers run the registered exercise in the
+study sandbox with hidden tests. A low-confidence short-answer grade stays
+provisional: it enters Approvals as a `short_answer_grade` item, mastery stays
+unchanged until approval, and ATLAS explains that state in chat. The final
 chat result shows score, correct/total, duration, submitted versus correct
-answer, rationale, citations, and mastery delta per item, and `quiz_attempts`
-keeps the history. Exam-critical quizzes stay `pending_review` until every item
-is approved; ATLAS does not ask their questions before approval and points the
-student to Approvals. The course tutor persists the quiz; ATLAS owns
-`quiz_progress_save` and can read progress with `quiz_progress_get`.
+answer, rationale, citations, and mastery delta per item; code items include
+only sanitized sandbox feedback, never raw test output or hidden tests, and
+`quiz_attempts` keeps the history. Exam-critical quizzes stay `pending_review`
+until every item is approved; ATLAS does not ask their questions before
+approval and points the student to Approvals. The course tutor persists the
+quiz; ATLAS owns `quiz_progress_save` and can read progress with
+`quiz_progress_get`. The tutor's `sandbox_run` tool remains a practice dry run
+that creates no attempt and never changes mastery; the OpenClaw agent sandbox
+is never used for grading, and the study sandbox is the only code-exercise
+runner.
 
 ### 9Router and OpenClaw
 

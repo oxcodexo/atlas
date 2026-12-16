@@ -8,9 +8,13 @@ own scoped MCP server prefix. The script seeds one small course source per
 course, asks one question per course through ATLAS, checks the cited answer and
 reply language, and verifies the delegation chain and tool use in both the
 gateway audit and the study audit log. Before the chat questions it also
-exercises the scoped quiz contract through the MCP tokens: safe quiz view,
-durable progress and resume, one final grading with mastery deltas, attempt
-history, the exam-critical approval gate, and cross-scope isolation.
+exercises the scoped quiz contract through the MCP tokens for every chat quiz
+mode: safe quiz views, durable progress and resume, numeric tolerance, rubric
+and judge short-answer grading (including the provisional approval branch when
+the judge is low-confidence), code pass/fail/timeout/violation in the study
+sandbox, sanitized feedback, one final grading with mastery deltas, attempt
+history, the exam-critical approval gate, cross-scope isolation, and a dry-run
+practice ``sandbox_run`` that creates no attempt or mastery change.
 
 Run it from the repository root after ``make dev`` and after putting every
 scoped MCP token from ``atlas mcp-token-rotate --scope <scope>`` in ``.env``:
@@ -198,6 +202,34 @@ READ_TOOL_NAMES = {
     "wiki_lint",
     "user_profile",
 }
+CODE_EXERCISE_COURSE = "ada"
+CODE_EXERCISE_ID = "ada.recursive-sum"
+CODE_CONCEPT = "ada.concept.recursion"
+RECURSIVE_SUM_PASS = (
+    "def recursive_sum(n: int) -> int:\n"
+    "    if n == 0:\n"
+    "        return 0\n"
+    "    return n + recursive_sum(n - 1)\n"
+)
+RECURSIVE_SUM_FAIL = "def recursive_sum(n: int) -> int:\n    return 0\n"
+RECURSIVE_SUM_TIMEOUT = "def recursive_sum(n: int) -> int:\n    while True:\n        pass\n"
+RECURSIVE_SUM_VIOLATION = (
+    "import socket\ndef recursive_sum(n: int) -> int:\n    socket.socket()\n    return 0\n"
+)
+SANDBOX_ANSWER_KEYS = {
+    "status",
+    "feedback",
+    "feedback_code",
+    "tests_passed",
+    "tests_failed",
+    "duration_ms",
+}
+RAW_SANDBOX_MARKERS = (
+    "ATLAS_SANDBOX_VIOLATION",
+    "test_recursive_sum",
+    "Traceback",
+    "pytest",
+)
 
 COURSE_CASES: tuple[dict[str, Any], ...] = (
     {
@@ -317,6 +349,59 @@ def fail(message: str) -> NoReturn:
 
 def ok(message: str) -> None:
     print(f"ok   {message}")
+
+
+def numeric_probe_value(answer_key: dict[str, Any]) -> str | None:
+    """Return a numeric probe inside the stored tolerance, if the key is usable."""
+
+    value = answer_key.get("value")
+    tolerance = answer_key.get("tolerance", 0)
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    if isinstance(tolerance, bool) or not isinstance(tolerance, int | float) or tolerance < 0:
+        return None
+    probe = float(value)
+    if tolerance > 0:
+        probe += float(tolerance) / 2
+    return format(probe, ".12g")
+
+
+def short_answer_is_provisional(judge: Any) -> bool:
+    """Whether a short-answer judge result must wait for human approval."""
+
+    return (
+        isinstance(judge, dict)
+        and judge.get("high_confidence") is False
+        and judge.get("review_status") == "pending"
+        and bool(judge.get("review_item_id"))
+    )
+
+
+def code_sandbox_is_sanitized(answer: dict[str, Any]) -> bool:
+    """Whether a graded code item exposes only the sanitized sandbox contract."""
+
+    sandbox = answer.get("sandbox")
+    if not isinstance(sandbox, dict) or not set(sandbox) <= SANDBOX_ANSWER_KEYS:
+        return False
+    serialized = json.dumps(answer, ensure_ascii=False)
+    return not any(marker in serialized for marker in RAW_SANDBOX_MARKERS)
+
+
+def concept_state(payload: dict[str, Any], concept_id: str) -> dict[str, Any] | None:
+    for item in payload.get("concepts") or []:
+        if isinstance(item, dict) and item.get("concept_id") == concept_id:
+            return item
+    return None
+
+
+def progress_evidence_snapshot(payload: dict[str, Any]) -> dict[str, tuple[Any, Any]]:
+    """Capture evidence markers that change only when mastery is updated."""
+
+    return {
+        str(item.get("concept_id")): (item.get("attempt_count"), item.get("last_evidence_at"))
+        for item in payload.get("concepts") or []
+        if isinstance(item, dict)
+    }
 
 
 def language_score(text: str, words: frozenset[str]) -> int:
@@ -1007,6 +1092,471 @@ async def mcp_error(
     return cast(dict[str, Any], payload["error"])
 
 
+async def generate_code_quiz(
+    study_url: str,
+    tokens: dict[str, str],
+    course: str,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    async with mcp_session(study_url, course, tokens[course]) as tutor:
+        generated = await mcp_tool(
+            tutor,
+            "quiz_generate",
+            {
+                "concept_ids": [CODE_CONCEPT],
+                "mode": "code",
+                "count": 1,
+                "difficulty": "easy",
+            },
+        )
+    quiz = generated["quiz"]
+    if (
+        quiz["mode"] != "code"
+        or quiz["ai_generated"] is not False
+        or quiz["origin"] != "official"
+        or len(quiz["items"]) != 1
+    ):
+        fail(f"{course} code quiz generation returned an unexpected quiz: {quiz}")
+    item = quiz["items"][0]
+    if item["mode"] != "code" or item["answer_key"].get("exercise_id") != CODE_EXERCISE_ID:
+        fail(f"{course} code quiz selected the wrong exercise: {item}")
+    if not item["answer_key"].get("starter_code"):
+        fail(f"{course} code quiz omitted public starter_code: {item}")
+    return quiz, item
+
+
+async def check_numeric_quiz_loop(
+    study_url: str,
+    tokens: dict[str, str],
+    course: str,
+    concept: str,
+) -> None:
+    """Exercise a prose numeric quiz end to end through scoped MCP tokens."""
+
+    async with mcp_session(study_url, course, tokens[course]) as tutor:
+        generated = await mcp_tool(
+            tutor,
+            "quiz_generate",
+            {
+                "concept_ids": [concept],
+                "mode": "numeric",
+                "count": 1,
+                "difficulty": "medium",
+            },
+        )
+    quiz = generated["quiz"]
+    if quiz["mode"] != "numeric" or len(quiz["items"]) != 1:
+        fail(f"{course} numeric quiz generation returned an unexpected quiz: {quiz}")
+    item = quiz["items"][0]
+    if item["choices"]:
+        fail(f"{course} numeric quiz item unexpectedly has choices: {item}")
+    answer_key = item["answer_key"]
+    probe = numeric_probe_value(answer_key)
+    if probe is None:
+        fail(f"{course} numeric quiz item has no usable answer/tolerance: {answer_key}")
+    quiz_id = quiz["id"]
+    item_id = item["id"]
+
+    async with mcp_session(study_url, "atlas", tokens["atlas"]) as atlas:
+        safe = await mcp_tool(atlas, "quiz_get", {"quiz_id": quiz_id})
+        safe_item = safe["quiz"]["items"][0]
+        if safe_item["answer_key"] != {} or safe_item["rationale"] != "":
+            fail(f"ATLAS numeric quiz_get exposed answers: {safe_item}")
+        saved = await mcp_tool(
+            atlas,
+            "quiz_progress_save",
+            {
+                "quiz_id": quiz_id,
+                "current_item_id": item_id,
+                "answers": [{"item_id": item_id, "value": probe}],
+            },
+        )
+        if saved["progress"]["answers"][0]["value"] != probe:
+            fail(f"ATLAS numeric progress save lost the submitted answer: {saved}")
+        history = await mcp_tool(atlas, "quiz_attempts", {"quiz_id": quiz_id})
+        if history["items"]:
+            fail(f"saving numeric progress graded the quiz: {history}")
+
+    async with mcp_session(study_url, "atlas", tokens["atlas"]) as atlas:
+        resumed = await mcp_tool(atlas, "quiz_progress_get", {"quiz_id": quiz_id})
+        progress = resumed.get("progress")
+        if progress is None or progress["answers"][0]["value"] != probe:
+            fail(f"ATLAS could not resume the numeric answer: {resumed}")
+
+    async with mcp_session(study_url, course, tokens[course]) as tutor:
+        graded = await mcp_tool(
+            tutor,
+            "quiz_grade",
+            {
+                "quiz_id": quiz_id,
+                "answers": [{"item_id": item_id, "value": probe}],
+                "duration_seconds": 9,
+            },
+        )
+    attempt = graded["attempt"]
+    answer = attempt["answers"][0]
+    if attempt["mode"] != "numeric" or attempt["score"] != 1.0:
+        fail(f"{course} numeric grading returned an unexpected attempt: {attempt}")
+    if answer["is_correct"] is not True:
+        fail(f"{course} numeric tolerance was not applied: {answer}")
+    if answer["answer_key"].get("tolerance") != answer_key.get("tolerance"):
+        fail(f"{course} numeric grading lost the stored tolerance: {answer}")
+    if (
+        not answer.get("rationale")
+        or not answer.get("citations")
+        or not answer.get("mastery_delta")
+    ):
+        fail(f"{course} numeric grading omitted report fields: {answer}")
+
+    async with mcp_session(study_url, "atlas", tokens["atlas"]) as atlas:
+        detail = await mcp_tool(atlas, "quiz_attempts", {"attempt_id": attempt["id"]})
+        if detail["attempt"]["mode"] != "numeric":
+            fail(f"ATLAS numeric attempt detail was wrong: {detail}")
+        cleared = await mcp_tool(atlas, "quiz_progress_get", {"quiz_id": quiz_id})
+        if cleared.get("progress") is not None:
+            fail(f"graded numeric quiz still has in-progress state: {cleared}")
+    ok(f"{course} numeric quiz applied the stored tolerance and graded once")
+
+
+async def check_short_answer_quiz_loop(
+    study_url: str,
+    tokens: dict[str, str],
+    course: str,
+    concept: str,
+) -> None:
+    """Exercise prose short-answer grading and the provisional review branch."""
+
+    async with mcp_session(study_url, course, tokens[course]) as tutor:
+        generated = await mcp_tool(
+            tutor,
+            "quiz_generate",
+            {
+                "concept_ids": [concept],
+                "mode": "short_answer",
+                "count": 1,
+                "difficulty": "medium",
+            },
+        )
+    quiz = generated["quiz"]
+    if quiz["mode"] != "short_answer" or len(quiz["items"]) != 1:
+        fail(f"{course} short-answer generation returned an unexpected quiz: {quiz}")
+    item = quiz["items"][0]
+    answer_key = item["answer_key"]
+    reference = str(answer_key.get("reference_answer") or "").strip()
+    rubric = answer_key.get("rubric") or []
+    if item["choices"] or not reference or not rubric:
+        fail(f"{course} short-answer item is missing its rubric or reference: {item}")
+    words = reference.split()
+    answer_text = " ".join(words[: max(1, (len(words) * 2) // 3)])
+    quiz_id = quiz["id"]
+    item_id = item["id"]
+
+    async with mcp_session(study_url, "atlas", tokens["atlas"]) as atlas:
+        before_progress = await mcp_tool(atlas, "progress_get", {"course": course})
+    before_state = concept_state(before_progress, concept)
+
+    async with mcp_session(study_url, "atlas", tokens["atlas"]) as atlas:
+        safe = await mcp_tool(atlas, "quiz_get", {"quiz_id": quiz_id})
+        safe_item = safe["quiz"]["items"][0]
+        if safe_item["answer_key"] != {} or safe_item["rationale"] != "":
+            fail(f"ATLAS short-answer quiz_get exposed answers: {safe_item}")
+        saved = await mcp_tool(
+            atlas,
+            "quiz_progress_save",
+            {
+                "quiz_id": quiz_id,
+                "current_item_id": item_id,
+                "answers": [{"item_id": item_id, "value": answer_text}],
+            },
+        )
+        if saved["progress"]["answers"][0]["value"] != answer_text:
+            fail(f"ATLAS short-answer progress save lost the answer: {saved}")
+        history = await mcp_tool(atlas, "quiz_attempts", {"quiz_id": quiz_id})
+        if history["items"]:
+            fail(f"saving short-answer progress graded the quiz: {history}")
+
+    async with mcp_session(study_url, "atlas", tokens["atlas"]) as atlas:
+        resumed = await mcp_tool(atlas, "quiz_progress_get", {"quiz_id": quiz_id})
+        progress = resumed.get("progress")
+        if progress is None or progress["answers"][0]["value"] != answer_text:
+            fail(f"ATLAS could not resume the short-answer response: {resumed}")
+
+    async with mcp_session(study_url, course, tokens[course]) as tutor:
+        graded = await mcp_tool(
+            tutor,
+            "quiz_grade",
+            {
+                "quiz_id": quiz_id,
+                "answers": [{"item_id": item_id, "value": answer_text}],
+                "duration_seconds": 15,
+            },
+        )
+    attempt = graded["attempt"]
+    answer = attempt["answers"][0]
+    judge = answer.get("judge")
+    if attempt["mode"] != "short_answer" or not isinstance(judge, dict):
+        fail(f"{course} short-answer grading returned an unexpected attempt: {attempt}")
+    if not judge.get("feedback") or judge.get("confidence") is None:
+        fail(f"{course} short-answer grading omitted judge feedback: {answer}")
+    if len(judge.get("criteria") or []) != len(rubric):
+        fail(f"{course} short-answer judge did not score every rubric item: {answer}")
+    if not answer.get("rationale") or not answer.get("citations"):
+        fail(f"{course} short-answer grading omitted rationale or citations: {answer}")
+
+    if short_answer_is_provisional(judge):
+        if answer.get("mastery_delta") != []:
+            fail(f"provisional short-answer grade changed mastery: {answer}")
+        review_item_id = judge["review_item_id"]
+        async with mcp_session(study_url, "atlas", tokens["atlas"]) as atlas:
+            after_progress = await mcp_tool(atlas, "progress_get", {"course": course})
+            after_state = concept_state(after_progress, concept)
+            if (after_state or {}).get("last_evidence_at") != (before_state or {}).get(
+                "last_evidence_at"
+            ):
+                fail("provisional short-answer grade updated mastery before approval")
+            queue = await mcp_tool(
+                atlas,
+                "review_status",
+                {"kind": "short_answer_grade", "status": "pending"},
+            )
+            if not any(entry["id"] == review_item_id for entry in queue["items"]):
+                fail(f"provisional short-answer review is missing from Approvals: {queue}")
+            review = await mcp_tool(
+                atlas,
+                "review_status",
+                {"review_item_id": review_item_id},
+            )
+            review_item = review["items"][0]
+            proposal = review_item.get("proposal") or {}
+            if review_item.get("kind") != "short_answer_grade":
+                fail(f"provisional short-answer review has the wrong kind: {review_item}")
+            for field in (
+                "answer",
+                "reference_answer",
+                "rubric",
+                "criteria",
+                "citations",
+                "feedback",
+            ):
+                if field not in proposal:
+                    fail(f"provisional short-answer proposal omitted {field}: {review_item}")
+            decided = await mcp_tool(
+                atlas,
+                "review_decide",
+                {
+                    "review_item_id": review_item_id,
+                    "decision": "approved",
+                    "reason": "Smoke provisional short-answer approval.",
+                },
+            )
+            if decided["review_item"]["status"] != "approved":
+                fail(f"provisional short-answer approval failed: {decided}")
+            updated = await mcp_tool(atlas, "quiz_attempts", {"attempt_id": attempt["id"]})
+            updated_answer = updated["attempt"]["answers"][0]
+            updated_judge = updated_answer.get("judge") or {}
+            if (
+                updated_judge.get("review_status") != "approved"
+                or updated_judge.get("mastery_applied") is not True
+            ):
+                fail(f"approved short-answer grade was not applied: {updated_answer}")
+            if not updated_answer.get("mastery_delta"):
+                fail(f"approved short-answer grade omitted mastery delta: {updated_answer}")
+            approval_progress = await mcp_tool(atlas, "progress_get", {"course": course})
+            approval_state = concept_state(approval_progress, concept)
+            if approval_state is None or approval_state.get("last_evidence_at") == (
+                before_state or {}
+            ).get("last_evidence_at"):
+                fail("approved short-answer grade did not update mastery")
+        ok(
+            f"{course} provisional short-answer grade waited in Approvals and "
+            "updated mastery only after approval"
+        )
+    else:
+        if judge.get("review_status") != "not_required" or judge.get("high_confidence") is not True:
+            fail(f"{course} short-answer judge returned an inconsistent state: {judge}")
+        if not answer.get("mastery_delta"):
+            fail(f"{course} high-confidence short-answer grade omitted mastery delta: {answer}")
+        ok(f"{course} short-answer rubric and judge grading updated mastery")
+
+    async with mcp_session(study_url, "atlas", tokens["atlas"]) as atlas:
+        cleared = await mcp_tool(atlas, "quiz_progress_get", {"quiz_id": quiz_id})
+        if cleared.get("progress") is not None:
+            fail(f"graded short-answer quiz still has in-progress state: {cleared}")
+
+
+async def check_practice_sandbox_run(
+    study_url: str,
+    tokens: dict[str, str],
+    course: str,
+) -> None:
+    """Verify sandbox_run is a sanitized dry run with no attempt or mastery change."""
+
+    async with mcp_session(study_url, "atlas", tokens["atlas"]) as atlas:
+        attempts_before = await mcp_tool(
+            atlas,
+            "quiz_attempts",
+            {"course": course, "limit": 100},
+        )
+        progress_before = await mcp_tool(atlas, "progress_get", {"course": course})
+    async with mcp_session(study_url, course, tokens[course]) as tutor:
+        result = await mcp_tool(
+            tutor,
+            "sandbox_run",
+            {"exercise_id": CODE_EXERCISE_ID, "code": RECURSIVE_SUM_PASS},
+        )
+    if result.get("status") != "passed" or result.get("tests_failed") != 0:
+        fail(f"{course} sandbox_run practice check did not pass: {result}")
+    if not code_sandbox_is_sanitized({"sandbox": result}):
+        fail(f"{course} sandbox_run practice check leaked raw output: {result}")
+    async with mcp_session(study_url, "atlas", tokens["atlas"]) as atlas:
+        attempts_after = await mcp_tool(
+            atlas,
+            "quiz_attempts",
+            {"course": course, "limit": 100},
+        )
+        progress_after = await mcp_tool(atlas, "progress_get", {"course": course})
+    if [entry["id"] for entry in attempts_before["items"]] != [
+        entry["id"] for entry in attempts_after["items"]
+    ]:
+        fail(f"{course} sandbox_run practice check created a quiz attempt")
+    if progress_evidence_snapshot(progress_before) != progress_evidence_snapshot(progress_after):
+        fail(f"{course} sandbox_run practice check changed mastery")
+    ok(f"{course} sandbox_run stayed a sanitized dry run with no attempt or mastery change")
+
+
+async def grade_code_scenario(
+    study_url: str,
+    tokens: dict[str, str],
+    course: str,
+    code: str,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    quiz, item = await generate_code_quiz(study_url, tokens, course)
+    async with mcp_session(study_url, course, tokens[course]) as tutor:
+        graded = await mcp_tool(
+            tutor,
+            "quiz_grade",
+            {
+                "quiz_id": quiz["id"],
+                "answers": [{"item_id": item["id"], "value": code}],
+                "duration_seconds": 6,
+            },
+        )
+    attempt = graded["attempt"]
+    answer = attempt["answers"][0]
+    if attempt["mode"] != "code" or answer["mode"] != "code":
+        fail(f"{course} code grading returned an unexpected attempt: {attempt}")
+    if not code_sandbox_is_sanitized(answer):
+        fail(f"{course} code grading leaked raw sandbox details: {answer}")
+    if not answer.get("rationale") or not isinstance(answer.get("citations"), list):
+        fail(f"{course} code grading omitted rationale or citations: {answer}")
+    if not isinstance(answer.get("mastery_delta"), list):
+        fail(f"{course} code grading omitted mastery delta: {answer}")
+    return attempt, answer
+
+
+async def check_code_quiz_loop(
+    study_url: str,
+    tokens: dict[str, str],
+    course: str,
+) -> None:
+    """Exercise fenced-answer handoff, sanitized grading, and sandbox outcomes."""
+
+    quiz, item = await generate_code_quiz(study_url, tokens, course)
+    quiz_id = quiz["id"]
+    item_id = item["id"]
+    starter_code = item["answer_key"]["starter_code"]
+
+    async with mcp_session(study_url, "atlas", tokens["atlas"]) as atlas:
+        safe = await mcp_tool(atlas, "quiz_get", {"quiz_id": quiz_id})
+        safe_item = safe["quiz"]["items"][0]
+        if safe_item["answer_key"] != {} or safe_item["rationale"] != "":
+            fail(f"ATLAS code quiz_get exposed answers: {safe_item}")
+        if safe_item["starter_code"] != starter_code or not safe_item["starter_code"]:
+            fail(f"ATLAS code quiz_get did not keep public starter_code: {safe_item}")
+        saved = await mcp_tool(
+            atlas,
+            "quiz_progress_save",
+            {
+                "quiz_id": quiz_id,
+                "current_item_id": item_id,
+                "answers": [{"item_id": item_id, "value": RECURSIVE_SUM_PASS}],
+            },
+        )
+        if saved["progress"]["answers"][0]["value"] != RECURSIVE_SUM_PASS:
+            fail(f"ATLAS code progress save did not keep raw code: {saved}")
+        history = await mcp_tool(atlas, "quiz_attempts", {"quiz_id": quiz_id})
+        if history["items"]:
+            fail(f"saving code progress graded the quiz: {history}")
+
+    async with mcp_session(study_url, "atlas", tokens["atlas"]) as atlas:
+        resumed = await mcp_tool(atlas, "quiz_progress_get", {"quiz_id": quiz_id})
+        progress = resumed.get("progress")
+        if progress is None or progress["answers"][0]["value"] != RECURSIVE_SUM_PASS:
+            fail(f"ATLAS could not resume the raw code answer: {resumed}")
+
+    async with mcp_session(study_url, course, tokens[course]) as tutor:
+        graded = await mcp_tool(
+            tutor,
+            "quiz_grade",
+            {
+                "quiz_id": quiz_id,
+                "answers": [{"item_id": item_id, "value": RECURSIVE_SUM_PASS}],
+                "duration_seconds": 8,
+            },
+        )
+    attempt = graded["attempt"]
+    answer = attempt["answers"][0]
+    if (
+        attempt["mode"] != "code"
+        or attempt["score"] != 1.0
+        or attempt["correct_count"] != 1
+        or answer["is_correct"] is not True
+    ):
+        fail(f"{course} passing code attempt returned an unexpected attempt: {attempt}")
+    if answer["response"] != {"value": RECURSIVE_SUM_PASS}:
+        fail(f"{course} code grading did not receive raw code without a fence: {answer}")
+    if answer["sandbox"]["status"] != "passed" or answer["sandbox"]["tests_failed"] != 0:
+        fail(f"{course} passing code attempt was not accepted by the sandbox: {answer}")
+    if not code_sandbox_is_sanitized(answer) or not answer.get("rationale"):
+        fail(f"{course} passing code feedback was incomplete or unsanitized: {answer}")
+    if not answer.get("mastery_delta"):
+        fail(f"{course} passing code attempt omitted mastery deltas: {answer}")
+
+    async with mcp_session(study_url, "atlas", tokens["atlas"]) as atlas:
+        detail = await mcp_tool(atlas, "quiz_attempts", {"attempt_id": attempt["id"]})
+        detail_answer = detail["attempt"]["answers"][0]
+        if detail["attempt"]["mode"] != "code" or not code_sandbox_is_sanitized(detail_answer):
+            fail(f"ATLAS code attempt detail was incomplete or unsanitized: {detail}")
+        cleared = await mcp_tool(atlas, "quiz_progress_get", {"quiz_id": quiz_id})
+        if cleared.get("progress") is not None:
+            fail(f"graded code quiz still has in-progress state: {cleared}")
+    ok(f"{course} code quiz accepted raw code and returned sanitized pass feedback")
+
+    scenarios = (
+        ("fail", RECURSIVE_SUM_FAIL, "failed"),
+        ("timeout", RECURSIVE_SUM_TIMEOUT, "timeout"),
+        ("violation", RECURSIVE_SUM_VIOLATION, "violation"),
+    )
+    for label, code, expected_status in scenarios:
+        outcome_attempt, outcome_answer = await grade_code_scenario(
+            study_url,
+            tokens,
+            course,
+            code,
+        )
+        if (
+            outcome_attempt["score"] != 0.0
+            or outcome_attempt["correct_count"] != 0
+            or outcome_answer["is_correct"] is not False
+        ):
+            fail(f"{course} code {label} scenario returned an unexpected result: {outcome_attempt}")
+        if outcome_answer["sandbox"]["status"] != expected_status:
+            fail(
+                f"{course} code {label} scenario expected {expected_status}: "
+                f"{outcome_answer['sandbox']}"
+            )
+        ok(f"{course} code quiz recorded sanitized {label} feedback")
+
+
 async def check_quiz_loop_async(
     study_url: str,
     tokens: dict[str, str],
@@ -1014,10 +1564,15 @@ async def check_quiz_loop_async(
 ) -> None:
     """Exercise the server-side chat quiz contract through scoped MCP tokens.
 
-    This covers the student-safe view, durable progress/resume without
-    regrading, one final tutor grading with mastery deltas, attempt history,
-    the exam-critical review gate, and cross-scope isolation. The gateway
-    prompt contract separately covers ATLAS asking one question at a time.
+    This covers the student-safe view, durable progress/resume without regrading,
+    numeric tolerance, short-answer rubric/judge grading with the provisional
+    approval branch, code pass/fail/timeout/violation with sanitized feedback,
+    dry-run practice sandbox runs, one final tutor grading with mastery deltas,
+    attempt history, the exam-critical review gate, and cross-scope isolation.
+    The gateway prompt contract separately covers ATLAS asking one question at a
+    time and stripping a fenced code block before saving or grading. Raw code is
+    passed directly to the tutor and study sandbox, and hidden tests never cross
+    the agent boundary.
     """
 
     primary = cases[0]["code"]
@@ -1277,6 +1832,17 @@ async def check_quiz_loop_async(
                 fail(f"foreign progress save was not blocked: {foreign_progress_save}")
         ok("quiz attempts and progress stay isolated by token scope")
 
+    await check_numeric_quiz_loop(study_url, tokens, primary, concept)
+    await check_short_answer_quiz_loop(study_url, tokens, primary, concept)
+    if CODE_EXERCISE_COURSE in tokens:
+        await check_practice_sandbox_run(study_url, tokens, CODE_EXERCISE_COURSE)
+        await check_code_quiz_loop(study_url, tokens, CODE_EXERCISE_COURSE)
+    else:
+        print(
+            f"skip code quiz smoke: select --course {CODE_EXERCISE_COURSE} "
+            "to cover registered code exercises"
+        )
+
 
 def check_quiz_loop(
     study_url: str,
@@ -1319,7 +1885,10 @@ def main() -> int:
     parser.add_argument(
         "--skip-quiz",
         action="store_true",
-        help="Skip the scoped MCP quiz-loop smoke (safe view, resume, grading, gate).",
+        help=(
+            "Skip the scoped MCP quiz-loop smoke (safe view, resume, numeric, "
+            "short-answer, code outcomes, dry-run sandbox, grading, gate)."
+        ),
     )
     args = parser.parse_args()
     cases = tuple(case for case in COURSE_CASES if not args.course or case["code"] in args.course)

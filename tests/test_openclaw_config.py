@@ -568,6 +568,33 @@ def test_each_tutor_workspace_states_the_course_contract(agent_id: str) -> None:
         assert field in folded
 
 
+@pytest.mark.parametrize("agent_id", TUTOR_IDS)
+def test_each_tutor_workspace_states_the_prose_and_code_quiz_contract(agent_id: str) -> None:
+    agents_md = (workspace(agent_id) / "AGENTS.md").read_text(encoding="utf-8")
+    folded = agents_md.casefold()
+    flat = " ".join(folded.split())
+
+    for mode in ("multiple_choice", "numeric", "short_answer", "code"):
+        assert mode in folded
+    assert "tolerance" in folded
+    assert "rubric" in folded
+    assert "judge" in folded
+    assert "confidence" in folded
+    assert "provisional" in folded
+    assert "review queue" in flat or "approvals" in folded
+    assert "mastery" in folded
+    assert "fenced code block" in flat
+    assert "strip" in folded and "fence" in folded
+    assert "study sandbox" in flat
+    assert "hidden tests" in folded
+    assert "raw pytest output" in flat
+    assert "sandbox_run" in folded
+    assert "dry run" in flat
+    assert "never creates an attempt" in flat
+    assert "never changes mastery" in flat
+    assert "agent sandbox" in flat
+
+
 def test_atlas_workspace_states_the_delegation_and_synthesis_contract() -> None:
     prompt = prompt_text("atlas")
     folded = prompt.casefold()
@@ -646,6 +673,45 @@ def test_atlas_workspace_states_the_multiple_choice_quiz_contract() -> None:
     assert "pending_review" in folded
     assert "exam-critical" in folded
     assert "approvals" in folded
+
+
+def test_atlas_workspace_states_prose_and_code_quiz_contract() -> None:
+    prompt = prompt_text("atlas")
+    folded = prompt.casefold()
+    flat = " ".join(folded.split())
+
+    for mode in ("multiple_choice", "numeric", "short_answer", "code"):
+        assert mode in folded
+    # Numeric prose questions accept a number and use the stored tolerance.
+    assert "numeric" in folded
+    assert "tolerance" in folded
+    assert "prose" in folded
+    # Short-answer prose questions are free-form and graded by rubric/judge.
+    assert "free-form" in flat
+    assert "rubric" in folded
+    assert "judge" in folded
+    assert "confidence" in folded
+    # Low-confidence grades stay provisional, enter Approvals, and do not
+    # change mastery until approved.
+    assert "provisional" in folded
+    assert "short_answer_grade" in folded
+    assert "approvals" in folded
+    assert "until approved" in flat
+    assert "mastery_delta" in folded
+    # Code answers arrive as fenced blocks; ATLAS strips the fence before the
+    # tutor passes raw code to the study sandbox.
+    assert "fenced code block" in flat
+    assert "strip" in folded and "fence" in folded
+    assert "study sandbox" in flat
+    assert "hidden tests" in folded
+    assert "raw test output" in flat
+    assert "sanitized" in folded
+    # The OpenClaw agent sandbox never grades, and sandbox_run stays a dry run.
+    assert "agent sandbox" in flat
+    assert "sandbox_run" in folded
+    assert "dry run" in flat
+    assert "never creates an attempt" in flat
+    assert "never changes mastery" in flat
 
 
 def test_atlas_workspace_states_the_chat_approval_contract() -> None:
@@ -738,6 +804,18 @@ def test_smoke_routes_one_question_per_course_and_checks_the_delegation_audit() 
         "pending_review",
         "mcp.forbidden_scope",
         "mastery_delta",
+        "numeric",
+        "short_answer",
+        "tolerance",
+        "provisional",
+        "short_answer_grade",
+        "mastery_applied",
+        "sandbox_run",
+        "fenced code block",
+        "hidden tests",
+        "dry run",
+        "timeout",
+        "violation",
     ):
         assert token in smoke
     makefile = MAKEFILE_PATH.read_text(encoding="utf-8")
@@ -773,6 +851,78 @@ def test_smoke_exercises_a_non_default_delegation_mode() -> None:
     modes = {case["mode"] for case in smoke.COURSE_CASES}
     assert "solve" in modes
     assert "explain" in modes
+
+
+def test_smoke_numeric_probe_stays_inside_the_stored_tolerance() -> None:
+    smoke = load_smoke_module()
+
+    probe = smoke.numeric_probe_value({"value": 3.14, "tolerance": 0.01})
+    assert probe is not None
+    assert abs(float(probe) - 3.14) <= 0.01
+    assert smoke.numeric_probe_value({"value": 7, "tolerance": 0}) == "7"
+    assert smoke.numeric_probe_value({"value": "3.14", "tolerance": 0.01}) is None
+    assert smoke.numeric_probe_value({"value": 3.14, "tolerance": -0.01}) is None
+
+
+def test_smoke_identifies_provisional_short_answer_grades() -> None:
+    smoke = load_smoke_module()
+
+    assert smoke.short_answer_is_provisional(
+        {"high_confidence": False, "review_status": "pending", "review_item_id": "r1"}
+    )
+    assert not smoke.short_answer_is_provisional(
+        {"high_confidence": True, "review_status": "not_required"}
+    )
+    assert not smoke.short_answer_is_provisional(None)
+
+
+def test_smoke_verifies_sanitized_sandbox_results_and_mastery_unchanged() -> None:
+    smoke = load_smoke_module()
+
+    sanitized = {
+        "status": "violation",
+        "feedback": "Network access is disabled in the code sandbox.",
+        "feedback_code": "violation",
+        "tests_passed": 0,
+        "tests_failed": 3,
+        "duration_ms": 8,
+    }
+    assert smoke.code_sandbox_is_sanitized({"sandbox": sanitized})
+    assert not smoke.code_sandbox_is_sanitized({"sandbox": {**sanitized, "output": "Traceback"}})
+    assert not smoke.code_sandbox_is_sanitized(
+        {"sandbox": {**sanitized, "feedback": "ATLAS_SANDBOX_VIOLATION:network"}}
+    )
+
+    before = {
+        "concepts": [
+            {
+                "concept_id": "ada.concept.recursion",
+                "mastery": 0.5,
+                "attempt_count": 1,
+                "last_evidence_at": "2026-01-01T00:00:00+00:00",
+            }
+        ]
+    }
+    unchanged = {
+        "concepts": [
+            {
+                **before["concepts"][0],
+                "mastery": 0.42,
+            }
+        ]
+    }
+    updated = {
+        "concepts": [
+            {
+                **before["concepts"][0],
+                "attempt_count": 2,
+                "last_evidence_at": "2026-01-02T00:00:00+00:00",
+            }
+        ]
+    }
+    assert smoke.concept_state(before, "ada.concept.recursion") == before["concepts"][0]
+    assert smoke.progress_evidence_snapshot(before) == smoke.progress_evidence_snapshot(unchanged)
+    assert smoke.progress_evidence_snapshot(before) != smoke.progress_evidence_snapshot(updated)
 
 
 def test_smoke_language_check_ignores_quoted_source_evidence() -> None:

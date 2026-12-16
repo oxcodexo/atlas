@@ -1033,9 +1033,15 @@ TOOL_DEFINITIONS = [
         name="quiz_generate",
         title="Generate a course quiz",
         description=(
-            "Generate a validated quiz from approved course evidence. Only a course "
-            "tutor can generate for its own course. Exam-critical quizzes remain "
-            "pending human review and cannot be graded until every item is approved."
+            "Generate a validated quiz from approved course evidence in "
+            "multiple-choice, numeric, short-answer, or code mode. Numeric items "
+            "carry a stored tolerance. Short-answer items carry a reference "
+            "answer, rubric, and judge contract; low-confidence grades stay "
+            "provisional without updating mastery until approved. Code items use "
+            "registered exercises and are graded only in the study sandbox. Only "
+            "a course tutor can generate for its own course. Exam-critical "
+            "quizzes remain pending human review and cannot be graded until every "
+            "item is approved."
         ),
         input_schema=QuizGenerateInput.model_json_schema(),
         output_schema=QuizGenerateOutput.model_json_schema(),
@@ -1086,9 +1092,15 @@ TOOL_DEFINITIONS = [
         name="quiz_grade",
         title="Grade a quiz attempt",
         description=(
-            "Grade a complete attempt deterministically and update mastery. Only a "
-            "course tutor can grade its own course; an exam-critical quiz is "
-            "blocked until human review approves every item."
+            "Grade a complete attempt and update mastery. Multiple-choice and "
+            "numeric items are graded locally with the stored tolerance; "
+            "short-answer items use the stored rubric and judge, and a "
+            "low-confidence grade stays provisional for human review without "
+            "updating mastery until approved; code items run the registered "
+            "exercise in the study sandbox with hidden tests. Only sanitized "
+            "feedback is returned: raw test output and hidden tests never cross "
+            "the agent boundary. Only a course tutor can grade its own course; an "
+            "exam-critical quiz is blocked until human review approves every item."
         ),
         input_schema=QuizGradeInput.model_json_schema(),
         output_schema=QuizGradeOutput.model_json_schema(),
@@ -1111,9 +1123,11 @@ TOOL_DEFINITIONS = [
         name="sandbox_run",
         title="Run a registered code exercise",
         description=(
-            "Run one registered code exercise in the isolated sandbox and return "
-            "sanitized pass/fail feedback. A tutor can run only exercises in its "
-            "own course; raw pytest output and hidden tests are never returned."
+            "Practice dry-run one registered code exercise in the study sandbox "
+            "and return sanitized pass/fail feedback. It never creates a quiz "
+            "attempt and never changes mastery; quiz grading must use quiz_grade. "
+            "A tutor can run only exercises in its own course; raw pytest output "
+            "and hidden tests are never returned."
         ),
         input_schema=SandboxRunInput.model_json_schema(),
         output_schema=SandboxRunOutput.model_json_schema(),

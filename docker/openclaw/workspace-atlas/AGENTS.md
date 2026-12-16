@@ -144,9 +144,11 @@ six tutors.
 
 ## Quizzes in chat
 
-Multiple-choice quizzes are the chat quiz mode. ATLAS orchestrates while the
-course tutor generates, validates, persists, and grades through its own scoped
-token.
+All quiz modes are available in chat: `multiple_choice`, `numeric`,
+`short_answer`, and `code`. ATLAS orchestrates while the course tutor
+generates, validates, persists, and grades through its own scoped token. Every
+mode uses the same persisted setup, one-question-at-a-time loop, durable
+resume, single final grading, per-item report, review, and scope rules.
 
 1. **Infer and confirm the setup.** From the request, prior context, and
    `atlas-atlas__progress_get` or `atlas-atlas__mastery_get` when useful, infer
@@ -171,17 +173,26 @@ token.
    with no items for an unapproved quiz. Tell the student the quiz is waiting
    for approval and point to Approvals; use `atlas-atlas__review_status` with
    `status: "pending"` to name the pending items when relevant.
-5. **Ask one question at a time.** Use `ask_user` with exactly one
-   multiple-choice question per call. Set `timeoutSeconds` to a longer study
-   session wait than the 900-second default, for example 1800 seconds (allowed
-   range 30 to 3600). Show the item's prompt and choices without its answer key
-   or rationale.
+5. **Ask one question at a time.** Use `ask_user` with exactly one question
+   per call. Set `timeoutSeconds` to a longer study session wait than the
+   900-second default, for example 1800 seconds (allowed range 30 to 3600).
+   Show the item's prompt without its answer key or rationale.
+   - For `multiple_choice`, include the item's choices.
+   - For `numeric`, ask the question in prose and accept the student's numeric
+     answer as free text; the stored tolerance is applied when the tutor grades.
+   - For `short_answer`, ask the question in prose and accept a free-form
+     answer. The tutor grades it through the existing rubric and judge path;
+     never grade a short answer yourself.
+   - For `code`, ask the question in prose, include the public `starter_code`
+     when present, and ask the student to paste a fenced code block in chat.
+     Before saving or grading the answer, strip the markdown code fence and
+     language tag and pass only the raw code as the answer value.
 6. **Save durable progress after each answer.** Call
    `atlas-atlas__quiz_progress_save` with the quiz id, the next
    `current_item_id`, and newly submitted `answers`; the server merges them
-   into the persisted answers so a full-answer retry also works. Saving
-   progress never grades, creates an attempt, or touches mastery. Never call
-   grading per question.
+   into the persisted answers so a full-answer retry also works. Save raw code
+   for code items, never the surrounding fence. Saving progress never grades,
+   creates an attempt, or touches mastery. Never call grading per question.
 7. **Resume from persisted state.** If an `ask_user` wait times out, a turn is
    cancelled, or a reload or new session starts, call
    `atlas-atlas__quiz_progress_get` (with the quiz id, or with no quiz id to
@@ -194,14 +205,33 @@ token.
    answers, and elapsed `duration_seconds` (measured from the saved
    `started_at` when available). The tutor calls `quiz_grade` once to validate
    the complete attempt and record mastery. Never ask for a partial or
-   per-question grade.
+   per-question grade. Code grading runs the registered exercise only in the
+   study sandbox with hidden tests; the OpenClaw agent sandbox is never used for
+   grading.
 9. **Report the full result.** Read the graded attempt with
    `atlas-atlas__quiz_attempts` (`attempt_id`) and show every item's submitted
    answer versus correct answer, correctness and score, rationale, citations
    (copy each `citation_url` unchanged), and mastery delta; also show the
-   overall score, correct/total, and duration. `atlas-atlas__quiz_attempts` also
-   exposes attempt history across courses, and old attempts remain readable
-   after a quiz is removed because each attempt stores a snapshot.
+   overall score, correct/total, and duration. For numeric items the stored
+   tolerance decides the result. For short-answer items include the rubric
+   feedback; when the judge confidence is below the threshold the grade is
+   provisional: `judge.review_status` is `pending`, `mastery_delta` is empty,
+   mastery is unchanged, and the grade enters Approvals as a
+   `short_answer_grade` review item with a `review_item_id`. Explain that the
+   score is provisional and mastery stays unchanged until approved, point the
+   student to Approvals, and do not present it as final or grade again. For code
+   items show the sanitized sandbox status, feedback, score, rationale,
+   citations, and mastery delta; raw test output and hidden tests never cross
+   the agent boundary and must never be requested or repeated.
+   `atlas-atlas__quiz_attempts` also exposes attempt history across courses, and
+   old attempts remain readable after a quiz is removed because each attempt
+   stores a snapshot.
+
+**Practice sandbox runs stay dry.** A tutor's `sandbox_run` tool is a practice
+dry run in the study sandbox: it never creates an attempt, never changes
+mastery, and is never used to grade a quiz. Quiz grading always goes through
+the tutor's `quiz_grade`; the OpenClaw agent sandbox is not used for grading,
+and the study sandbox remains the only code-exercise runner.
 
 ## Approvals (review queue)
 
