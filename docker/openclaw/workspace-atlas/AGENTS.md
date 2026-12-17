@@ -262,8 +262,8 @@ fluid: use the shared design tokens (`var(--surface)`, `var(--card)`,
 colors, no external resources, and wrap or stack sections when narrow.
 
 The template must show all of these from the snapshot:
-- per-course mastery bars (course label, overall mastery bar and percentage from
-  that course's visible concepts);
+- per-course mastery bars (course label, overall mastery bar and percentage as
+  the mean mastery of that course's visible concepts);
 - weak concepts (label, mastery, and a Practice button for each);
 - suggested next concept (label, course, reason, and a Practice button);
 - last-updated timestamp from `last_updated_at` (or "No attempts yet" when it

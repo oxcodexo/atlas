@@ -78,22 +78,14 @@ from atlas.sensitivity import (
 from atlas.serialization import page_dict as source_page_dict
 from atlas.serialization import source_summary
 from atlas.visibility import (
-    filter_visible_pages as _filter_visible_pages,
-)
-from atlas.visibility import (
-    page_frontmatter_visible as _page_frontmatter_visible,
-)
-from atlas.visibility import (
-    sensitive_evidence_pages as _sensitive_evidence_pages,
-)
-from atlas.visibility import (
-    sensitive_source_ids as _sensitive_source_ids,
-)
-from atlas.visibility import (
-    visible_page_ids as _visible_page_ids,
-)
-from atlas.visibility import (
-    visible_wiki_clause as _visible_wiki_clause,
+    attempt_is_hidden,
+    filter_visible_pages,
+    load_page_visibility,
+    page_frontmatter_visible,
+    sensitive_evidence_pages,
+    sensitive_source_ids,
+    visible_page_ids,
+    visible_wiki_clause,
 )
 from atlas.wiki import (
     COURSE_TITLES,
@@ -1573,7 +1565,7 @@ class MCPTools:
                     )
                 )
             )
-            visible = await _filter_visible_pages(session, rows)
+            visible = await filter_visible_pages(session, rows)
 
         by_course: dict[str, list[WikiPageRow]] = {course: [] for course in COURSE_CODES}
         for page in visible:
@@ -1624,8 +1616,8 @@ class MCPTools:
         settings = self.settings
         async with self.app.state.db.session() as session:
             query_vector, model, degraded = await self._query_vector(session, term)
-            sensitive_ids = await _sensitive_source_ids(session)
-            sensitive_pages = await _sensitive_evidence_pages(session, sensitive_ids)
+            sensitive_ids = await sensitive_source_ids(session)
+            sensitive_pages = await sensitive_evidence_pages(session, sensitive_ids)
             candidate_limit = max(settings.hybrid_candidate_limit, arguments.limit)
 
             def _with_wiki_filters(statement: Any) -> Any:
@@ -1640,7 +1632,7 @@ class MCPTools:
                     term,
                     course=arguments.course,
                     limit=candidate_limit,
-                ).where(_visible_wiki_clause())
+                ).where(visible_wiki_clause())
             )
             fts_rows = (await session.execute(fts_statement)).all()
 
@@ -1654,7 +1646,7 @@ class MCPTools:
                             max_distance=settings.hybrid_max_cosine_distance,
                             course=arguments.course,
                             limit=candidate_limit,
-                        ).where(_visible_wiki_clause())
+                        ).where(visible_wiki_clause())
                     )
                     vector_rows = list((await session.execute(vector_statement)).all())
                 except Exception:
@@ -1672,7 +1664,7 @@ class MCPTools:
 
             for row in fts_rows:
                 page = cast(WikiPageRow, row[0])
-                if page.id in sensitive_pages or not _page_frontmatter_visible(page, sensitive_ids):
+                if page.id in sensitive_pages or not page_frontmatter_visible(page, sensitive_ids):
                     continue
                 key = f"wiki:{page.id}"
                 if key not in candidates:
@@ -1704,7 +1696,7 @@ class MCPTools:
 
             for row in vector_rows:
                 page = cast(WikiPageRow, row[0])
-                if page.id in sensitive_pages or not _page_frontmatter_visible(page, sensitive_ids):
+                if page.id in sensitive_pages or not page_frontmatter_visible(page, sensitive_ids):
                     continue
                 key = f"wiki:{page.id}"
                 if key not in candidates:
@@ -1758,15 +1750,15 @@ class MCPTools:
                     ),
                     page_id=page.id,
                 )
-            sensitive_ids = await _sensitive_source_ids(session)
-            sensitive_pages = await _sensitive_evidence_pages(session, sensitive_ids)
-            if page.id in sensitive_pages or not _page_frontmatter_visible(page, sensitive_ids):
+            sensitive_ids = await sensitive_source_ids(session)
+            sensitive_pages = await sensitive_evidence_pages(session, sensitive_ids)
+            if page.id in sensitive_pages or not page_frontmatter_visible(page, sensitive_ids):
                 raise MCPToolError(
                     "mcp.not_found",
                     "The requested wiki page was not found.",
                     details={"page_id": arguments.page_id},
                 )
-            visible_ids = await _visible_page_ids(session)
+            visible_ids = await visible_page_ids(session)
             filtered_links = {
                 target: target_id for target, target_id in links.items() if target_id in visible_ids
             }
@@ -1980,10 +1972,10 @@ class MCPTools:
         async with self.app.state.db.session() as session:
             report = await wiki.lint(session)
             pages = list(await session.scalars(select(WikiPageRow)))
-            visible = await _filter_visible_pages(session, pages)
+            visible = await filter_visible_pages(session, pages)
             visible_ids = {page.id for page in visible}
             course_by_id = {page.id: page.course for page in visible}
-            sensitive_ids = await _sensitive_source_ids(session)
+            sensitive_ids = await sensitive_source_ids(session)
 
         findings: list[dict[str, Any]] = []
         for finding in report["findings"]:
@@ -2039,9 +2031,9 @@ class MCPTools:
                 page_id=page.id,
                 scope=scope,
             )
-        sensitive_ids = await _sensitive_source_ids(session)
-        sensitive_pages = await _sensitive_evidence_pages(session, sensitive_ids)
-        if page.id in sensitive_pages or not _page_frontmatter_visible(page, sensitive_ids):
+        sensitive_ids = await sensitive_source_ids(session)
+        sensitive_pages = await sensitive_evidence_pages(session, sensitive_ids)
+        if page.id in sensitive_pages or not page_frontmatter_visible(page, sensitive_ids):
             raise MCPToolError(
                 "mcp.not_found",
                 "The requested wiki page was not found.",
@@ -2443,9 +2435,9 @@ class MCPTools:
             page = self.app.state.wiki.repository.find(item["target_id"])
         except WikiNotFound:
             return True
-        ids = sensitive_ids if sensitive_ids is not None else await _sensitive_source_ids(session)
-        sensitive_pages = await _sensitive_evidence_pages(session, ids)
-        return page.id not in sensitive_pages and _page_frontmatter_visible(page, ids)
+        ids = sensitive_ids if sensitive_ids is not None else await sensitive_source_ids(session)
+        sensitive_pages = await sensitive_evidence_pages(session, ids)
+        return page.id not in sensitive_pages and page_frontmatter_visible(page, ids)
 
     async def _visible_review_item(
         self,
@@ -2541,7 +2533,7 @@ class MCPTools:
                 target_id=arguments.target_id,
                 limit=arguments.limit,
             )
-            sensitive_ids = await _sensitive_source_ids(session)
+            sensitive_ids = await sensitive_source_ids(session)
             items: list[ReviewItemDetail] = []
             for summary in summaries:
                 detail = await review.get_item(session, uuid.UUID(summary["id"]))
@@ -2748,12 +2740,19 @@ class MCPTools:
         async with self.app.state.db.session() as session:
             user = await self._local_user(session)
             quizzes = self._quizzes()
+            visibility = await load_page_visibility(session)
             if arguments.attempt_id is not None:
                 attempt = await quizzes.get_attempt(
                     session,
                     attempt_id=arguments.attempt_id,
                     user_id=user.id,
                 )
+                if attempt_is_hidden(attempt, visibility):
+                    raise MCPToolError(
+                        "mcp.not_found",
+                        "The requested quiz attempt was not found.",
+                        details={"attempt_id": str(arguments.attempt_id)},
+                    )
                 if scope in COURSE_CODES and attempt["course"] != scope:
                     raise _forbidden_scope(
                         scope,
@@ -2777,8 +2776,9 @@ class MCPTools:
                 quiz_id=arguments.quiz_id,
                 limit=arguments.limit,
             )
+            visible_history = [item for item in history if not attempt_is_hidden(item, visibility)]
         return QuizAttemptsOutput(
-            items=[QuizAttemptDetail.model_validate(item) for item in history]
+            items=[QuizAttemptDetail.model_validate(item) for item in visible_history]
         )
 
     async def _quiz_progress_get(

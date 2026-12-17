@@ -425,6 +425,7 @@ PROGRESS_PROMPT_REQUIRED = (
     "at most 4,000 characters",
     "never start them with `/`",
     "per-course mastery bars",
+    "mean mastery of that course's visible concepts",
     "weak concepts",
     "suggested next",
     "last-updated",
@@ -432,6 +433,10 @@ PROGRESS_PROMPT_REQUIRED = (
     "replace the pinned widget in place",
     "without a page reload",
     "markdown fallback",
+    "compact markdown fallback with the same overview",
+    "per-course mastery bars as text or a table",
+    "practice suggestions the student can ask for",
+    "last-updated timestamp",
     "never omit the overview",
     "progress_card",
     "Question 3 of 10",
@@ -630,7 +635,11 @@ def mastery_detail_problem(
 
 
 def progress_archive_surface_problem(root: Path = ROOT) -> str | None:
-    """Check that no standalone progress archive surface was added."""
+    """Check that no standalone progress archive surface was added.
+
+    The legacy study-app `/progress` routes from before the chat-first rollout
+    remain until ticket 10; this probe rejects a replacement archive surface.
+    """
 
     frontend = root / "frontend" / "src"
     if not frontend.is_dir():

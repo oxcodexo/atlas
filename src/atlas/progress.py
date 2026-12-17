@@ -29,7 +29,7 @@ from atlas.models import (
     utcnow,
 )
 from atlas.sensitivity import frontmatter_sensitivity, is_sensitive
-from atlas.visibility import PageVisibility, load_page_visibility
+from atlas.visibility import PageVisibility, attempt_is_hidden, load_page_visibility
 from atlas.wiki import WikiError, isoformat
 
 MASTERY_PRIOR_ALPHA = 2.0
@@ -354,19 +354,6 @@ def _count_attempt_concepts(
     return counts
 
 
-def _attempt_hidden(attempt: QuizAttempt, visibility: PageVisibility) -> bool:
-    if any(visibility.is_hidden(str(concept_id)) for concept_id in attempt.concept_ids or []):
-        return True
-    for answer in attempt.answers or []:
-        if not isinstance(answer, dict):
-            continue
-        if any(
-            visibility.is_hidden(str(concept_id)) for concept_id in answer.get("concept_ids") or []
-        ):
-            return True
-    return False
-
-
 def _visible_attempt_rows(
     attempt_rows: list[tuple[QuizAttempt, str, str]],
     visibility: PageVisibility,
@@ -374,7 +361,7 @@ def _visible_attempt_rows(
     return [
         (attempt, quiz_course, title)
         for attempt, quiz_course, title in attempt_rows
-        if not _attempt_hidden(attempt, visibility)
+        if not attempt_is_hidden(attempt, visibility)
     ]
 
 
@@ -547,6 +534,8 @@ class ProgressService:
             declared = frontmatter_sensitivity(page.frontmatter) if page is not None else ""
             if is_sensitive(declared):
                 raise ProgressSensitivityBlocked(concept_id, declared)
+            # Source- or evidence-hidden concepts stay indistinguishable from
+            # missing pages, matching the MCP wiki read boundary.
             raise ProgressError(
                 "progress.concept_not_found",
                 "The concept was not found.",
@@ -736,12 +725,10 @@ class ProgressService:
         session: AsyncSession,
         *,
         user_id: int,
+        visibility: PageVisibility,
         course: str | None = None,
         concept_id: str | None = None,
-        visibility: PageVisibility | None = None,
     ) -> list[tuple[QuizAttempt, str, str]]:
-        if visibility is None:
-            visibility = await load_page_visibility(session)
         statement = (
             select(QuizAttempt)
             .where(QuizAttempt.user_id == user_id)

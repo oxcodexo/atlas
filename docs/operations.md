@@ -774,7 +774,9 @@ the provisional approval path when the judge returns low confidence, code
 pass/fail/timeout/violation with sanitized feedback in the study sandbox,
 dry-run practice `sandbox_run` with no attempt or mastery change, one final
 grading with mastery deltas, attempt history and detail, the exam-critical
-review gate, and cross-scope isolation. Pass `--skip-quiz` to skip those MCP
+review gate, cross-scope isolation, the ATLAS progress-widget prompt contract,
+progress snapshot refresh after each graded quiz mode, mastery drill-down, and
+absence of a standalone progress archive. Pass `--skip-quiz` to skip those MCP
 quiz checks. It checks each cited answer and
 reply language, verifies the ATLAS delegation envelope in each child session
 (falling back to ATLAS's own `sessions_spawn` call when a gateway
@@ -1103,9 +1105,10 @@ non-loopback address.
 
 ## Out of scope for this slice
 
-The mastery UI arrives in a later ticket. The health page, model doctor, source
-storage, ingestion pipeline, full-text and hybrid source and wiki search, wiki
-notes and Git history, review queue, quiz generation, code sandbox, quiz runner
-and grading UI, scoped MCP read and write surface, worker heartbeat, encrypted
-backups, restore rehearsals, audit, usage accounting, and the optional
+The chat-first mastery widget lives in ATLAS chat; standalone study-app progress
+pages remain until the chat-first rollout removes them. The health page, model
+doctor, source storage, ingestion pipeline, full-text and hybrid source and wiki
+search, wiki notes and Git history, review queue, quiz generation, code sandbox,
+quiz runner and grading UI, scoped MCP read and write surface, worker heartbeat,
+encrypted backups, restore rehearsals, audit, usage accounting, and the optional
 Tailscale Serve deployment are the operational hooks those features extend.

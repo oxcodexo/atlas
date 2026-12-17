@@ -1360,11 +1360,12 @@ async def test_progress_and_mastery_filter_sensitive_concepts_and_audit_blocked_
                 },
             )
         )["attempt"]
+        hidden_attempt_ids: list[str] = []
         for hidden in (hidden_personal, hidden_evidence):
             fake_upstream.quiz_content = quiz_body(concepts=[hidden])
             generated = await generate_quiz(ada, concepts=[hidden])
             item = generated["quiz"]["items"][0]
-            await call_tool(
+            graded = await call_tool(
                 ada,
                 "quiz_grade",
                 {
@@ -1373,6 +1374,7 @@ async def test_progress_and_mastery_filter_sensitive_concepts_and_audit_blocked_
                     "duration_seconds": 10,
                 },
             )
+            hidden_attempt_ids.append(graded["attempt"]["id"])
 
     atlas_token = await issue_token(database, "atlas")
     async with mcp_session(app, "atlas", atlas_token) as atlas:
@@ -1407,6 +1409,23 @@ async def test_progress_and_mastery_filter_sensitive_concepts_and_audit_blocked_
         hidden_error = error_payload(hidden)
         assert hidden_error["code"] == "mcp.not_found"
         assert hidden_error["details"] == {"concept_id": hidden_evidence}
+
+        attempts = await call_tool(atlas, "quiz_attempts", {})
+        assert [item["id"] for item in attempts["items"]] == [visible_attempt["id"]]
+        visible_attempt_detail = await call_tool(
+            atlas,
+            "quiz_attempts",
+            {"attempt_id": visible_attempt["id"]},
+        )
+        assert visible_attempt_detail["attempt"]["id"] == visible_attempt["id"]
+        for hidden_attempt_id in hidden_attempt_ids:
+            hidden_attempt = await atlas.call_tool(
+                "quiz_attempts",
+                {"attempt_id": hidden_attempt_id},
+            )
+            hidden_attempt_error = error_payload(hidden_attempt)
+            assert hidden_attempt_error["code"] == "mcp.not_found"
+            assert hidden_attempt_error["details"] == {"attempt_id": hidden_attempt_id}
 
     async with database.session() as db:
         audit_rows = list(

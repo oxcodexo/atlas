@@ -746,44 +746,8 @@ def test_atlas_workspace_states_the_progress_mastery_widget_contract() -> None:
     smoke = load_smoke_module()
     prompt = prompt_text("atlas")
     folded = prompt.casefold()
-    flat = " ".join(folded.split())
 
     assert smoke.missing_progress_prompt_contract(prompt) == []
-    for token in (
-        "study-mastery-overview",
-        'title: "mastery overview"',
-        "pin: true",
-        "show_widget",
-        "sendprompt",
-        "targeted quiz",
-        "per-course mastery bars",
-        "weak concepts",
-        "suggested next",
-        "last_updated_at",
-        "markdown fallback",
-        "progress_card",
-        "question 3 of 10",
-        "multiple_choice",
-        "numeric",
-        "short_answer",
-        "code",
-        "confidence",
-        "prerequisites",
-        "supporting attempts",
-        "prerequisite_of",
-        "mcp.sensitivity_blocked",
-        "mcp.not_found",
-        "progress archive",
-        "progress page",
-        "cron",
-        "unsolicited push",
-    ):
-        assert token in folded, token
-    # Fixed widget template and design tokens.
-    assert 'name: "study-mastery-overview"' in flat
-    assert 'size: "lg"' in flat
-    assert 'presentation: {"frame": "card"}' in flat
-    assert 'capabilities: {"tools": ["prompt"]}' in flat
     for token in (
         "var(--surface)",
         "var(--card)",
@@ -792,34 +756,33 @@ def test_atlas_workspace_states_the_progress_mastery_widget_contract() -> None:
         "var(--border)",
         "var(--accent)",
         "var(--accent-fill)",
+        "var(--accent-fg)",
     ):
         assert token in folded
-    assert "no hardcoded colors" in flat
-    assert "no external resources" in flat
-    # Overview fields and Practice button prompt contract.
-    assert "no attempts yet" in flat
-    assert "escape interpolated labels and ids" in flat
-    assert "at most 4,000 characters" in flat
-    assert "never start them with `/`" in flat
-    assert "start the targeted quiz" in flat
-    # Refresh in place after every graded quiz mode.
-    for mode in ("multiple_choice", "numeric", "short_answer", "code"):
-        assert mode in folded
-    assert "replace the pinned widget in place" in flat
-    assert "without a page reload" in flat
-    assert "a provisional short-answer grade still refreshes the snapshot" in flat
-    # Markdown fallback and quiz-only progress card.
-    assert "never omit the overview" in flat
-    assert "never use `progress_card` for academic mastery" in flat
-    assert "update or clear it when the quiz is graded or abandoned" in flat
-    # Drill-down, absence of standalone pages/archive, and sensitivity.
-    assert "mastery_get" in folded
-    assert "confidence, mastery band" in flat
-    assert "never link to, add, or depend on a standalone progress page" in flat
-    assert "read-only progress archive" in flat
-    assert "excludes personal and restricted material" in flat
-    assert "never reconstruct or mention hidden content" in flat
-    assert "never set up a cron job, automation, or unsolicited push" in flat
+    assert '<section class="overview">' in prompt
+    assert "<script>" in prompt
+    assert "wrap or stack sections when narrow" in " ".join(folded.split())
+
+
+def test_smoke_progress_prompt_contract_rejects_missing_widget_or_fallback() -> None:
+    smoke = load_smoke_module()
+    incomplete = (
+        "Read progress_get and pin a study-mastery-overview widget with show_widget; "
+        "Practice buttons use sendPrompt for a targeted quiz."
+    )
+    missing = smoke.missing_progress_prompt_contract(incomplete)
+    for token in (
+        'title: "Mastery overview"',
+        "pin: true",
+        'size: "lg"',
+        "markdown fallback",
+        "progress_card",
+        "mcp.sensitivity_blocked",
+        "mean mastery of that course's visible concepts",
+    ):
+        assert token in missing
+    assert "study-mastery-overview" not in missing
+    assert "sendPrompt" not in missing
 
 
 def test_compose_passes_every_agent_secret_and_mounts_the_scope_guard() -> None:

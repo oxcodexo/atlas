@@ -8,14 +8,14 @@ same fail-closed boundary.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
 from sqlalchemy import Text, and_, exists, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from atlas.models import Source, WikiEvidence
+from atlas.models import QuizAttempt, Source, WikiEvidence
 from atlas.models import WikiPage as WikiPageRow
 from atlas.sensitivity import (
     COURSE_SENSITIVITY,
@@ -112,24 +112,18 @@ async def filter_visible_pages(
 
 
 async def visible_page_ids(session: AsyncSession) -> set[str]:
-    pages = list(await session.scalars(select(WikiPageRow)))
-    return {page.id for page in await filter_visible_pages(session, pages)}
+    return set((await load_page_visibility(session)).visible_page_ids)
 
 
 @dataclass(frozen=True)
 class PageVisibility:
-    """Resolved visibility for every wiki page in one snapshot."""
+    """Resolved page visibility for one snapshot."""
 
-    sensitive_source_ids: frozenset[str]
-    sensitive_evidence_pages: frozenset[str]
     visible_page_ids: frozenset[str]
     hidden_page_ids: frozenset[str]
 
     def is_hidden(self, page_id: str) -> bool:
         return page_id in self.hidden_page_ids
-
-    def filter_visible(self, page_ids: Iterable[str]) -> list[str]:
-        return [page_id for page_id in page_ids if page_id not in self.hidden_page_ids]
 
 
 async def load_page_visibility(session: AsyncSession) -> PageVisibility:
@@ -146,8 +140,30 @@ async def load_page_visibility(session: AsyncSession) -> PageVisibility:
         else:
             hidden.add(page.id)
     return PageVisibility(
-        sensitive_source_ids=frozenset(sensitive_ids),
-        sensitive_evidence_pages=frozenset(sensitive_pages),
         visible_page_ids=frozenset(visible),
         hidden_page_ids=frozenset(hidden),
     )
+
+
+def attempt_is_hidden(
+    attempt: QuizAttempt | Mapping[str, Any],
+    visibility: PageVisibility,
+) -> bool:
+    """Whether an attempt's concept snapshots include any hidden page."""
+
+    if isinstance(attempt, Mapping):
+        concept_ids = attempt.get("concept_ids") or []
+        answers = attempt.get("answers") or []
+    else:
+        concept_ids = attempt.concept_ids or []
+        answers = attempt.answers or []
+    if any(visibility.is_hidden(str(concept_id)) for concept_id in concept_ids):
+        return True
+    for answer in answers:
+        if not isinstance(answer, Mapping):
+            continue
+        if any(
+            visibility.is_hidden(str(concept_id)) for concept_id in answer.get("concept_ids") or []
+        ):
+            return True
+    return False
