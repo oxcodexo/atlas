@@ -180,6 +180,7 @@ def seed_wiki_page(
     status: str = "approved",
     sensitivity: str | None = None,
     sources: list[dict[str, Any]] | None = None,
+    extra_frontmatter: dict[str, Any] | None = None,
 ) -> str:
     moment = isoformat(datetime.now(UTC))
     page_id = page_id_for(course, page_type, slug)
@@ -202,6 +203,8 @@ def seed_wiki_page(
     }
     if sensitivity is not None:
         frontmatter["sensitivity"] = sensitivity
+    if extra_frontmatter:
+        frontmatter.update(extra_frontmatter)
     page = WikiPageRecord(
         id=page_id,
         course=course,
@@ -384,6 +387,7 @@ async def test_mcp_exposes_stable_write_tool_schemas(app: Any, database: Databas
     assert "progress" in tools["quiz_progress_get"].output_schema["properties"]
     assert "progress" in tools["quiz_progress_save"].output_schema["properties"]
     assert "concepts" in tools["progress_get"].output_schema["properties"]
+    assert "last_updated_at" in tools["progress_get"].output_schema["properties"]
     assert "concept" in tools["mastery_get"].output_schema["properties"]
     assert set(tools["sandbox_run"].output_schema["properties"]) == {
         "status",

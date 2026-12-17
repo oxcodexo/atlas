@@ -742,6 +742,86 @@ def test_atlas_workspace_states_the_chat_approval_contract() -> None:
         assert "review_decide" not in prompt_text(agent_id).casefold()
 
 
+def test_atlas_workspace_states_the_progress_mastery_widget_contract() -> None:
+    smoke = load_smoke_module()
+    prompt = prompt_text("atlas")
+    folded = prompt.casefold()
+    flat = " ".join(folded.split())
+
+    assert smoke.missing_progress_prompt_contract(prompt) == []
+    for token in (
+        "study-mastery-overview",
+        'title: "mastery overview"',
+        "pin: true",
+        "show_widget",
+        "sendprompt",
+        "targeted quiz",
+        "per-course mastery bars",
+        "weak concepts",
+        "suggested next",
+        "last_updated_at",
+        "markdown fallback",
+        "progress_card",
+        "question 3 of 10",
+        "multiple_choice",
+        "numeric",
+        "short_answer",
+        "code",
+        "confidence",
+        "prerequisites",
+        "supporting attempts",
+        "prerequisite_of",
+        "mcp.sensitivity_blocked",
+        "mcp.not_found",
+        "progress archive",
+        "progress page",
+        "cron",
+        "unsolicited push",
+    ):
+        assert token in folded, token
+    # Fixed widget template and design tokens.
+    assert 'name: "study-mastery-overview"' in flat
+    assert 'size: "lg"' in flat
+    assert 'presentation: {"frame": "card"}' in flat
+    assert 'capabilities: {"tools": ["prompt"]}' in flat
+    for token in (
+        "var(--surface)",
+        "var(--card)",
+        "var(--text)",
+        "var(--muted)",
+        "var(--border)",
+        "var(--accent)",
+        "var(--accent-fill)",
+    ):
+        assert token in folded
+    assert "no hardcoded colors" in flat
+    assert "no external resources" in flat
+    # Overview fields and Practice button prompt contract.
+    assert "no attempts yet" in flat
+    assert "escape interpolated labels and ids" in flat
+    assert "at most 4,000 characters" in flat
+    assert "never start them with `/`" in flat
+    assert "start the targeted quiz" in flat
+    # Refresh in place after every graded quiz mode.
+    for mode in ("multiple_choice", "numeric", "short_answer", "code"):
+        assert mode in folded
+    assert "replace the pinned widget in place" in flat
+    assert "without a page reload" in flat
+    assert "a provisional short-answer grade still refreshes the snapshot" in flat
+    # Markdown fallback and quiz-only progress card.
+    assert "never omit the overview" in flat
+    assert "never use `progress_card` for academic mastery" in flat
+    assert "update or clear it when the quiz is graded or abandoned" in flat
+    # Drill-down, absence of standalone pages/archive, and sensitivity.
+    assert "mastery_get" in folded
+    assert "confidence, mastery band" in flat
+    assert "never link to, add, or depend on a standalone progress page" in flat
+    assert "read-only progress archive" in flat
+    assert "excludes personal and restricted material" in flat
+    assert "never reconstruct or mention hidden content" in flat
+    assert "never set up a cron job, automation, or unsolicited push" in flat
+
+
 def test_compose_passes_every_agent_secret_and_mounts_the_scope_guard() -> None:
     compose = yaml.safe_load(COMPOSE_PATH.read_text(encoding="utf-8"))
     gateway = compose["services"]["gateway"]
@@ -820,6 +900,18 @@ def test_smoke_routes_one_question_per_course_and_checks_the_delegation_audit() 
         "dry run",
         "timeout",
         "violation",
+        "progress_get",
+        "mastery_get",
+        "fetch_progress_snapshot",
+        "verify_progress_refresh",
+        "progress_widget_problem",
+        "mastery_detail_problem",
+        "progress_reflects_attempt",
+        "practice_prompt_is_valid",
+        "progress_archive_surface_problem",
+        "missing_progress_prompt_contract",
+        "progress archive",
+        "mcp.sensitivity_blocked",
     ):
         assert token in smoke
     makefile = MAKEFILE_PATH.read_text(encoding="utf-8")
@@ -954,3 +1046,142 @@ def test_smoke_language_check_ignores_quoted_source_evidence() -> None:
     assert smoke.language_score(french, smoke.FRENCH_WORDS) > smoke.language_score(
         french, smoke.ENGLISH_WORDS
     )
+
+
+def test_smoke_validates_progress_widget_overview_and_practice_prompts() -> None:
+    smoke = load_smoke_module()
+    ada = {
+        "concept_id": "ada.concept.recursion",
+        "label": "Recursion",
+        "course": "ada",
+        "alpha": 3.5,
+        "beta": 2.0,
+        "mastery": 0.5,
+        "confidence": 0.2,
+        "band": "developing",
+        "last_evidence_at": None,
+        "attempt_count": 0,
+        "prerequisites": [],
+    }
+    euler = {
+        **ada,
+        "concept_id": "euler.concept.graphs",
+        "label": "Graphs",
+        "course": "euler",
+        "mastery": 0.8,
+    }
+    payload: dict[str, Any] = {
+        "course": None,
+        "bands": {"weak": 0.4, "strong": 0.7},
+        "concepts": [ada, euler],
+        "weak_concepts": [],
+        "recent_attempts": [],
+        "suggested_next": {**ada, "reason": "unpracticed"},
+        "last_updated_at": None,
+    }
+
+    assert smoke.course_mastery_bars(payload) == {"ada": 0.5, "euler": 0.8}
+    assert smoke.progress_widget_problem(payload) is None
+    assert smoke.progress_widget_problem(payload, course="ada") is not None
+    missing_timestamp = {key: value for key, value in payload.items() if key != "last_updated_at"}
+    assert smoke.progress_widget_problem(missing_timestamp) == "missing last_updated_at"
+    bad_suggested = {**payload, "suggested_next": ada}
+    assert smoke.progress_widget_problem(bad_suggested) == "suggested_next is missing a reason"
+    bad_weak = {**payload, "weak_concepts": [{"label": "No id"}]}
+    assert smoke.progress_widget_problem(bad_weak) is not None
+
+    prompt = smoke.practice_prompt(ada)
+    assert prompt == "Practice Recursion (ada.concept.recursion) with a targeted quiz."
+    assert smoke.practice_prompt_is_valid(prompt, "ada.concept.recursion")
+    assert not smoke.practice_prompt_is_valid("", "ada.concept.recursion")
+    assert not smoke.practice_prompt_is_valid(
+        "/Practice Recursion (ada.concept.recursion) with a targeted quiz.",
+        "ada.concept.recursion",
+    )
+    assert not smoke.practice_prompt_is_valid(
+        "Practice Other (other.concept) with a targeted quiz.",
+        "ada.concept.recursion",
+    )
+
+    attempt = {
+        "id": "attempt-1",
+        "submitted_at": "2026-01-02T00:00:00+00:00",
+    }
+    refreshed = {
+        **payload,
+        "recent_attempts": [{"id": "attempt-1"}],
+        "last_updated_at": "2026-01-02T00:00:00+00:00",
+    }
+    assert smoke.progress_reflects_attempt(refreshed, attempt)
+    assert not smoke.progress_reflects_attempt(payload, attempt)
+    assert not smoke.progress_reflects_attempt(
+        refreshed,
+        {**attempt, "submitted_at": "2026-01-03T00:00:00+00:00"},
+    )
+
+
+def test_smoke_validates_mastery_drilldown_and_absent_progress_archive(tmp_path: Path) -> None:
+    smoke = load_smoke_module()
+    concept = {
+        "concept_id": "ada.concept.recursion",
+        "label": "Recursion",
+        "course": "ada",
+        "mastery": 0.5,
+        "confidence": 0.2,
+        "band": "developing",
+        "prerequisites": [],
+        "prerequisite_of": [],
+        "supporting_attempts": [
+            {
+                "id": "attempt-1",
+                "items": [
+                    {
+                        "item_id": "item-1",
+                        "prompt": "What is recursion?",
+                        "is_correct": True,
+                        "score": 1.0,
+                    }
+                ],
+            }
+        ],
+    }
+    detail = {"concept": concept}
+    assert smoke.mastery_detail_problem(detail, concept_id="ada.concept.recursion") is None
+    assert (
+        smoke.mastery_detail_problem(
+            detail,
+            concept_id="ada.concept.recursion",
+            attempt_id="attempt-1",
+        )
+        is None
+    )
+    assert smoke.mastery_detail_problem(detail, concept_id="ada.concept.other") is not None
+    assert (
+        smoke.mastery_detail_problem(
+            detail,
+            concept_id="ada.concept.recursion",
+            attempt_id="attempt-missing",
+        )
+        is not None
+    )
+    bad_confidence = {"concept": {**concept, "confidence": 2.0}}
+    assert (
+        smoke.mastery_detail_problem(bad_confidence, concept_id="ada.concept.recursion") is not None
+    )
+
+    clean_root = tmp_path / "clean"
+    clean_src = clean_root / "frontend" / "src"
+    clean_src.mkdir(parents=True)
+    (clean_src / "App.tsx").write_text('<Route path="/progress" />', encoding="utf-8")
+    assert smoke.progress_archive_surface_problem(clean_root) is None
+
+    archive_src = tmp_path / "archive" / "frontend" / "src" / "pages"
+    archive_src.mkdir(parents=True)
+    (archive_src / "ProgressArchivePage.tsx").write_text(
+        "export function ProgressArchive() { return null; }",
+        encoding="utf-8",
+    )
+    problem = smoke.progress_archive_surface_problem(tmp_path / "archive")
+    assert problem is not None
+    assert "ProgressArchivePage.tsx" in problem
+    assert "ProgressArchive" in problem

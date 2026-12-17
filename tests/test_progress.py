@@ -10,6 +10,7 @@ from atlas.db import Database
 from atlas.models import ConceptMastery, utcnow
 from atlas.progress import band_for, confidence_for, decay_estimate
 from tests.test_drafting import publish_source
+from tests.test_mcp import seed_source
 from tests.test_sources import authenticate
 
 
@@ -131,6 +132,7 @@ async def test_a_quiz_attempt_updates_mastery_from_weighted_item_scores(
     assert concept["attempt_count"] == 1
     assert concept["last_evidence_at"] is not None
     assert body["recent_attempts"][0]["id"] == attempt["id"]
+    assert body["last_updated_at"] == concept["last_evidence_at"]
 
 
 async def test_harder_items_carry_more_weight_than_easy_items(
@@ -419,3 +421,188 @@ async def test_new_evidence_applies_decay_before_updating_the_posterior(
     assert concept["alpha"] == pytest.approx(4.25)
     assert concept["beta"] == pytest.approx(2.0)
     assert concept["attempt_count"] == 2
+
+
+async def test_progress_overview_without_attempts_has_no_last_updated_at(
+    client: httpx.AsyncClient,
+    login,
+) -> None:
+    headers = await authenticate(client, login)
+    response = await client.get("/api/progress", headers=headers)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["concepts"] == []
+    assert body["weak_concepts"] == []
+    assert body["suggested_next"] is None
+    assert body["last_updated_at"] is None
+
+
+async def test_progress_excludes_sensitive_concepts_links_and_attempts(
+    client: httpx.AsyncClient,
+    login,
+    app,
+    database: Database,
+    fake_upstream,
+) -> None:
+    headers = await authenticate(client, login)
+    personal_source, _ = await seed_source(
+        database,
+        course="ada",
+        sensitivity="personal",
+        title="Private recursion notes",
+        text="Private recursion notes stay local.",
+    )
+    async with app.state.db.session() as session:
+        hidden_personal, _, _ = await app.state.wiki.create_draft_page(
+            session,
+            actor="student",
+            course="ada",
+            page_type="concept",
+            title="Private recursion",
+            body="Local-only recursion notes.",
+            origin="student",
+            ai_generated=False,
+            extra_frontmatter={"sensitivity": "personal"},
+        )
+        await app.state.wiki.review_page(
+            session,
+            actor="student",
+            page_id=hidden_personal.id,
+            status="approved",
+        )
+        hidden_evidence, _, _ = await app.state.wiki.create_draft_page(
+            session,
+            actor="student",
+            course="ada",
+            page_type="concept",
+            title="Restricted recursion",
+            body="A concept backed by local-only evidence.",
+            origin="student",
+            ai_generated=False,
+            sources=[
+                {
+                    "source_id": personal_source,
+                    "page": 1,
+                    "quote": "Private recursion notes stay local.",
+                    "bbox": [0.1, 0.1, 0.9, 0.2],
+                }
+            ],
+        )
+        await app.state.wiki.review_page(
+            session,
+            actor="student",
+            page_id=hidden_evidence.id,
+            status="approved",
+        )
+        visible, _, _ = await app.state.wiki.create_draft_page(
+            session,
+            actor="student",
+            course="ada",
+            page_type="concept",
+            title="Visible recursion",
+            body="A recursive function calls itself.",
+            origin="student",
+            ai_generated=False,
+            extra_frontmatter={"prerequisites": [hidden_personal.id]},
+        )
+        await app.state.wiki.review_page(
+            session,
+            actor="student",
+            page_id=visible.id,
+            status="approved",
+        )
+        hidden_dependent, _, _ = await app.state.wiki.create_draft_page(
+            session,
+            actor="student",
+            course="ada",
+            page_type="concept",
+            title="Private dependent",
+            body="A local-only dependent concept.",
+            origin="student",
+            ai_generated=False,
+            extra_frontmatter={
+                "sensitivity": "personal",
+                "prerequisites": [visible.id],
+            },
+        )
+        await app.state.wiki.review_page(
+            session,
+            actor="student",
+            page_id=hidden_dependent.id,
+            status="approved",
+        )
+
+    visible_quiz = await create_quiz_for(
+        client,
+        headers,
+        fake_upstream,
+        app,
+        database,
+        course="ada",
+        concept_ids=[visible.id],
+    )
+    visible_attempt = await submit_quiz(client, headers, visible_quiz, correct=False)
+    hidden_quiz = await create_quiz_for(
+        client,
+        headers,
+        fake_upstream,
+        app,
+        database,
+        course="ada",
+        concept_ids=[hidden_evidence.id],
+    )
+    await submit_quiz(client, headers, hidden_quiz, correct=True)
+
+    overview = await client.get("/api/progress", headers=headers)
+    assert overview.status_code == 200, overview.text
+    body = overview.json()
+    assert [item["concept_id"] for item in body["concepts"]] == [visible.id]
+    assert [item["id"] for item in body["recent_attempts"]] == [visible_attempt["id"]]
+    assert [item["concept_id"] for item in body["weak_concepts"]] == [visible.id]
+    assert body["suggested_next"]["concept_id"] == visible.id
+    assert body["last_updated_at"] == body["recent_attempts"][0]["submitted_at"]
+
+    visible_detail = await client.get(
+        f"/api/progress/concepts/{visible.id}",
+        headers=headers,
+    )
+    assert visible_detail.status_code == 200, visible_detail.text
+    detail = visible_detail.json()["concept"]
+    assert detail["prerequisites"] == []
+    assert detail["prerequisite_of"] == []
+    assert [item["id"] for item in detail["supporting_attempts"]] == [visible_attempt["id"]]
+
+    attempts = await client.get("/api/progress/attempts", headers=headers)
+    assert attempts.status_code == 200, attempts.text
+    assert [item["id"] for item in attempts.json()["items"]] == [visible_attempt["id"]]
+    hidden_attempts = await client.get(
+        f"/api/progress/attempts?concept_id={hidden_evidence.id}",
+        headers=headers,
+    )
+    assert hidden_attempts.status_code == 200, hidden_attempts.text
+    assert hidden_attempts.json()["items"] == []
+
+    personal = await client.get(
+        f"/api/progress/concepts/{hidden_personal.id}",
+        headers=headers,
+    )
+    assert personal.status_code == 403, personal.text
+    assert personal.json()["error"]["code"] == "progress.sensitivity_blocked"
+    assert personal.json()["error"]["details"] == {
+        "concept_id": hidden_personal.id,
+        "sensitivity": "personal",
+    }
+
+    evidence_hidden = await client.get(
+        f"/api/progress/concepts/{hidden_evidence.id}",
+        headers=headers,
+    )
+    assert evidence_hidden.status_code == 404, evidence_hidden.text
+    assert evidence_hidden.json()["error"]["code"] == "progress.concept_not_found"
+
+    dependent = await client.get(
+        f"/api/progress/concepts/{hidden_dependent.id}",
+        headers=headers,
+    )
+    assert dependent.status_code == 403, dependent.text
+    assert dependent.json()["error"]["code"] == "progress.sensitivity_blocked"

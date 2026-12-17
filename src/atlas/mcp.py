@@ -22,7 +22,7 @@ from mcp.server.context import ServerRequestContext
 from mcp.server.lowlevel import Server
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
-from sqlalchemy import Text, and_, exists, func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.datastructures import Headers
 from starlette.responses import JSONResponse
@@ -43,12 +43,11 @@ from atlas.models import (
     Source,
     SourcePage,
     User,
-    WikiEvidence,
 )
 from atlas.models import (
     WikiPage as WikiPageRow,
 )
-from atlas.progress import ProgressService
+from atlas.progress import ProgressSensitivityBlocked, ProgressService
 from atlas.quizzes import QuizDifficulty, QuizMode, QuizService, SubmittedAnswer
 from atlas.retrieval import (
     Candidate,
@@ -71,8 +70,6 @@ from atlas.sandbox import SandboxClient, SandboxError, SandboxStatus
 from atlas.scopes import COURSE_CODES, MCP_SCOPES, Course, SourceKind
 from atlas.search import reciprocal_rank_fusion
 from atlas.sensitivity import (
-    COURSE_SENSITIVITY,
-    SENSITIVE,
     audit_blocked,
     frontmatter_sensitivity,
     is_sensitive,
@@ -80,6 +77,24 @@ from atlas.sensitivity import (
 )
 from atlas.serialization import page_dict as source_page_dict
 from atlas.serialization import source_summary
+from atlas.visibility import (
+    filter_visible_pages as _filter_visible_pages,
+)
+from atlas.visibility import (
+    page_frontmatter_visible as _page_frontmatter_visible,
+)
+from atlas.visibility import (
+    sensitive_evidence_pages as _sensitive_evidence_pages,
+)
+from atlas.visibility import (
+    sensitive_source_ids as _sensitive_source_ids,
+)
+from atlas.visibility import (
+    visible_page_ids as _visible_page_ids,
+)
+from atlas.visibility import (
+    visible_wiki_clause as _visible_wiki_clause,
+)
 from atlas.wiki import (
     COURSE_TITLES,
     PAGE_TYPES,
@@ -780,6 +795,7 @@ class ProgressGetOutput(_Output):
     weak_concepts: list[MasteryConcept]
     recent_attempts: list[ProgressAttempt]
     suggested_next: SuggestedMasteryConcept | None = None
+    last_updated_at: str | None = None
 
 
 class MasteryGetInput(_Input):
@@ -1231,87 +1247,6 @@ def _success_result(output: BaseModel) -> types.CallToolResult:
         content=[types.TextContent(type="text", text=json.dumps(payload, ensure_ascii=False))],
         structured_content=payload,
     )
-
-
-def _visible_wiki_clause() -> Any:
-    """SQL pre-filter for sensitive source links and evidence."""
-
-    return and_(
-        ~func.coalesce(func.lower(WikiPageRow.frontmatter["sensitivity"].astext), "").in_(
-            SENSITIVE
-        ),
-        ~exists(
-            select(Source.id).where(
-                func.cast(Source.id, Text) == WikiPageRow.frontmatter["source_id"].astext,
-                Source.sensitivity != COURSE_SENSITIVITY,
-            )
-        ),
-        ~exists(
-            select(WikiEvidence.id)
-            .join(
-                Source,
-                func.cast(Source.id, Text) == WikiEvidence.source_ref,
-            )
-            .where(
-                WikiEvidence.page_id == WikiPageRow.id,
-                Source.sensitivity != COURSE_SENSITIVITY,
-            )
-        ),
-    )
-
-
-async def _sensitive_source_ids(session: AsyncSession) -> set[str]:
-    rows = await session.scalars(select(Source.id).where(Source.sensitivity != COURSE_SENSITIVITY))
-    return {str(value) for value in rows}
-
-
-async def _sensitive_evidence_pages(session: AsyncSession, sensitive_ids: set[str]) -> set[str]:
-    if not sensitive_ids:
-        return set()
-    rows = await session.scalars(
-        select(WikiEvidence.page_id).where(WikiEvidence.source_ref.in_(sensitive_ids))
-    )
-    return set(rows)
-
-
-def _referenced_source_ids(page: WikiPageRecord | WikiPageRow) -> set[str]:
-    frontmatter = page.frontmatter or {}
-    refs: set[str] = set()
-    source_id = frontmatter.get("source_id")
-    if isinstance(source_id, str):
-        refs.add(source_id)
-    sources = frontmatter.get("sources")
-    if isinstance(sources, list):
-        for item in sources:
-            if isinstance(item, dict):
-                reference = item.get("source_id")
-                if isinstance(reference, str):
-                    refs.add(reference)
-    return refs
-
-
-def _page_frontmatter_visible(page: WikiPageRecord | WikiPageRow, sensitive_ids: set[str]) -> bool:
-    frontmatter = page.frontmatter or {}
-    if is_sensitive(frontmatter_sensitivity(frontmatter)):
-        return False
-    return not (_referenced_source_ids(page) & sensitive_ids)
-
-
-async def _filter_visible_pages(
-    session: AsyncSession, pages: list[WikiPageRow]
-) -> list[WikiPageRow]:
-    sensitive_ids = await _sensitive_source_ids(session)
-    sensitive_pages = await _sensitive_evidence_pages(session, sensitive_ids)
-    return [
-        page
-        for page in pages
-        if page.id not in sensitive_pages and _page_frontmatter_visible(page, sensitive_ids)
-    ]
-
-
-async def _visible_page_ids(session: AsyncSession) -> set[str]:
-    pages = list(await session.scalars(select(WikiPageRow)))
-    return {page.id for page in await _filter_visible_pages(session, pages)}
 
 
 async def _mcp_wiki_evidence(
@@ -3080,11 +3015,23 @@ class MCPTools:
             user = await self._local_user(session)
             progress = ProgressService()
             if arguments.concept_id is not None:
-                concept = await progress.concept_detail(
-                    session,
-                    user_id=user.id,
-                    concept_id=arguments.concept_id,
-                )
+                try:
+                    concept = await progress.concept_detail(
+                        session,
+                        user_id=user.id,
+                        concept_id=arguments.concept_id,
+                    )
+                except ProgressSensitivityBlocked as exc:
+                    raise await _mcp_sensitivity_blocked(
+                        session,
+                        target_type="concept",
+                        target_id=arguments.concept_id,
+                        sensitivity=exc.sensitivity,
+                        message=(
+                            "The requested concept is local-only and cannot be read through MCP."
+                        ),
+                        concept_id=arguments.concept_id,
+                    ) from exc
                 if scope_course is not None and concept["course"] != scope_course:
                     if scope in COURSE_CODES:
                         raise _forbidden_scope(

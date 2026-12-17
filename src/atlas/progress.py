@@ -28,6 +28,8 @@ from atlas.models import (
     WikiPage,
     utcnow,
 )
+from atlas.sensitivity import frontmatter_sensitivity, is_sensitive
+from atlas.visibility import PageVisibility, load_page_visibility
 from atlas.wiki import WikiError, isoformat
 
 MASTERY_PRIOR_ALPHA = 2.0
@@ -48,6 +50,19 @@ _BAND_ORDER: dict[str, int] = {"weak": 0, "developing": 1, "strong": 2}
 
 class ProgressError(WikiError):
     """Stable progress-domain error translated by the API layer."""
+
+
+class ProgressSensitivityBlocked(ProgressError):
+    """A mastery read targeted explicitly local-only material."""
+
+    def __init__(self, concept_id: str, sensitivity: str) -> None:
+        super().__init__(
+            "progress.sensitivity_blocked",
+            "The requested concept is local-only and cannot be read through the agent.",
+            status_code=403,
+            details={"concept_id": concept_id, "sensitivity": sensitivity},
+        )
+        self.sensitivity = sensitivity
 
 
 @dataclass(frozen=True)
@@ -339,6 +354,30 @@ def _count_attempt_concepts(
     return counts
 
 
+def _attempt_hidden(attempt: QuizAttempt, visibility: PageVisibility) -> bool:
+    if any(visibility.is_hidden(str(concept_id)) for concept_id in attempt.concept_ids or []):
+        return True
+    for answer in attempt.answers or []:
+        if not isinstance(answer, dict):
+            continue
+        if any(
+            visibility.is_hidden(str(concept_id)) for concept_id in answer.get("concept_ids") or []
+        ):
+            return True
+    return False
+
+
+def _visible_attempt_rows(
+    attempt_rows: list[tuple[QuizAttempt, str, str]],
+    visibility: PageVisibility,
+) -> list[tuple[QuizAttempt, str, str]]:
+    return [
+        (attempt, quiz_course, title)
+        for attempt, quiz_course, title in attempt_rows
+        if not _attempt_hidden(attempt, visibility)
+    ]
+
+
 class ProgressService:
     """Read the mastery heatmap, weak concepts, attempts, and next action."""
 
@@ -358,22 +397,32 @@ class ProgressService:
         recent_limit: int = 10,
     ) -> dict[str, Any]:
         now = utcnow()
+        visibility = await load_page_visibility(session)
         mastery_rows = list(
             await session.scalars(select(ConceptMastery).where(ConceptMastery.user_id == user_id))
         )
-        all_pages = list(
-            await session.scalars(
+        all_pages = [
+            page
+            for page in await session.scalars(
                 select(WikiPage).where(
                     WikiPage.type == "concept",
                     WikiPage.status == "approved",
                 )
             )
-        )
+            if not visibility.is_hidden(page.id)
+        ]
         labels = {page.id: page.title for page in all_pages}
         page_courses = {page.id: page.course for page in all_pages}
-        all_rows = {row.concept_id: row for row in mastery_rows}
+        all_rows = {
+            row.concept_id: row for row in mastery_rows if not visibility.is_hidden(row.concept_id)
+        }
 
-        attempt_rows = await self._attempt_rows(session, user_id=user_id, course=course)
+        attempt_rows = await self._attempt_rows(
+            session,
+            user_id=user_id,
+            course=course,
+            visibility=visibility,
+        )
         attempt_counts = _count_attempt_concepts(attempt_rows)
 
         concept_ids: set[str] = set()
@@ -381,6 +430,8 @@ class ProgressService:
             if course is None or page.course == course:
                 concept_ids.add(page.id)
         for mastery_row in mastery_rows:
+            if visibility.is_hidden(mastery_row.concept_id):
+                continue
             if course is None or mastery_row.course == course:
                 concept_ids.add(mastery_row.concept_id)
 
@@ -402,6 +453,10 @@ class ProgressService:
         edges = await self._edges_for(session, concept_ids=sorted(concept_ids))
         prerequisites: dict[str, list[dict[str, Any]]] = {}
         for edge in edges:
+            if visibility.is_hidden(edge.source_page_id) or visibility.is_hidden(
+                edge.prerequisite_id
+            ):
+                continue
             prerequisite = await self._estimate_for_concept(
                 edge.prerequisite_id,
                 estimate_context,
@@ -451,6 +506,17 @@ class ProgressService:
             else:
                 suggested["reason"] = "refresh"
 
+        evidence_times = [
+            estimate.last_evidence_at
+            for estimate in estimates.values()
+            if estimate.last_evidence_at is not None
+        ]
+        evidence_times.extend(
+            attempt.submitted_at
+            for attempt, _quiz_course, _title in attempt_rows
+            if attempt.submitted_at is not None
+        )
+        last_updated_at = max(evidence_times) if evidence_times else None
         return {
             "course": course,
             "bands": self.bands(),
@@ -458,6 +524,7 @@ class ProgressService:
             "weak_concepts": weak_concepts,
             "recent_attempts": recent_attempts,
             "suggested_next": suggested,
+            "last_updated_at": isoformat(last_updated_at),
         }
 
     async def concept_detail(
@@ -468,6 +535,7 @@ class ProgressService:
         concept_id: str,
     ) -> dict[str, Any]:
         now = utcnow()
+        visibility = await load_page_visibility(session)
         row = await session.scalar(
             select(ConceptMastery).where(
                 ConceptMastery.user_id == user_id,
@@ -475,6 +543,16 @@ class ProgressService:
             )
         )
         page = await session.get(WikiPage, concept_id)
+        if visibility.is_hidden(concept_id):
+            declared = frontmatter_sensitivity(page.frontmatter) if page is not None else ""
+            if is_sensitive(declared):
+                raise ProgressSensitivityBlocked(concept_id, declared)
+            raise ProgressError(
+                "progress.concept_not_found",
+                "The concept was not found.",
+                status_code=404,
+                details={"concept_id": concept_id},
+            )
         if row is None and (page is None or page.type != "concept"):
             raise ProgressError(
                 "progress.concept_not_found",
@@ -490,6 +568,7 @@ class ProgressService:
             session,
             user_id=user_id,
             course=row.course if row is not None else page.course if page is not None else None,
+            visibility=visibility,
         )
         attempt_counts = _count_attempt_concepts(attempt_rows)
         supporting_rows = [
@@ -508,8 +587,20 @@ class ProgressService:
                 select(ConceptEdge).where(ConceptEdge.prerequisite_id == concept_id)
             )
         )
-        prerequisite_ids = list(dict.fromkeys(edge.prerequisite_id for edge in edges))
-        dependent_ids = list(dict.fromkeys(edge.source_page_id for edge in reverse_edges))
+        prerequisite_ids = list(
+            dict.fromkeys(
+                edge.prerequisite_id
+                for edge in edges
+                if not visibility.is_hidden(edge.prerequisite_id)
+            )
+        )
+        dependent_ids = list(
+            dict.fromkeys(
+                edge.source_page_id
+                for edge in reverse_edges
+                if not visibility.is_hidden(edge.source_page_id)
+            )
+        )
         related_ids = list(dict.fromkeys(prerequisite_ids + dependent_ids))
         if related_ids:
             related_rows = list(
@@ -521,6 +612,8 @@ class ProgressService:
                 )
             )
             for related_row in related_rows:
+                if visibility.is_hidden(related_row.concept_id):
+                    continue
                 all_rows.setdefault(related_row.concept_id, related_row)
         related_pages = list(
             await session.scalars(
@@ -531,6 +624,8 @@ class ProgressService:
             )
         )
         for related in related_pages:
+            if visibility.is_hidden(related.id):
+                continue
             labels.setdefault(related.id, related.title)
             page_courses.setdefault(related.id, related.course)
 
@@ -592,11 +687,13 @@ class ProgressService:
         concept_id: str | None = None,
         limit: int = 50,
     ) -> list[dict[str, Any]]:
+        visibility = await load_page_visibility(session)
         attempt_rows = await self._attempt_rows(
             session,
             user_id=user_id,
             course=course,
             concept_id=concept_id,
+            visibility=visibility,
         )
         concept_ids = sorted(
             {
@@ -620,6 +717,8 @@ class ProgressService:
         now = utcnow()
         bands = {}
         for row in rows:
+            if visibility.is_hidden(row.concept_id):
+                continue
             alpha, beta = decay_estimate(
                 row.alpha,
                 row.beta,
@@ -639,7 +738,10 @@ class ProgressService:
         user_id: int,
         course: str | None = None,
         concept_id: str | None = None,
+        visibility: PageVisibility | None = None,
     ) -> list[tuple[QuizAttempt, str, str]]:
+        if visibility is None:
+            visibility = await load_page_visibility(session)
         statement = (
             select(QuizAttempt)
             .where(QuizAttempt.user_id == user_id)
@@ -648,7 +750,10 @@ class ProgressService:
         if course is not None:
             statement = statement.where(QuizAttempt.course == course)
         rows = list(await session.scalars(statement))
-        attempt_rows = [(attempt, attempt.course, attempt.quiz_title) for attempt in rows]
+        attempt_rows = _visible_attempt_rows(
+            [(attempt, attempt.course, attempt.quiz_title) for attempt in rows],
+            visibility,
+        )
         if concept_id is None:
             return attempt_rows
         return [

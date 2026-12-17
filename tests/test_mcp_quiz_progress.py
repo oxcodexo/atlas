@@ -14,7 +14,14 @@ from atlas.models import AuditLog, ConceptMastery, Quiz, QuizAttempt, QuizProgre
 from atlas.review import ReviewService
 from atlas.scopes import COURSE_CODES
 from tests.test_drafting import publish_source
-from tests.test_mcp import error_payload, issue_token, mcp_session
+from tests.test_mcp import (
+    error_payload,
+    issue_token,
+    mcp_session,
+    seed_source,
+    seed_wiki_page,
+    sync_wiki,
+)
 from tests.test_quizzes import quiz_body
 
 
@@ -1273,3 +1280,148 @@ async def test_atlas_failed_quiz_view_strips_raw_model_attempts(
         assert detail["error_detail"]["attempts"] == 3
         assert detail["error_detail"]["validation_errors"]
         assert "raw_attempts" not in detail["error_detail"]
+
+
+async def test_progress_and_mastery_filter_sensitive_concepts_and_audit_blocked_drilldown(
+    app: Any,
+    database: Database,
+    fake_upstream: Any,
+) -> None:
+    visible = "ada.concept.recursion"
+    hidden_personal = "ada.concept.private-recursion"
+    hidden_evidence = "ada.concept.restricted-recursion"
+    restricted_source, _ = await seed_source(
+        database,
+        course="ada",
+        sensitivity="restricted",
+        title="Restricted recursion key",
+        text="Restricted recursion evidence stays local.",
+    )
+    await publish_source(app, database)
+    seed_wiki_page(
+        app,
+        course="ada",
+        page_type="concept",
+        slug="private-recursion",
+        title="Private recursion",
+        body="Local-only recursion notes.",
+        sensitivity="personal",
+    )
+    seed_wiki_page(
+        app,
+        course="ada",
+        page_type="concept",
+        slug="restricted-recursion",
+        title="Restricted recursion",
+        body="A concept backed by local-only evidence.",
+        sources=[
+            {
+                "source_id": restricted_source,
+                "page": 1,
+                "quote": "Restricted recursion evidence stays local.",
+                "bbox": [0.1, 0.1, 0.9, 0.2],
+            }
+        ],
+    )
+    seed_wiki_page(
+        app,
+        course="ada",
+        page_type="concept",
+        slug="recursion",
+        title="Recursion",
+        body="A recursive function calls itself.",
+        extra_frontmatter={"prerequisites": [hidden_personal]},
+    )
+    seed_wiki_page(
+        app,
+        course="ada",
+        page_type="concept",
+        slug="private-dependent",
+        title="Private dependent",
+        body="A local-only dependent concept.",
+        sensitivity="personal",
+        extra_frontmatter={"prerequisites": [visible]},
+    )
+    await sync_wiki(app, database)
+
+    token = await issue_token(database, "ada")
+    async with mcp_session(app, "ada", token) as ada:
+        fake_upstream.quiz_content = quiz_body(concepts=[visible])
+        generated_visible = await generate_quiz(ada, concepts=[visible])
+        visible_item = generated_visible["quiz"]["items"][0]
+        visible_attempt = (
+            await call_tool(
+                ada,
+                "quiz_grade",
+                {
+                    "quiz_id": generated_visible["quiz"]["id"],
+                    "answers": [{"item_id": visible_item["id"], "choice_id": "A"}],
+                    "duration_seconds": 10,
+                },
+            )
+        )["attempt"]
+        for hidden in (hidden_personal, hidden_evidence):
+            fake_upstream.quiz_content = quiz_body(concepts=[hidden])
+            generated = await generate_quiz(ada, concepts=[hidden])
+            item = generated["quiz"]["items"][0]
+            await call_tool(
+                ada,
+                "quiz_grade",
+                {
+                    "quiz_id": generated["quiz"]["id"],
+                    "answers": [{"item_id": item["id"], "choice_id": "A"}],
+                    "duration_seconds": 10,
+                },
+            )
+
+    atlas_token = await issue_token(database, "atlas")
+    async with mcp_session(app, "atlas", atlas_token) as atlas:
+        overview = await call_tool(atlas, "progress_get", {})
+        assert [item["concept_id"] for item in overview["concepts"]] == [visible]
+        assert overview["weak_concepts"] == []
+        assert overview["suggested_next"]["concept_id"] == visible
+        assert [item["id"] for item in overview["recent_attempts"]] == [visible_attempt["id"]]
+        assert overview["last_updated_at"] == visible_attempt["submitted_at"]
+
+        mastery_list = await call_tool(atlas, "mastery_get", {})
+        assert [item["concept_id"] for item in mastery_list["concepts"]] == [visible]
+
+        detail = await call_tool(atlas, "mastery_get", {"concept_id": visible})
+        concept = detail["concept"]
+        assert concept["confidence"] > 0
+        assert concept["prerequisites"] == []
+        assert concept["prerequisite_of"] == []
+        assert [item["id"] for item in concept["supporting_attempts"]] == [visible_attempt["id"]]
+        assert concept["supporting_attempts"][0]["items"][0]["item_id"] == visible_item["id"]
+
+        personal = await atlas.call_tool("mastery_get", {"concept_id": hidden_personal})
+        personal_error = error_payload(personal)
+        assert personal_error["code"] == "mcp.sensitivity_blocked"
+        assert personal_error["details"] == {
+            "boundary": "mcp",
+            "sensitivity": "personal",
+            "concept_id": hidden_personal,
+        }
+
+        hidden = await atlas.call_tool("mastery_get", {"concept_id": hidden_evidence})
+        hidden_error = error_payload(hidden)
+        assert hidden_error["code"] == "mcp.not_found"
+        assert hidden_error["details"] == {"concept_id": hidden_evidence}
+
+    async with database.session() as db:
+        audit_rows = list(
+            await db.scalars(
+                select(AuditLog).where(
+                    AuditLog.action == "sensitivity.blocked",
+                    AuditLog.target_type == "concept",
+                    AuditLog.target_id == hidden_personal,
+                )
+            )
+        )
+    assert len(audit_rows) == 1
+    assert audit_rows[0].actor == "mcp"
+    assert audit_rows[0].details == {
+        "boundary": "mcp",
+        "sensitivity": "personal",
+        "concept_id": hidden_personal,
+    }

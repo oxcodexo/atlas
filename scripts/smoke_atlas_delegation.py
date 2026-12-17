@@ -14,7 +14,10 @@ and judge short-answer grading (including the provisional approval branch when
 the judge is low-confidence), code pass/fail/timeout/violation in the study
 sandbox, sanitized feedback, one final grading with mastery deltas, attempt
 history, the exam-critical approval gate, cross-scope isolation, and a dry-run
-practice ``sandbox_run`` that creates no attempt or mastery change.
+practice ``sandbox_run`` that creates no attempt or mastery change. It also
+checks the ATLAS progress mastery widget contract, verifies the pinned overview
+refreshes after a graded quiz in every mode, exercises a mastery drill-down,
+and checks that no standalone progress archive surface was added.
 
 Run it from the repository root after ``make dev`` and after putting every
 scoped MCP token from ``atlas mcp-token-rotate --scope <scope>`` in ``.env``:
@@ -402,6 +405,333 @@ def progress_evidence_snapshot(payload: dict[str, Any]) -> dict[str, tuple[Any, 
         for item in payload.get("concepts") or []
         if isinstance(item, dict)
     }
+
+
+PROGRESS_WIDGET_NAME = "study-mastery-overview"
+PROGRESS_PROMPT_REQUIRED = (
+    "study-mastery-overview",
+    'title: "Mastery overview"',
+    "pin: true",
+    'size: "lg"',
+    'presentation: {"frame": "card"}',
+    'capabilities: {"tools": ["prompt"]}',
+    "show_widget",
+    "fixed template",
+    "no hardcoded colors",
+    "no external resources",
+    "sendPrompt",
+    "targeted quiz",
+    "escape interpolated labels and ids",
+    "at most 4,000 characters",
+    "never start them with `/`",
+    "per-course mastery bars",
+    "weak concepts",
+    "suggested next",
+    "last-updated",
+    "no attempts yet",
+    "replace the pinned widget in place",
+    "without a page reload",
+    "markdown fallback",
+    "never omit the overview",
+    "progress_card",
+    "Question 3 of 10",
+    "never use `progress_card` for academic mastery",
+    "update or clear it when the quiz is graded or abandoned",
+    "multiple_choice",
+    "numeric",
+    "short_answer",
+    "code",
+    "provisional short-answer grade still refreshes",
+    "progress_get",
+    "mastery_get",
+    "confidence, mastery band",
+    "prerequisites",
+    "supporting attempts",
+    "prerequisite_of",
+    "mcp.sensitivity_blocked",
+    "mcp.not_found",
+    "excludes personal and restricted material",
+    "never reconstruct or mention hidden content",
+    "progress archive",
+    "progress page",
+    "cron",
+    "unsolicited push",
+    "never set up a cron job, automation, or unsolicited push",
+)
+PROGRESS_ARCHIVE_MARKERS = (
+    "ProgressArchive",
+    "progress/archive",
+    "progress-archive",
+    "progress_archive",
+    "read-only progress",
+)
+
+
+def missing_progress_prompt_contract(text: str) -> list[str]:
+    """Return progress widget contract tokens missing from the ATLAS prompt."""
+
+    folded = " ".join(text.casefold().split())
+    return [
+        token
+        for token in PROGRESS_PROMPT_REQUIRED
+        if " ".join(token.casefold().split()) not in folded
+    ]
+
+
+def course_mastery_bars(payload: dict[str, Any]) -> dict[str, float]:
+    """Compute the per-course mastery bars shown by the progress widget."""
+
+    grouped: dict[str, list[float]] = {}
+    for item in payload.get("concepts") or []:
+        if not isinstance(item, dict):
+            continue
+        course = str(item.get("course") or "")
+        mastery = item.get("mastery")
+        if not course or isinstance(mastery, bool) or not isinstance(mastery, int | float):
+            continue
+        grouped.setdefault(course, []).append(float(mastery))
+    return {
+        course: round(sum(values) / len(values), 6) for course, values in sorted(grouped.items())
+    }
+
+
+def practice_prompt(concept: dict[str, Any]) -> str:
+    """Build the widget Practice prompt for one visible concept."""
+
+    concept_id = str(concept.get("concept_id") or "").strip()
+    label = str(concept.get("label") or concept_id).strip()
+    return f"Practice {label} ({concept_id}) with a targeted quiz."
+
+
+def practice_prompt_is_valid(prompt: str, concept_id: str) -> bool:
+    """Apply the show_widget sendPrompt contract to a Practice button prompt."""
+
+    text = prompt.strip()
+    folded = text.casefold()
+    target = concept_id.strip()
+    return (
+        bool(text)
+        and bool(target)
+        and len(text) <= 4000
+        and not text.startswith("/")
+        and "practice" in folded
+        and "targeted quiz" in folded
+        and target in text
+    )
+
+
+def progress_widget_problem(
+    payload: dict[str, Any],
+    *,
+    course: str | None = None,
+) -> str | None:
+    """Validate the mastery overview fields the pinned widget and fallback need."""
+
+    if course is not None and payload.get("course") != course:
+        return f"course {payload.get('course')!r} does not match {course!r}"
+    if not isinstance(payload.get("bands"), dict):
+        return "missing bands"
+    concepts = payload.get("concepts")
+    if not isinstance(concepts, list):
+        return "missing concepts"
+    if not isinstance(payload.get("weak_concepts"), list):
+        return "missing weak_concepts"
+    if not isinstance(payload.get("recent_attempts"), list):
+        return "missing recent_attempts"
+    if "suggested_next" not in payload:
+        return "missing suggested_next"
+    if "last_updated_at" not in payload:
+        return "missing last_updated_at"
+    for item in concepts:
+        if not isinstance(item, dict):
+            return "concept entry is not an object"
+        for key in ("concept_id", "label", "course", "mastery", "band", "confidence"):
+            if key not in item:
+                return f"concept entry is missing {key}"
+    bars = course_mastery_bars(payload)
+    if set(bars) != {str(item["course"]) for item in concepts}:
+        return f"course mastery bars do not match concepts: {bars}"
+    for item in payload["weak_concepts"]:
+        if not isinstance(item, dict):
+            return "weak concept entry is not an object"
+        concept_id = str(item.get("concept_id") or "")
+        if not practice_prompt_is_valid(practice_prompt(item), concept_id):
+            return f"invalid Practice prompt for weak concept {concept_id!r}"
+    suggested = payload.get("suggested_next")
+    if suggested is not None:
+        if not isinstance(suggested, dict):
+            return "suggested_next is not an object"
+        concept_id = str(suggested.get("concept_id") or "")
+        if not isinstance(suggested.get("reason"), str) or not suggested["reason"]:
+            return "suggested_next is missing a reason"
+        if not practice_prompt_is_valid(practice_prompt(suggested), concept_id):
+            return f"invalid Practice prompt for {concept_id!r}"
+    last_updated_at = payload.get("last_updated_at")
+    if last_updated_at is not None and not isinstance(last_updated_at, str):
+        return "last_updated_at is not a timestamp string or null"
+    return None
+
+
+def mastery_detail_problem(
+    payload: dict[str, Any],
+    *,
+    concept_id: str,
+    attempt_id: str | None = None,
+) -> str | None:
+    """Validate the mastery_get detail behind a chat drill-down."""
+
+    concept = payload.get("concept")
+    if not isinstance(concept, dict):
+        return "missing concept detail"
+    if concept.get("concept_id") != concept_id:
+        return f"concept detail id {concept.get('concept_id')!r} does not match {concept_id!r}"
+    for key in (
+        "label",
+        "course",
+        "mastery",
+        "confidence",
+        "band",
+        "prerequisites",
+        "prerequisite_of",
+        "supporting_attempts",
+    ):
+        if key not in concept:
+            return f"concept detail is missing {key}"
+    confidence = concept["confidence"]
+    if isinstance(confidence, bool) or not isinstance(confidence, int | float):
+        return "concept confidence is not numeric"
+    if not 0.0 <= float(confidence) <= 1.0:
+        return f"concept confidence is out of bounds: {confidence!r}"
+    if not isinstance(concept["prerequisites"], list):
+        return "concept prerequisites are not a list"
+    if not isinstance(concept["prerequisite_of"], list):
+        return "concept prerequisite_of is not a list"
+    supporting = concept["supporting_attempts"]
+    if not isinstance(supporting, list):
+        return "supporting_attempts is not a list"
+    if attempt_id is not None:
+        matches = [
+            item
+            for item in supporting
+            if isinstance(item, dict) and str(item.get("id") or "") == attempt_id
+        ]
+        if not matches:
+            return f"supporting_attempts does not include attempt {attempt_id!r}"
+        items = matches[0].get("items")
+        if not isinstance(items, list) or not items:
+            return f"supporting attempt {attempt_id!r} has no item evidence"
+        item = items[0]
+        if not isinstance(item, dict):
+            return "supporting attempt item is not an object"
+        for key in ("item_id", "prompt", "is_correct", "score"):
+            if key not in item:
+                return f"supporting attempt item is missing {key}"
+    return None
+
+
+def progress_archive_surface_problem(root: Path = ROOT) -> str | None:
+    """Check that no standalone progress archive surface was added."""
+
+    frontend = root / "frontend" / "src"
+    if not frontend.is_dir():
+        return None
+    for path in sorted(frontend.rglob("*")):
+        if path.suffix not in {".ts", ".tsx"} or not path.is_file():
+            continue
+        text = path.read_text(encoding="utf-8")
+        for marker in PROGRESS_ARCHIVE_MARKERS:
+            if marker in text:
+                return f"{path.relative_to(root)} contains {marker!r}"
+    return None
+
+
+def check_progress_prompt_contract() -> None:
+    """Verify the ATLAS prompt carries the progress widget and fallback contract."""
+
+    prompt_path = ROOT / "docker" / "openclaw" / "workspace-atlas" / "AGENTS.md"
+    if not prompt_path.is_file():
+        fail(f"ATLAS workspace prompt is missing: {prompt_path}")
+    missing = missing_progress_prompt_contract(prompt_path.read_text(encoding="utf-8"))
+    if missing:
+        fail(f"ATLAS prompt is missing the progress mastery widget contract: {missing}")
+    archive_problem = progress_archive_surface_problem()
+    if archive_problem is not None:
+        fail(f"standalone progress archive surface is present: {archive_problem}")
+    ok("ATLAS prompt carries the pinned mastery widget, fallback, card, and drill-down contract")
+
+
+async def fetch_progress_snapshot(
+    study_url: str,
+    tokens: dict[str, str],
+    *,
+    course: str | None,
+    label: str,
+) -> dict[str, Any]:
+    """Read and validate the ATLAS mastery overview the widget renders."""
+
+    async with mcp_session(study_url, "atlas", tokens["atlas"]) as atlas:
+        arguments = {"course": course} if course is not None else {}
+        payload = await mcp_tool(atlas, "progress_get", arguments)
+    problem = progress_widget_problem(payload, course=course)
+    if problem is not None:
+        fail(f"ATLAS mastery overview for {label} is invalid: {problem}: {payload}")
+    return payload
+
+
+def progress_reflects_attempt(
+    payload: dict[str, Any],
+    attempt: dict[str, Any],
+) -> bool:
+    """Whether a refreshed overview includes the newly graded attempt."""
+
+    attempt_id = str(attempt.get("id") or "")
+    recent = [
+        str(item.get("id"))
+        for item in payload.get("recent_attempts") or []
+        if isinstance(item, dict)
+    ]
+    last_updated_at = str(payload.get("last_updated_at") or "")
+    submitted_at = str(attempt.get("submitted_at") or "")
+    return (
+        bool(attempt_id)
+        and attempt_id in recent
+        and bool(last_updated_at)
+        and (not submitted_at or last_updated_at == submitted_at)
+    )
+
+
+async def verify_progress_refresh(
+    study_url: str,
+    tokens: dict[str, str],
+    *,
+    course: str,
+    concept_id: str,
+    attempt: dict[str, Any],
+    label: str,
+    drilldown: bool = False,
+) -> None:
+    """Verify the pinned overview refreshes after one graded quiz."""
+
+    payload = await fetch_progress_snapshot(
+        study_url,
+        tokens,
+        course=course,
+        label=label,
+    )
+    if not progress_reflects_attempt(payload, attempt):
+        fail(f"{course} {label} mastery overview did not refresh after grading: {payload}")
+    if drilldown:
+        async with mcp_session(study_url, "atlas", tokens["atlas"]) as atlas:
+            detail = await mcp_tool(atlas, "mastery_get", {"concept_id": concept_id})
+        problem = mastery_detail_problem(
+            detail,
+            concept_id=concept_id,
+            attempt_id=str(attempt.get("id") or ""),
+        )
+        if problem is not None:
+            fail(f"{course} mastery drill-down for {concept_id} is invalid: {problem}: {detail}")
+        ok(f"{course} mastery drill-down returned confidence, prerequisites, and attempts")
+    ok(f"{course} {label} quiz refreshed the pinned mastery overview")
 
 
 def language_score(text: str, words: frozenset[str]) -> int:
@@ -1235,6 +1565,14 @@ async def check_numeric_quiz_loop(
         cleared = await mcp_tool(atlas, "quiz_progress_get", {"quiz_id": quiz_id})
         if cleared.get("progress") is not None:
             fail(f"graded numeric quiz still has in-progress state: {cleared}")
+    await verify_progress_refresh(
+        study_url,
+        tokens,
+        course=course,
+        concept_id=concept,
+        attempt=attempt,
+        label="numeric",
+    )
     ok(f"{course} numeric quiz applied the stored tolerance and graded once")
 
 
@@ -1311,6 +1649,13 @@ async def check_short_answer_quiz_loop(
         review_item_id = judge["review_item_id"]
         async with mcp_session(study_url, "atlas", tokens["atlas"]) as atlas:
             after_progress = await mcp_tool(atlas, "progress_get", {"course": course})
+            after_problem = progress_widget_problem(after_progress, course=course)
+            if after_problem is not None:
+                fail(f"provisional short-answer overview is invalid: {after_problem}")
+            if not progress_reflects_attempt(after_progress, attempt):
+                fail(
+                    f"provisional short-answer grade did not refresh the overview: {after_progress}"
+                )
             after_state = concept_state(after_progress, concept)
             if (after_state or {}).get("last_evidence_at") != (before_state or {}).get(
                 "last_evidence_at"
@@ -1364,6 +1709,13 @@ async def check_short_answer_quiz_loop(
             if not updated_answer.get("mastery_delta"):
                 fail(f"approved short-answer grade omitted mastery delta: {updated_answer}")
             approval_progress = await mcp_tool(atlas, "progress_get", {"course": course})
+            approval_problem = progress_widget_problem(approval_progress, course=course)
+            if approval_problem is not None:
+                fail(f"approved short-answer overview is invalid: {approval_problem}")
+            if not progress_reflects_attempt(approval_progress, attempt):
+                fail(
+                    f"approved short-answer grade did not refresh the overview: {approval_progress}"
+                )
             approval_state = concept_state(approval_progress, concept)
             if approval_state is None or approval_state.get("last_evidence_at") == (
                 before_state or {}
@@ -1384,6 +1736,14 @@ async def check_short_answer_quiz_loop(
         cleared = await mcp_tool(atlas, "quiz_progress_get", {"quiz_id": quiz_id})
         if cleared.get("progress") is not None:
             fail(f"graded short-answer quiz still has in-progress state: {cleared}")
+    await verify_progress_refresh(
+        study_url,
+        tokens,
+        course=course,
+        concept_id=concept,
+        attempt=attempt,
+        label="short_answer",
+    )
 
 
 async def check_practice_sandbox_run(
@@ -1514,6 +1874,14 @@ async def check_code_quiz_loop(
         cleared = await mcp_tool(atlas, "quiz_progress_get", {"quiz_id": quiz_id})
         if cleared.get("progress") is not None:
             fail(f"graded code quiz still has in-progress state: {cleared}")
+    await verify_progress_refresh(
+        study_url,
+        tokens,
+        course=course,
+        concept_id=CODE_CONCEPT,
+        attempt=attempt,
+        label="code",
+    )
     ok(f"{course} code quiz accepted raw code and returned sanitized pass feedback")
 
     scenarios = (
@@ -1539,6 +1907,14 @@ async def check_code_quiz_loop(
                 f"{course} code {label} scenario expected {expected_status}: "
                 f"{outcome_answer['sandbox']}"
             )
+        await verify_progress_refresh(
+            study_url,
+            tokens,
+            course=course,
+            concept_id=CODE_CONCEPT,
+            attempt=outcome_attempt,
+            label=f"code-{label}",
+        )
         ok(f"{course} code quiz recorded sanitized {label} feedback")
 
 
@@ -1563,6 +1939,7 @@ async def check_quiz_loop_async(
     primary = cases[0]["code"]
     secondary = cases[1]["code"] if len(cases) > 1 else primary
     concept = f"{primary}.concept.smoke"
+    await fetch_progress_snapshot(study_url, tokens, course=None, label="all courses")
 
     async with mcp_session(study_url, primary, tokens[primary]) as tutor:
         generated = await mcp_tool(
@@ -1692,6 +2069,15 @@ async def check_quiz_loop_async(
         if cleared.get("progress") is not None:
             fail(f"graded quiz still has in-progress state: {cleared}")
         ok("ATLAS reads attempt detail, history, and cleared progress")
+    await verify_progress_refresh(
+        study_url,
+        tokens,
+        course=primary,
+        concept_id=concept,
+        attempt=attempt,
+        label="multiple_choice",
+        drilldown=True,
+    )
 
     exam_concept = f"{secondary}.concept.smoke"
     async with mcp_session(study_url, secondary, tokens[secondary]) as tutor:
@@ -1917,6 +2303,7 @@ def main() -> int:
     )
     original_language = client.get("/api/auth/session").json()["user"]["language"]
     try:
+        check_progress_prompt_contract()
         sources: dict[str, dict[str, Any]] = {}
         for case in cases:
             sources[case["code"]] = ensure_fixture(

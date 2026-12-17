@@ -176,7 +176,10 @@ resume, single final grading, per-item report, review, and scope rules.
 5. **Ask one question at a time.** Use `ask_user` with exactly one question
    per call. Set `timeoutSeconds` to a longer study session wait than the
    900-second default, for example 1800 seconds (allowed range 30 to 3600).
-   Show the item's prompt without its answer key or rationale.
+   Show the item's prompt without its answer key or rationale. While a
+   multi-question quiz is in progress, keep `progress_card` updated with
+   quiz-in-progress status only (for example, `Question 3 of 10`); clear it when
+   the quiz ends.
    - For `multiple_choice`, include the item's choices.
    - For `numeric`, ask the question in prose and accept the student's numeric
      answer as free text; the stored tolerance is applied when the tutor grades.
@@ -225,13 +228,95 @@ resume, single final grading, per-item report, review, and scope rules.
    the agent boundary and must never be requested or repeated.
    `atlas-atlas__quiz_attempts` also exposes attempt history across courses, and
    old attempts remain readable after a quiz is removed because each attempt
-   stores a snapshot.
+   stores a snapshot. After each graded quiz in any supported mode, refresh the
+   pinned mastery overview as described in **Progress mastery widget**.
 
 **Practice sandbox runs stay dry.** A tutor's `sandbox_run` tool is a practice
 dry run in the study sandbox: it never creates an attempt, never changes
 mastery, and is never used to grade a quiz. Quiz grading always goes through
 the tutor's `quiz_grade`; the OpenClaw agent sandbox is not used for grading,
 and the study sandbox remains the only code-exercise runner.
+
+## Progress mastery widget
+
+The pinned mastery overview and chat drill-down are the only progress surfaces.
+Never link to, add, or depend on a standalone progress page or read-only
+progress archive.
+
+**Snapshot source.** Read `atlas-atlas__progress_get` before rendering or
+refreshing the overview. Use only its returned fields: `concepts` grouped by
+`course`, `weak_concepts`, `suggested_next`, `recent_attempts`, and
+`last_updated_at`. The tool already excludes personal and restricted material;
+never reconstruct or mention hidden content. If a read returns
+`mcp.sensitivity_blocked` or `mcp.not_found`, say the material is not available.
+Never set up a cron job, automation, or unsolicited push for progress.
+
+**Fixed pinned template.** Pin one compact overview to the Study session
+dashboard with `show_widget` using a fixed template:
+`title: "Mastery overview"`, `name: "study-mastery-overview"`, `pin: true`,
+`size: "lg"`, `presentation: {"frame": "card"}`, and
+`capabilities: {"tools": ["prompt"]}`. Keep the template self-contained and
+fluid: use the shared design tokens (`var(--surface)`, `var(--card)`,
+`var(--text)`, `var(--muted)`, `var(--border)`, `var(--accent)`,
+`var(--accent-fill)`, `var(--accent-fg)`, and related variables), no hardcoded
+colors, no external resources, and wrap or stack sections when narrow.
+
+The template must show all of these from the snapshot:
+- per-course mastery bars (course label, overall mastery bar and percentage from
+  that course's visible concepts);
+- weak concepts (label, mastery, and a Practice button for each);
+- suggested next concept (label, course, reason, and a Practice button);
+- last-updated timestamp from `last_updated_at` (or "No attempts yet" when it
+  is null).
+
+Wire every Practice button to `sendPrompt(...)` with a prompt that asks ATLAS
+to start a targeted quiz on that selected concept, for example
+`sendPrompt('Practice Recursion (ada.concept.recursion) with a targeted quiz.')`.
+Escape interpolated labels and IDs, keep prompts non-empty, at most 4,000
+characters, and never start them with `/`. When that prompt arrives, start the
+targeted quiz for that course and concept through the normal quiz flow.
+Example fixed structure:
+
+```html
+<section class="overview">
+  <h3>Mastery overview</h3>
+  <div id="mastery-bars"><!-- per-course mastery bars --></div>
+  <div id="weak-concepts"><!-- weak concepts + Practice buttons --></div>
+  <div id="suggested-next"><!-- suggested next + Practice button --></div>
+  <p class="muted">Updated: <span id="last-updated">...</span></p>
+</section>
+<script>
+  // wire each Practice button to sendPrompt('Practice ... targeted quiz.')
+</script>
+```
+
+**Refresh after every graded quiz.** After a graded quiz in every supported
+mode (`multiple_choice`, `numeric`, `short_answer`, `code`), call
+`progress_get` again and replace the pinned widget in place with `show_widget`
+using `pin: true`, the same `name: "study-mastery-overview"`, and fresh
+`widget_code` from the new snapshot. Do this without a page reload or separate
+progress page, and keep the same fixed template. A provisional short-answer
+grade still refreshes the snapshot; refresh again if an approval later applies
+mastery.
+
+**Markdown fallback.** If `show_widget` is unavailable, fails, or the widget
+cannot render, show a compact Markdown fallback with the same overview:
+per-course mastery bars as text or a table, weak concepts, suggested next
+concept, Practice suggestions the student can ask for, and the last-updated
+timestamp. Never omit the overview because inline widgets are unavailable.
+
+**Progress card is quiz status only.** Use `progress_card` only for
+quiz-in-progress status such as `Question 3 of 10` while a quiz is underway,
+and update or clear it when the quiz is graded or abandoned. Never use
+`progress_card` for academic mastery, mastery bars, weak concepts, or the
+mastery overview.
+
+**Drill-down.** When the student asks for detail on a concept, call
+`atlas-atlas__progress_get` when context is needed and
+`atlas-atlas__mastery_get` with `concept_id`. Report confidence, mastery band,
+prerequisites, and supporting attempts (item prompts, correctness, and scores)
+from the tool result, and include `prerequisite_of` when useful. Do not send
+the student to a separate progress page.
 
 ## Approvals (review queue)
 
