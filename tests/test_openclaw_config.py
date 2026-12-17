@@ -581,10 +581,11 @@ def test_each_tutor_workspace_states_the_prose_and_code_quiz_contract(agent_id: 
     assert "judge" in folded
     assert "confidence" in folded
     assert "provisional" in folded
-    assert "review queue" in flat or "approvals" in folded
+    assert "approvals" in folded
     assert "mastery" in folded
     assert "fenced code block" in flat
-    assert "strip" in folded and "fence" in folded
+    assert "strip" in folded and "fence" in folded and "language tag" in flat
+    assert "raw code" in flat
     assert "study sandbox" in flat
     assert "hidden tests" in folded
     assert "raw pytest output" in flat
@@ -701,7 +702,8 @@ def test_atlas_workspace_states_prose_and_code_quiz_contract() -> None:
     # Code answers arrive as fenced blocks; ATLAS strips the fence before the
     # tutor passes raw code to the study sandbox.
     assert "fenced code block" in flat
-    assert "strip" in folded and "fence" in folded
+    assert "strip" in folded and "fence" in folded and "language tag" in flat
+    assert "raw code" in flat
     assert "study sandbox" in flat
     assert "hidden tests" in folded
     assert "raw test output" in flat

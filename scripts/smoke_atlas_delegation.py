@@ -1124,6 +1124,45 @@ async def generate_code_quiz(
     return quiz, item
 
 
+async def save_and_resume_answer(
+    study_url: str,
+    tokens: dict[str, str],
+    *,
+    quiz_id: str,
+    item_id: str,
+    value: str,
+    label: str,
+) -> dict[str, Any]:
+    """Check the ATLAS safe view, save one answer, and resume it in a new session."""
+
+    async with mcp_session(study_url, "atlas", tokens["atlas"]) as atlas:
+        safe = await mcp_tool(atlas, "quiz_get", {"quiz_id": quiz_id})
+        safe_item = safe["quiz"]["items"][0]
+        if safe_item["answer_key"] != {} or safe_item["rationale"] != "":
+            fail(f"ATLAS {label} quiz_get exposed answers: {safe_item}")
+        saved = await mcp_tool(
+            atlas,
+            "quiz_progress_save",
+            {
+                "quiz_id": quiz_id,
+                "current_item_id": item_id,
+                "answers": [{"item_id": item_id, "value": value}],
+            },
+        )
+        if saved["progress"]["answers"][0]["value"] != value:
+            fail(f"ATLAS {label} progress save lost the submitted answer: {saved}")
+        history = await mcp_tool(atlas, "quiz_attempts", {"quiz_id": quiz_id})
+        if history["items"]:
+            fail(f"saving {label} progress graded the quiz: {history}")
+
+    async with mcp_session(study_url, "atlas", tokens["atlas"]) as atlas:
+        resumed = await mcp_tool(atlas, "quiz_progress_get", {"quiz_id": quiz_id})
+        progress = resumed.get("progress")
+        if progress is None or progress["answers"][0]["value"] != value:
+            fail(f"ATLAS could not resume the {label} answer: {resumed}")
+    return safe_item
+
+
 async def check_numeric_quiz_loop(
     study_url: str,
     tokens: dict[str, str],
@@ -1155,32 +1194,14 @@ async def check_numeric_quiz_loop(
         fail(f"{course} numeric quiz item has no usable answer/tolerance: {answer_key}")
     quiz_id = quiz["id"]
     item_id = item["id"]
-
-    async with mcp_session(study_url, "atlas", tokens["atlas"]) as atlas:
-        safe = await mcp_tool(atlas, "quiz_get", {"quiz_id": quiz_id})
-        safe_item = safe["quiz"]["items"][0]
-        if safe_item["answer_key"] != {} or safe_item["rationale"] != "":
-            fail(f"ATLAS numeric quiz_get exposed answers: {safe_item}")
-        saved = await mcp_tool(
-            atlas,
-            "quiz_progress_save",
-            {
-                "quiz_id": quiz_id,
-                "current_item_id": item_id,
-                "answers": [{"item_id": item_id, "value": probe}],
-            },
-        )
-        if saved["progress"]["answers"][0]["value"] != probe:
-            fail(f"ATLAS numeric progress save lost the submitted answer: {saved}")
-        history = await mcp_tool(atlas, "quiz_attempts", {"quiz_id": quiz_id})
-        if history["items"]:
-            fail(f"saving numeric progress graded the quiz: {history}")
-
-    async with mcp_session(study_url, "atlas", tokens["atlas"]) as atlas:
-        resumed = await mcp_tool(atlas, "quiz_progress_get", {"quiz_id": quiz_id})
-        progress = resumed.get("progress")
-        if progress is None or progress["answers"][0]["value"] != probe:
-            fail(f"ATLAS could not resume the numeric answer: {resumed}")
+    await save_and_resume_answer(
+        study_url,
+        tokens,
+        quiz_id=quiz_id,
+        item_id=item_id,
+        value=probe,
+        label="numeric",
+    )
 
     async with mcp_session(study_url, course, tokens[course]) as tutor:
         graded = await mcp_tool(
@@ -1253,32 +1274,14 @@ async def check_short_answer_quiz_loop(
     async with mcp_session(study_url, "atlas", tokens["atlas"]) as atlas:
         before_progress = await mcp_tool(atlas, "progress_get", {"course": course})
     before_state = concept_state(before_progress, concept)
-
-    async with mcp_session(study_url, "atlas", tokens["atlas"]) as atlas:
-        safe = await mcp_tool(atlas, "quiz_get", {"quiz_id": quiz_id})
-        safe_item = safe["quiz"]["items"][0]
-        if safe_item["answer_key"] != {} or safe_item["rationale"] != "":
-            fail(f"ATLAS short-answer quiz_get exposed answers: {safe_item}")
-        saved = await mcp_tool(
-            atlas,
-            "quiz_progress_save",
-            {
-                "quiz_id": quiz_id,
-                "current_item_id": item_id,
-                "answers": [{"item_id": item_id, "value": answer_text}],
-            },
-        )
-        if saved["progress"]["answers"][0]["value"] != answer_text:
-            fail(f"ATLAS short-answer progress save lost the answer: {saved}")
-        history = await mcp_tool(atlas, "quiz_attempts", {"quiz_id": quiz_id})
-        if history["items"]:
-            fail(f"saving short-answer progress graded the quiz: {history}")
-
-    async with mcp_session(study_url, "atlas", tokens["atlas"]) as atlas:
-        resumed = await mcp_tool(atlas, "quiz_progress_get", {"quiz_id": quiz_id})
-        progress = resumed.get("progress")
-        if progress is None or progress["answers"][0]["value"] != answer_text:
-            fail(f"ATLAS could not resume the short-answer response: {resumed}")
+    await save_and_resume_answer(
+        study_url,
+        tokens,
+        quiz_id=quiz_id,
+        item_id=item_id,
+        value=answer_text,
+        label="short-answer",
+    )
 
     async with mcp_session(study_url, course, tokens[course]) as tutor:
         graded = await mcp_tool(
@@ -1458,40 +1461,22 @@ async def check_code_quiz_loop(
     tokens: dict[str, str],
     course: str,
 ) -> None:
-    """Exercise fenced-answer handoff, sanitized grading, and sandbox outcomes."""
+    """Exercise raw-code submission, sanitized grading, and sandbox outcomes."""
 
     quiz, item = await generate_code_quiz(study_url, tokens, course)
     quiz_id = quiz["id"]
     item_id = item["id"]
     starter_code = item["answer_key"]["starter_code"]
-
-    async with mcp_session(study_url, "atlas", tokens["atlas"]) as atlas:
-        safe = await mcp_tool(atlas, "quiz_get", {"quiz_id": quiz_id})
-        safe_item = safe["quiz"]["items"][0]
-        if safe_item["answer_key"] != {} or safe_item["rationale"] != "":
-            fail(f"ATLAS code quiz_get exposed answers: {safe_item}")
-        if safe_item["starter_code"] != starter_code or not safe_item["starter_code"]:
-            fail(f"ATLAS code quiz_get did not keep public starter_code: {safe_item}")
-        saved = await mcp_tool(
-            atlas,
-            "quiz_progress_save",
-            {
-                "quiz_id": quiz_id,
-                "current_item_id": item_id,
-                "answers": [{"item_id": item_id, "value": RECURSIVE_SUM_PASS}],
-            },
-        )
-        if saved["progress"]["answers"][0]["value"] != RECURSIVE_SUM_PASS:
-            fail(f"ATLAS code progress save did not keep raw code: {saved}")
-        history = await mcp_tool(atlas, "quiz_attempts", {"quiz_id": quiz_id})
-        if history["items"]:
-            fail(f"saving code progress graded the quiz: {history}")
-
-    async with mcp_session(study_url, "atlas", tokens["atlas"]) as atlas:
-        resumed = await mcp_tool(atlas, "quiz_progress_get", {"quiz_id": quiz_id})
-        progress = resumed.get("progress")
-        if progress is None or progress["answers"][0]["value"] != RECURSIVE_SUM_PASS:
-            fail(f"ATLAS could not resume the raw code answer: {resumed}")
+    safe_item = await save_and_resume_answer(
+        study_url,
+        tokens,
+        quiz_id=quiz_id,
+        item_id=item_id,
+        value=RECURSIVE_SUM_PASS,
+        label="code",
+    )
+    if safe_item["starter_code"] != starter_code or not safe_item["starter_code"]:
+        fail(f"ATLAS code quiz_get did not keep public starter_code: {safe_item}")
 
     async with mcp_session(study_url, course, tokens[course]) as tutor:
         graded = await mcp_tool(

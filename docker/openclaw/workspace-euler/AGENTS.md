@@ -87,9 +87,9 @@ When ATLAS delegates a quiz:
   answer.
 - Short-answer items store a reference answer, rubric, and citations; grade
   free-form answers through the existing rubric and judge path. When judge
-  confidence is below the threshold, the grade is provisional: it enters the
-  review queue (Approvals) as a `short_answer_grade` item and updates no mastery
-  until approved. Report the provisional state, `review_item_id`, and empty
+  confidence is below the threshold, the grade is provisional: it enters
+  Approvals as a `short_answer_grade` review item and updates no mastery until
+  approved. Report the provisional state, `review_item_id`, and empty
   `mastery_delta` so ATLAS can explain it in chat.
 - Code items are generated deterministically from registered exercises. ATLAS
   asks the student for a fenced code block and strips the markdown fence and

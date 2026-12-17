@@ -821,20 +821,25 @@ async def test_prose_and_code_quiz_scope_rules_match_multiple_choice(
                 },
             )
             assert error_payload(foreign_save)["code"] == "mcp.forbidden_scope"
-        foreign_grade = await euler.call_tool(
-            "quiz_grade",
-            {
-                "quiz_id": numeric_quiz["id"],
-                "answers": [
-                    {
-                        "item_id": numeric_quiz["items"][0]["id"],
-                        "value": "3.14",
-                    }
-                ],
-                "duration_seconds": 4,
-            },
-        )
-        assert error_payload(foreign_grade)["code"] == "mcp.forbidden_scope"
+        for quiz, value in (
+            (numeric_quiz, "3.14"),
+            (short_quiz, "It calls itself."),
+            (code_quiz, RECURSIVE_SUM),
+        ):
+            foreign_grade = await euler.call_tool(
+                "quiz_grade",
+                {
+                    "quiz_id": quiz["id"],
+                    "answers": [
+                        {
+                            "item_id": quiz["items"][0]["id"],
+                            "value": value,
+                        }
+                    ],
+                    "duration_seconds": 4,
+                },
+            )
+            assert error_payload(foreign_grade)["code"] == "mcp.forbidden_scope"
         foreign_generate = await euler.call_tool(
             "quiz_generate",
             {
