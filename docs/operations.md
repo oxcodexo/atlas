@@ -616,9 +616,11 @@ the container: edit it, run the OpenClaw config tests, then recreate `gateway`.
 2. Set each `OPENCLAW_<ID>_MODEL` in `.env` to the exact 9Router model ID. The
    default is `atlas-reasoning`. If that route is unavailable, choose another
    model from the 9Router catalog; every model must support tool calling. The
-   model entries in `docker/openclaw.json` default to a conservative 32k context
-   window and 4k output budget; raise those values when the selected models
-   support more.
+   model entries in `docker/openclaw.json` use a 200k context window and 32k
+   output budget, matching the default `atlas-reasoning` route and fitting
+   Gemini 3.5 Flash Lite's published 1M / 65k limits. Lower those values when
+   selecting a smaller model, or raise `contextWindow` and set `contextTokens`
+   if a larger active budget is justified.
 3. Issue one scoped MCP token per agent and paste each printed value into the
    matching `ATLAS_<ID>_MCP_TOKEN` in `.env`:
 

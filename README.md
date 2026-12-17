@@ -271,9 +271,11 @@ OpenClaw config tests, then recreate the gateway.
    `OPENCLAW_<ID>_MODEL` (default `atlas-reasoning`); every selected model must
    support tool calling. Keep ATLAS on a stronger model: a lightweight model can
    skip the mandatory `sessions_spawn` and answer a course question itself. The
-   versioned entries use a conservative 32k context window and 4k output budget;
-   raise those values in `docker/openclaw.json` when the selected models support
-   more.
+   versioned entries use a 200k context window and 32k output budget, matching
+   the default `atlas-reasoning` route and fitting Gemini 3.5 Flash Lite's
+   published 1M / 65k limits. Lower those values when selecting a smaller model,
+   or raise `contextWindow` and set `contextTokens` if a larger active budget is
+   justified.
 2. Issue one scoped MCP token per agent and paste each value into the matching
    `ATLAS_<ID>_MCP_TOKEN` entry in `.env`:
 

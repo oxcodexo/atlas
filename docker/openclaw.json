@@ -35,8 +35,8 @@
             "input": [
               "text"
             ],
-            "contextWindow": 32000,
-            "maxTokens": 4096
+            "contextWindow": 200000,
+            "maxTokens": 32000
           },
           {
             "id": "${OPENCLAW_ADA_MODEL}",
@@ -45,8 +45,8 @@
             "input": [
               "text"
             ],
-            "contextWindow": 32000,
-            "maxTokens": 4096
+            "contextWindow": 200000,
+            "maxTokens": 32000
           },
           {
             "id": "${OPENCLAW_EULER_MODEL}",
@@ -55,8 +55,8 @@
             "input": [
               "text"
             ],
-            "contextWindow": 32000,
-            "maxTokens": 4096
+            "contextWindow": 200000,
+            "maxTokens": 32000
           },
           {
             "id": "${OPENCLAW_TURING_MODEL}",
@@ -65,8 +65,8 @@
             "input": [
               "text"
             ],
-            "contextWindow": 32000,
-            "maxTokens": 4096
+            "contextWindow": 200000,
+            "maxTokens": 32000
           },
           {
             "id": "${OPENCLAW_CODD_MODEL}",
@@ -75,8 +75,8 @@
             "input": [
               "text"
             ],
-            "contextWindow": 32000,
-            "maxTokens": 4096
+            "contextWindow": 200000,
+            "maxTokens": 32000
           },
           {
             "id": "${OPENCLAW_SHANNON_MODEL}",
@@ -85,8 +85,8 @@
             "input": [
               "text"
             ],
-            "contextWindow": 32000,
-            "maxTokens": 4096
+            "contextWindow": 200000,
+            "maxTokens": 32000
           },
           {
             "id": "${OPENCLAW_BERNERS_MODEL}",
@@ -95,8 +95,8 @@
             "input": [
               "text"
             ],
-            "contextWindow": 32000,
-            "maxTokens": 4096
+            "contextWindow": 200000,
+            "maxTokens": 32000
           }
         ]
       }

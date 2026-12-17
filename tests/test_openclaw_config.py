@@ -260,10 +260,12 @@ def test_provider_declares_one_budgeted_model_connection_per_agent() -> None:
     ]
     for model in provider["models"]:
         assert model["input"] == ["text"]
-        # The model id is operator-selectable, so the default budget must fit a
-        # small tool-capable 9Router model rather than assume a 200k context.
-        assert 8_000 <= model["contextWindow"] <= 64_000
-        assert 1_024 <= model["maxTokens"] <= 8_192
+        # The model id is operator-selectable. The default budget matches the
+        # default `atlas-reasoning` route (200k context / 32k output) and stays
+        # within Gemini 3.5 Flash Lite's published 1M / 65k limits. Lower it
+        # when selecting a smaller model.
+        assert model["contextWindow"] == 200_000
+        assert model["maxTokens"] == 32_000
 
 
 def test_agents_form_an_explicit_seven_agent_roster() -> None:
