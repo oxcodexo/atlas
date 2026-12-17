@@ -6,9 +6,10 @@ import json
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile
+from pydantic import BaseModel
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
@@ -33,6 +34,7 @@ from atlas.storage import (
     SUPPORTED_MEDIA_TYPES,
     EmptyUpload,
     SourceStorage,
+    StorageError,
     UnsupportedFileType,
     UploadTooLarge,
     media_type_for,
@@ -40,6 +42,10 @@ from atlas.storage import (
 )
 
 router = APIRouter(prefix="/api/sources", tags=["sources"])
+
+
+class DuplicateDecisionRequest(BaseModel):
+    decision: Literal["skip", "add_version"]
 
 
 def _storage(request: Request) -> SourceStorage:
@@ -77,7 +83,12 @@ async def _load_pages(session: AsyncSession, source_id: uuid.UUID) -> list[Sourc
 
 
 async def _find_by_hash(session: AsyncSession, sha256: str) -> Source | None:
-    return await session.scalar(select(Source).where(Source.sha256 == sha256))
+    return await session.scalar(
+        select(Source)
+        .where(Source.sha256 == sha256)
+        .order_by(Source.version.desc(), Source.created_at.desc())
+        .limit(1)
+    )
 
 
 def _duplicate(source: Source) -> ApiError:
@@ -277,7 +288,9 @@ def _batch_item(
     media_type: str | None = None,
     sha256: str | None = None,
     size_bytes: int | None = None,
+    storage_path: str | None = None,
     source_id: uuid.UUID | None = None,
+    duplicate_source_id: uuid.UUID | None = None,
     error: _BatchRowError | None = None,
 ) -> SourceBatchItem:
     return SourceBatchItem(
@@ -292,7 +305,9 @@ def _batch_item(
         media_type=media_type,
         sha256=sha256,
         size_bytes=size_bytes,
+        storage_path=storage_path,
         source_id=source_id,
+        duplicate_source_id=duplicate_source_id,
         error_code=error.code if error is not None else None,
         error_message=error.message if error is not None else None,
         error_details=error.details if error is not None else {},
@@ -305,7 +320,7 @@ async def _receive_batch_upload(
     storage: SourceStorage,
     settings: Settings,
     known_sources: dict[str, Source],
-) -> _ReceivedUpload:
+) -> tuple[_ReceivedUpload, Source | None]:
     filename = safe_filename(file.filename)
     try:
         media_type = media_type_for(filename)
@@ -349,18 +364,10 @@ async def _receive_batch_upload(
     existing = known_sources.get(pending.sha256)
     if existing is None:
         existing = await _find_by_hash(db, pending.sha256)
-    if existing is not None:
-        storage.discard(pending.temp_path)
-        raise _BatchRowError(
-            "source.duplicate",
-            "This file has already been imported.",
-            details={"existing_source_id": str(existing.id)},
-            media_type=media_type,
-            sha256=pending.sha256,
-            size_bytes=pending.size_bytes,
-        )
-
-    return _commit_upload(storage, pending)
+    # Keep duplicate bytes available for a later Add as new version decision;
+    # storage is content-addressed, so skip leaves the existing file untouched.
+    upload = _commit_upload(storage, pending)
+    return upload, existing
 
 
 async def _load_batch(session: AsyncSession, batch_id: uuid.UUID) -> SourceBatch:
@@ -384,10 +391,19 @@ async def _batch_payload(session: AsyncSession, batch: SourceBatch) -> dict[str,
         )
     )
     source_ids = [item.source_id for item in items if item.source_id is not None]
+    duplicate_source_ids = [
+        item.duplicate_source_id for item in items if item.duplicate_source_id is not None
+    ]
     sources: dict[uuid.UUID, Source] = {}
     if source_ids:
         for source in await session.scalars(select(Source).where(Source.id.in_(source_ids))):
             sources[source.id] = source
+    duplicate_sources: dict[uuid.UUID, Source] = {}
+    if duplicate_source_ids:
+        for source in await session.scalars(
+            select(Source).where(Source.id.in_(duplicate_source_ids))
+        ):
+            duplicate_sources[source.id] = source
     job_ids = [
         source.ingest_job_id for source in sources.values() if source.ingest_job_id is not None
     ]
@@ -395,7 +411,13 @@ async def _batch_payload(session: AsyncSession, batch: SourceBatch) -> dict[str,
     if job_ids:
         for job in await session.scalars(select(Job).where(Job.id.in_(job_ids))):
             jobs[job.id] = job
-    return batch_dict(batch, items=items, sources=sources, jobs=jobs)
+    return batch_dict(
+        batch,
+        items=items,
+        sources=sources,
+        jobs=jobs,
+        duplicate_sources=duplicate_sources,
+    )
 
 
 async def _receive_upload(
@@ -611,7 +633,9 @@ async def create_source_batch(
             continue
 
         try:
-            upload = await _receive_batch_upload(file, db, storage, settings, known_sources)
+            upload, existing = await _receive_batch_upload(
+                file, db, storage, settings, known_sources
+            )
         except _BatchRowError as exc:
             batch_items.append(
                 _batch_item(
@@ -623,6 +647,22 @@ async def create_source_batch(
                     sha256=exc.sha256,
                     size_bytes=exc.size_bytes,
                     error=exc,
+                )
+            )
+            continue
+
+        if existing is not None:
+            batch_items.append(
+                _batch_item(
+                    batch.id,
+                    position,
+                    filename,
+                    metadata,
+                    media_type=upload.media_type,
+                    sha256=upload.sha256,
+                    size_bytes=upload.size_bytes,
+                    storage_path=upload.storage_path,
+                    duplicate_source_id=existing.id,
                 )
             )
             continue
@@ -729,6 +769,148 @@ async def retry_source_batch_item(
         )
     job = _queue_ingestion(source, settings)
     db.add(job)
+    await db.commit()
+    await db.refresh(source)
+    return await _batch_payload(db, batch)
+
+
+def _resolved_duplicate_metadata(item: SourceBatchItem) -> _RowMetadata:
+    metadata, error = _resolve_row_metadata(
+        {
+            "title": item.title,
+            "course": item.course,
+            "kind": item.kind,
+            "sensitivity": item.sensitivity,
+        },
+        default_course=item.course,
+        default_sensitivity=item.sensitivity,
+        filename=item.filename,
+    )
+    if error is not None:
+        raise ApiError(
+            error.code,
+            error.message,
+            status_code=409,
+            details={**error.details, "item_id": str(item.id)},
+        )
+    return metadata
+
+
+@router.post("/batches/{batch_id}/items/{item_id}/duplicate", status_code=202)
+async def decide_source_batch_duplicate(
+    batch_id: uuid.UUID,
+    item_id: uuid.UUID,
+    payload: DuplicateDecisionRequest,
+    request: Request,
+    session: Annotated[AuthSession, Depends(require_session_csrf)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> dict[str, Any]:
+    batch = await _load_batch(db, batch_id)
+    item = await db.scalar(
+        select(SourceBatchItem)
+        .where(
+            SourceBatchItem.id == item_id,
+            SourceBatchItem.batch_id == batch.id,
+        )
+        .with_for_update()
+    )
+    if item is None:
+        raise ApiError(
+            "source.batch_item_not_found",
+            "The requested import batch file was not found.",
+            status_code=404,
+            details={"batch_id": str(batch_id), "item_id": str(item_id)},
+        )
+    if item.duplicate_source_id is None:
+        raise ApiError(
+            "source.batch_item_not_duplicate",
+            "Only content-hash duplicate files can be resolved here.",
+            status_code=409,
+            details={
+                "item_id": str(item.id),
+                "error_code": item.error_code,
+            },
+        )
+    if item.duplicate_decision is not None:
+        if item.duplicate_decision == payload.decision:
+            return await _batch_payload(db, batch)
+        raise ApiError(
+            "source.duplicate_already_decided",
+            "This duplicate file already has a different decision.",
+            status_code=409,
+            details={
+                "item_id": str(item.id),
+                "decision": item.duplicate_decision,
+            },
+        )
+
+    metadata = _resolved_duplicate_metadata(item)
+    if payload.decision == "skip":
+        item.duplicate_decision = "skip"
+        item.duplicate_decided_at = utcnow()
+        await db.commit()
+        return await _batch_payload(db, batch)
+
+    base = await db.scalar(
+        select(Source).where(Source.id == item.duplicate_source_id).with_for_update()
+    )
+    if base is None:
+        raise ApiError(
+            "source.duplicate_target_not_found",
+            "The existing source for this duplicate was not found.",
+            status_code=409,
+            details={
+                "item_id": str(item.id),
+                "existing_source_id": str(item.duplicate_source_id),
+            },
+        )
+    if (
+        item.storage_path is None
+        or item.media_type is None
+        or item.sha256 is None
+        or item.size_bytes is None
+    ):
+        raise ApiError(
+            "source.duplicate_file_unavailable",
+            "The duplicate file is no longer available for a new version.",
+            status_code=409,
+            details={"item_id": str(item.id)},
+        )
+    settings: Settings = request.app.state.settings
+    try:
+        _storage(request).path_for(item.storage_path)
+    except StorageError as exc:
+        raise ApiError(
+            "source.duplicate_file_unavailable",
+            "The duplicate file is no longer available for a new version.",
+            status_code=409,
+            details={"item_id": str(item.id)},
+        ) from exc
+
+    max_version = await db.scalar(
+        select(func.max(Source.version)).where(Source.document_id == base.document_id)
+    )
+    upload = _ReceivedUpload(
+        filename=item.filename,
+        media_type=item.media_type,
+        sha256=item.sha256,
+        size_bytes=item.size_bytes,
+        storage_path=item.storage_path,
+    )
+    source = _new_source(
+        upload,
+        document_id=base.document_id,
+        course=metadata.course,
+        kind=metadata.kind,
+        sensitivity=metadata.sensitivity,
+        title=metadata.title,
+        version=int(max_version or 0) + 1,
+    )
+    job = _queue_ingestion(source, settings)
+    item.duplicate_decision = "add_version"
+    item.duplicate_decided_at = utcnow()
+    item.source_id = source.id
+    db.add_all([source, job])
     await db.commit()
     await db.refresh(source)
     return await _batch_payload(db, batch)

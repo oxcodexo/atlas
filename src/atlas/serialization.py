@@ -136,14 +136,41 @@ def source_dict(
     return body
 
 
-def _batch_item_status(source: Source | None) -> str:
-    if source is None:
-        return "failed"
-    return source.status
+def _batch_item_status(item: SourceBatchItem, source: Source | None) -> str:
+    if source is not None:
+        return source.status
+    if item.duplicate_source_id is not None:
+        if item.duplicate_decision is None:
+            return "duplicate"
+        if item.duplicate_decision == "skip":
+            return "skipped"
+    return "failed"
 
 
 def _batch_item_state(status: str) -> str:
     return "converting" if status == "processing" else status
+
+
+def _duplicate_payload(
+    item: SourceBatchItem,
+    duplicate_source: Source | None,
+) -> dict[str, Any] | None:
+    if item.duplicate_source_id is None:
+        return None
+    return {
+        "existing_source_id": str(
+            duplicate_source.id if duplicate_source is not None else item.duplicate_source_id
+        ),
+        "existing_source_title": (duplicate_source.title if duplicate_source is not None else None),
+        "existing_source_course": (
+            duplicate_source.course if duplicate_source is not None else None
+        ),
+        "existing_source_version": (
+            duplicate_source.version if duplicate_source is not None else None
+        ),
+        "decision": item.duplicate_decision,
+        "pending": item.duplicate_decision is None,
+    }
 
 
 def _job_in_flight(job: Job | None) -> bool:
@@ -178,8 +205,9 @@ def batch_item_dict(
     *,
     source: Source | None,
     job: Job | None,
+    duplicate_source: Source | None = None,
 ) -> dict[str, Any]:
-    status = _batch_item_status(source)
+    status = _batch_item_status(item, source)
     return {
         "id": str(item.id),
         "batch_id": str(item.batch_id),
@@ -199,6 +227,7 @@ def batch_item_dict(
         "stage": job.stage if job is not None else None,
         "retryable": (item.error_code is None and status == "failed"),
         "error": _batch_item_error(item, source, job),
+        "duplicate": _duplicate_payload(item, duplicate_source),
         "source_id": str(source.id) if source is not None else None,
         "source": source_dict(source, job=job) if source is not None else None,
         "job": job_dict(job),
@@ -211,8 +240,10 @@ def batch_dict(
     items: list[SourceBatchItem],
     sources: dict[Any, Source],
     jobs: dict[Any, Job],
+    duplicate_sources: dict[Any, Source] | None = None,
 ) -> dict[str, Any]:
-    resolved: list[tuple[SourceBatchItem, Source | None, Job | None]] = []
+    duplicate_lookup = duplicate_sources or {}
+    resolved: list[tuple[SourceBatchItem, Source | None, Job | None, Source | None]] = []
     for item in items:
         source = sources.get(item.source_id) if item.source_id is not None else None
         job = (
@@ -220,20 +251,28 @@ def batch_dict(
             if source is not None and source.ingest_job_id is not None
             else None
         )
-        resolved.append((item, source, job))
+        duplicate_source = (
+            duplicate_lookup.get(item.duplicate_source_id)
+            if item.duplicate_source_id is not None
+            else None
+        )
+        resolved.append((item, source, job, duplicate_source))
 
     in_flight = 0
+    pending_duplicates = 0
     ready_count = 0
     failed_count = 0
     any_running = False
     any_done = False
     any_retry_scheduled = False
-    for _item, source, job in resolved:
-        status = _batch_item_status(source)
+    for item, source, job, _duplicate_source in resolved:
+        status = _batch_item_status(item, source)
         if status == "ready":
             ready_count += 1
         if status == "failed":
             failed_count += 1
+        if status == "duplicate":
+            pending_duplicates += 1
         active_source = source is not None and source.status in ("queued", "processing")
         if active_source or _job_in_flight(job):
             in_flight += 1
@@ -243,20 +282,20 @@ def batch_dict(
             any_running = True
         if job is not None and job.status == "queued" and job.last_error is not None:
             any_retry_scheduled = True
-        if status in ("ready", "superseded", "archived"):
+        if status in ("ready", "superseded", "archived", "skipped"):
             any_done = True
 
-    completed = in_flight == 0
+    completed = in_flight == 0 and pending_duplicates == 0
     if completed:
         status = "completed"
-    elif any_running or any_done or any_retry_scheduled:
+    elif any_running or any_done or any_retry_scheduled or pending_duplicates > 0:
         status = "processing"
     else:
         status = "queued"
 
     ready_sources = [
         source
-        for _item, source, _job in resolved
+        for _item, source, _job, _duplicate_source in resolved
         if source is not None and source.status == "ready"
     ]
     askable_sources = [source for source in ready_sources if may_leave_machine(source.sensitivity)]
@@ -268,7 +307,7 @@ def batch_dict(
         draft_prompt = f"Help me study the sources I just imported: {titles}."
 
     moments = [batch.updated_at]
-    for item, source, job in resolved:
+    for item, source, job, _duplicate_source in resolved:
         moments.append(item.updated_at)
         if source is not None:
             moments.append(source.updated_at)
@@ -289,5 +328,13 @@ def batch_dict(
         "draft_prompt": draft_prompt,
         "created_at": isoformat(batch.created_at),
         "updated_at": isoformat(updated_at),
-        "items": [batch_item_dict(item, source=source, job=job) for item, source, job in resolved],
+        "items": [
+            batch_item_dict(
+                item,
+                source=source,
+                job=job,
+                duplicate_source=duplicate_source,
+            )
+            for item, source, job, duplicate_source in resolved
+        ],
     }

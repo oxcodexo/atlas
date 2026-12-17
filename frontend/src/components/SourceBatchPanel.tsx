@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 
 import {
+  decideSourceBatchDuplicate,
   listSourceBatches,
   retrySourceBatchItem,
   uploadSourceBatch,
@@ -59,7 +60,7 @@ function itemStateClass(state: SourceBatchState): string {
   if (state === "failed") {
     return "down";
   }
-  if (state === "queued" || state === "converting") {
+  if (state === "queued" || state === "converting" || state === "duplicate") {
     return "pending";
   }
   return "neutral";
@@ -91,6 +92,7 @@ export function SourceBatchPanel({
     useState<SourceSensitivity>("course");
   const [staged, setStaged] = useState<StagedFile[]>([]);
   const [retryingId, setRetryingId] = useState<string | null>(null);
+  const [decidingId, setDecidingId] = useState<string | null>(null);
 
   const loadBatches = useCallback(async () => {
     try {
@@ -211,6 +213,32 @@ export function SourceBatchPanel({
       setActionError(translateApiError(caught, t, "sources.batchRetryFailed"));
     } finally {
       setRetryingId(null);
+    }
+  }
+
+  async function handleDuplicateDecision(
+    batchId: string,
+    itemId: string,
+    decision: "skip" | "add_version",
+  ) {
+    setDecidingId(itemId);
+    setActionError(null);
+    try {
+      const updated = await decideSourceBatchDuplicate(
+        batchId,
+        itemId,
+        decision,
+      );
+      setBatches((current) =>
+        current.map((batch) => (batch.id === batchId ? updated : batch)),
+      );
+      await onSourcesChanged();
+    } catch (caught) {
+      setActionError(
+        translateApiError(caught, t, "sources.batchDuplicateFailed"),
+      );
+    } finally {
+      setDecidingId(null);
     }
   }
 
@@ -449,7 +477,11 @@ export function SourceBatchPanel({
               key={batch.id}
               batch={batch}
               retryingId={retryingId}
+              decidingId={decidingId}
               onRetry={(itemId) => void handleRetry(batch.id, itemId)}
+              onDuplicateDecision={(itemId, decision) =>
+                void handleDuplicateDecision(batch.id, itemId, decision)
+              }
             />
           ))}
         </div>
@@ -461,11 +493,18 @@ export function SourceBatchPanel({
 function BatchCard({
   batch,
   retryingId,
+  decidingId,
   onRetry,
+  onDuplicateDecision,
 }: {
   batch: SourceBatch;
   retryingId: string | null;
+  decidingId: string | null;
   onRetry: (itemId: string) => void;
+  onDuplicateDecision: (
+    itemId: string,
+    decision: "skip" | "add_version",
+  ) => void;
 }) {
   const { t, i18n } = useTranslation();
   const draftUrl = batch.draft_prompt
@@ -499,7 +538,11 @@ function BatchCard({
             key={item.id}
             item={item}
             retrying={retryingId === item.id}
+            deciding={decidingId === item.id}
             onRetry={() => onRetry(item.id)}
+            onDuplicateDecision={(decision) =>
+              onDuplicateDecision(item.id, decision)
+            }
           />
         ))}
       </div>
@@ -524,11 +567,15 @@ function BatchCard({
 function BatchItemRow({
   item,
   retrying,
+  deciding,
   onRetry,
+  onDuplicateDecision,
 }: {
   item: SourceBatchItem;
   retrying: boolean;
+  deciding: boolean;
   onRetry: () => void;
+  onDuplicateDecision: (decision: "skip" | "add_version") => void;
 }) {
   const { t, i18n } = useTranslation();
   const errorText = item.error
@@ -590,6 +637,54 @@ function BatchItemRow({
           ) : null}
         </div>
       </div>
+
+      {item.duplicate ? (
+        <div
+          className="batch-item-duplicate"
+          data-testid={`batch-item-duplicate-${item.id}`}
+        >
+          <p className="muted">
+            {t("sources.batchDuplicateExisting", {
+              title: item.duplicate.existing_source_title ?? item.filename,
+              course: item.duplicate.existing_source_course
+                ? courseDescription(t, item.duplicate.existing_source_course)
+                : "?",
+              version: item.duplicate.existing_source_version ?? "?",
+            })}
+          </p>
+          {item.duplicate.pending ? (
+            <div className="source-actions">
+              <button
+                type="button"
+                className="ghost"
+                disabled={deciding}
+                data-testid={`batch-duplicate-skip-${item.id}`}
+                onClick={() => onDuplicateDecision("skip")}
+              >
+                {t("sources.batchDuplicateSkip")}
+              </button>
+              <button
+                type="button"
+                className="primary"
+                disabled={deciding}
+                data-testid={`batch-duplicate-version-${item.id}`}
+                onClick={() => onDuplicateDecision("add_version")}
+              >
+                {t("sources.batchDuplicateAddVersion")}
+              </button>
+            </div>
+          ) : (
+            <span
+              className="badge neutral"
+              data-testid={`batch-duplicate-decision-${item.id}`}
+            >
+              {item.duplicate.decision === "skip"
+                ? t("sources.batchDuplicateSkipped")
+                : t("sources.batchDuplicateAddedVersion")}
+            </span>
+          )}
+        </div>
+      ) : null}
 
       <div className="job-row">
         <div className="job-progress" aria-hidden="true">

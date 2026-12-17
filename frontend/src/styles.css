@@ -812,6 +812,19 @@ textarea:focus {
   gap: 0.3rem;
 }
 
+.batch-item-duplicate {
+  display: grid;
+  gap: 0.5rem;
+  padding: 0.65rem 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 0.6rem;
+  background: var(--surface);
+}
+
+.batch-item-duplicate p {
+  margin: 0;
+}
+
 .batch-actions {
   margin: 0;
 }

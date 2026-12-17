@@ -2,6 +2,7 @@ import { expect, test, type Page, type Route } from "@playwright/test";
 
 import type {
   SourceBatch,
+  SourceBatchDuplicate,
   SourceBatchError,
   SourceBatchItem,
   SourceBatchState,
@@ -70,6 +71,7 @@ function makeItem(
     stage,
     retryable: state === "failed",
     error,
+    duplicate: null,
     source_id: `source-${id}`,
     source: null,
     job: {
@@ -510,4 +512,283 @@ test("batch import detects metadata, applies overrides, tracks per-file progress
       /\/api\/chat|\/api\/wiki\/draft|127\.0\.0\.1:18789/.test(url),
     ),
   ).toBe(false);
+});
+
+test("batch duplicate hashes offer per-file skip and add-as-new-version choices that persist", async ({
+  page,
+}) => {
+  await signIn(page);
+  await useEnglish(page);
+
+  const duplicateOne: SourceBatchDuplicate = {
+    existing_source_id: "source-existing-1",
+    existing_source_title: "Mon examen",
+    existing_source_course: "euler",
+    existing_source_version: 2,
+    decision: null,
+    pending: true,
+  };
+  const duplicateThree: SourceBatchDuplicate = {
+    existing_source_id: "source-existing-3",
+    existing_source_title: "Premier jeu",
+    existing_source_course: "ada",
+    existing_source_version: 1,
+    decision: null,
+    pending: true,
+  };
+
+  const pendingDuplicate = (
+    base: SourceBatchItem,
+    duplicate: SourceBatchDuplicate,
+  ): SourceBatchItem => ({
+    ...base,
+    state: "duplicate",
+    status: "duplicate",
+    source_id: null,
+    source: null,
+    job: null,
+    retryable: false,
+    duplicate,
+  });
+
+  const initialItems: SourceBatchItem[] = [
+    pendingDuplicate(
+      makeItem(
+        "item-1",
+        "euler_exam_2026.pdf",
+        "Mon examen",
+        "euler",
+        "exam",
+        "course",
+        "pdf",
+        "queued",
+        0,
+      ),
+      duplicateOne,
+    ),
+    makeItem(
+      "item-2",
+      "ada_td.docx",
+      "TD Ada",
+      "euler",
+      "td",
+      "course",
+      "docx",
+      "converting",
+      40,
+    ),
+    pendingDuplicate(
+      makeItem(
+        "item-3",
+        "ada_slides.pptx",
+        "Nouveau jeu",
+        "euler",
+        "td",
+        "personal",
+        "pptx",
+        "queued",
+        0,
+      ),
+      duplicateThree,
+    ),
+  ];
+
+  let currentItems = initialItems;
+  let batchState = makeBatch(currentItems, {
+    status: "processing",
+    completed: false,
+  });
+  const decisions: Array<{ itemId: string; decision: string }> = [];
+
+  await page.route(/\/api\/sources(\?.*)?$/, async (route) => {
+    if (route.request().method() === "GET") {
+      await route.fulfill({ json: { items: [] } });
+      return;
+    }
+    await route.fulfill({ status: 404, json: errorBody("http.not_found") });
+  });
+
+  await page.route(
+    /\/api\/sources\/batches(?:\/[^?]*)?(?:\?.*)?$/,
+    async (route: Route) => {
+      const request = route.request();
+      const url = new URL(request.url());
+      if (
+        url.pathname === "/api/sources/batches" &&
+        request.method() === "GET"
+      ) {
+        await route.fulfill({ json: { items: [batchState] } });
+        return;
+      }
+      const decisionMatch = url.pathname.match(
+        /^\/api\/sources\/batches\/([^/]+)\/items\/([^/]+)\/duplicate$/,
+      );
+      if (decisionMatch && request.method() === "POST") {
+        expect(decisionMatch[1]).toBe(batchId);
+        const body = request.postDataJSON() as { decision: string };
+        decisions.push({ itemId: decisionMatch[2], decision: body.decision });
+
+        if (decisionMatch[2] === "item-1" && body.decision === "skip") {
+          currentItems = currentItems.map((item) =>
+            item.id === "item-1"
+              ? {
+                  ...item,
+                  state: "skipped",
+                  status: "skipped",
+                  duplicate: {
+                    ...(item.duplicate as SourceBatchDuplicate),
+                    decision: "skip",
+                    pending: false,
+                  },
+                }
+              : item,
+          );
+        } else if (
+          decisionMatch[2] === "item-3" &&
+          body.decision === "add_version"
+        ) {
+          const queuedVersion = makeItem(
+            "item-3",
+            "ada_slides.pptx",
+            "Nouveau jeu",
+            "euler",
+            "td",
+            "personal",
+            "pptx",
+            "queued",
+            0,
+          );
+          currentItems = currentItems.map((item) =>
+            item.id === "item-3"
+              ? {
+                  ...queuedVersion,
+                  source_id: "source-version-3",
+                  duplicate: {
+                    ...(item.duplicate as SourceBatchDuplicate),
+                    decision: "add_version",
+                    pending: false,
+                  },
+                }
+              : item,
+          );
+        } else {
+          await route.fulfill({
+            status: 409,
+            json: errorBody("source.batch_item_not_duplicate"),
+          });
+          return;
+        }
+
+        batchState = makeBatch(currentItems, {
+          status: "processing",
+          completed: false,
+        });
+        await route.fulfill({ status: 202, json: batchState });
+        return;
+      }
+      await route.fulfill({ status: 404, json: errorBody("http.not_found") });
+    },
+  );
+
+  await page.goto("/sources");
+
+  const duplicateOneRow = page.getByTestId("batch-item-duplicate-item-1");
+  await expect(duplicateOneRow).toContainText("Mon examen");
+  await expect(duplicateOneRow).toContainText(
+    "EULER — Applied Mathematics for AI",
+  );
+  await expect(duplicateOneRow).toContainText("version 2");
+  await expect(page.getByTestId("batch-duplicate-skip-item-1")).toHaveText(
+    "Skip",
+  );
+  await expect(page.getByTestId("batch-duplicate-version-item-1")).toHaveText(
+    "Add as new version",
+  );
+  await expect(duplicateOneRow.getByRole("button")).toHaveCount(2);
+  await expect(
+    page.getByRole("button", { name: "Add as new version" }),
+  ).toHaveCount(2);
+  const duplicateThreeRow = page.getByTestId("batch-item-duplicate-item-3");
+  await expect(duplicateThreeRow).toContainText("Premier jeu");
+  await expect(duplicateThreeRow).toContainText(
+    "ADA — Python Programming & Data Structures",
+  );
+  await expect(duplicateThreeRow).toContainText("version 1");
+
+  await page.getByTestId("batch-duplicate-skip-item-1").click();
+  await expect(page.getByTestId("batch-item-state-item-1")).toHaveText(
+    "Skipped",
+  );
+  await expect(
+    page.getByTestId("batch-duplicate-decision-item-1"),
+  ).toHaveText("Skipped");
+  await expect(page.getByTestId("batch-duplicate-skip-item-1")).toHaveCount(0);
+  await expect(page.getByTestId("batch-duplicate-version-item-1")).toHaveCount(
+    0,
+  );
+  expect(decisions).toEqual([{ itemId: "item-1", decision: "skip" }]);
+  await expect(page.getByTestId("batch-item-state-item-2")).toHaveText(
+    "Converting",
+  );
+  await expect(page.getByTestId("batch-item-progress-item-2")).toContainText(
+    "40% · Converting with Docling",
+  );
+  await expect(page.getByTestId("batch-duplicate-skip-item-3")).toBeVisible();
+  await expect(page.getByTestId("batch-duplicate-version-item-3")).toBeVisible();
+
+  await page.reload();
+  await expect(page.getByTestId(`batch-${batchId}`)).toBeVisible();
+  await expect(page.getByTestId("batch-item-state-item-1")).toHaveText(
+    "Skipped",
+  );
+  await expect(
+    page.getByTestId("batch-duplicate-decision-item-1"),
+  ).toHaveText("Skipped");
+  await expect(page.getByTestId("batch-duplicate-skip-item-1")).toHaveCount(0);
+  await expect(page.getByTestId("batch-item-state-item-2")).toHaveText(
+    "Converting",
+  );
+  await expect(page.getByTestId("batch-item-duplicate-item-3")).toContainText(
+    "Premier jeu",
+  );
+  await expect(page.getByTestId("batch-duplicate-skip-item-3")).toBeVisible();
+  await expect(page.getByTestId("batch-duplicate-version-item-3")).toBeVisible();
+  expect(decisions).toHaveLength(1);
+
+  await page.getByTestId("batch-duplicate-version-item-3").click();
+  await expect(page.getByTestId("batch-item-state-item-3")).toHaveText(
+    "Queued",
+  );
+  await expect(
+    page.getByTestId("batch-duplicate-decision-item-3"),
+  ).toHaveText("Added as new version");
+  await expect(
+    page.getByTestId("batch-item-item-3").getByRole("link", { name: "Open" }),
+  ).toHaveAttribute("href", "/sources/source-version-3");
+  await expect(page.getByTestId("batch-duplicate-version-item-3")).toHaveCount(
+    0,
+  );
+  await expect(page.getByTestId("batch-item-state-item-1")).toHaveText(
+    "Skipped",
+  );
+  await expect(page.getByTestId("batch-item-state-item-2")).toHaveText(
+    "Converting",
+  );
+  expect(decisions).toEqual([
+    { itemId: "item-1", decision: "skip" },
+    { itemId: "item-3", decision: "add_version" },
+  ]);
+
+  await page.reload();
+  await expect(page.getByTestId(`batch-${batchId}`)).toBeVisible();
+  await expect(page.getByTestId("batch-item-state-item-3")).toHaveText(
+    "Queued",
+  );
+  await expect(
+    page.getByTestId("batch-duplicate-decision-item-3"),
+  ).toHaveText("Added as new version");
+  await expect(page.getByTestId("batch-item-state-item-1")).toHaveText(
+    "Skipped",
+  );
+  expect(decisions).toHaveLength(2);
 });

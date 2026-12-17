@@ -144,7 +144,7 @@ class Job(Base):
 class Source(Base):
     __tablename__ = "sources"
     __table_args__ = (
-        UniqueConstraint("sha256", name="uq_sources_sha256"),
+        Index("ix_sources_sha256", "sha256"),
         UniqueConstraint("document_id", "version", name="uq_sources_document_version"),
         Index("ix_sources_course_status", "course", "status"),
         Index("ix_sources_document_id", "document_id"),
@@ -208,6 +208,7 @@ class SourceBatchItem(Base):
         ),
         Index("ix_source_batch_items_batch_id", "batch_id"),
         Index("ix_source_batch_items_source_id", "source_id"),
+        Index("ix_source_batch_items_duplicate_source_id", "duplicate_source_id"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
@@ -221,8 +222,16 @@ class SourceBatchItem(Base):
     media_type: Mapped[str | None] = mapped_column(String(120), nullable=True)
     sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
     size_bytes: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    storage_path: Mapped[str | None] = mapped_column(String(500), nullable=True)
     source_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("sources.id", ondelete="SET NULL"), nullable=True
+    )
+    duplicate_source_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("sources.id", ondelete="SET NULL"), nullable=True
+    )
+    duplicate_decision: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    duplicate_decided_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
     )
     error_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)

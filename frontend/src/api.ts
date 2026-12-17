@@ -403,7 +403,9 @@ export type SourceBatchState =
   | "ready"
   | "failed"
   | "superseded"
-  | "archived";
+  | "archived"
+  | "duplicate"
+  | "skipped";
 
 export type SourceBatchStatus = "queued" | "processing" | "completed";
 
@@ -411,6 +413,15 @@ export interface SourceBatchError {
   code: string;
   message: string;
   details: Record<string, unknown>;
+}
+
+export interface SourceBatchDuplicate {
+  existing_source_id: string;
+  existing_source_title: string | null;
+  existing_source_course: SourceCourse | null;
+  existing_source_version: number | null;
+  decision: "skip" | "add_version" | null;
+  pending: boolean;
 }
 
 export interface SourceBatchItem {
@@ -426,12 +437,13 @@ export interface SourceBatchItem {
   format: SourceFormat;
   sha256: string | null;
   size_bytes: number | null;
-  status: SourceStatus;
+  status: SourceStatus | "duplicate" | "skipped";
   state: SourceBatchState;
   progress: number;
   stage: string | null;
   retryable: boolean;
   error: SourceBatchError | null;
+  duplicate: SourceBatchDuplicate | null;
   source_id: string | null;
   source: Source | null;
   job: SourceJob | null;
@@ -517,6 +529,20 @@ export async function retrySourceBatchItem(
   return request<SourceBatch>(
     `/api/sources/batches/${batchId}/items/${itemId}/retry`,
     { method: "POST" },
+  );
+}
+
+export async function decideSourceBatchDuplicate(
+  batchId: string,
+  itemId: string,
+  decision: "skip" | "add_version",
+): Promise<SourceBatch> {
+  return request<SourceBatch>(
+    `/api/sources/batches/${batchId}/items/${itemId}/duplicate`,
+    {
+      method: "POST",
+      body: JSON.stringify({ decision }),
+    },
   );
 }
 
