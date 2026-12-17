@@ -337,7 +337,9 @@ both as separate badges and lets you filter by either; those filters combine
 with **Show archived sources**.
 
 The file is hashed with SHA-256 and stored immutably in the shared `sources`
-volume; uploading the same bytes again is rejected as a duplicate.
+volume. Single-file uploads reject the same bytes as a duplicate; batch imports
+detect content-hash duplicates per file and let the student choose **Skip** or
+**Add as new version** of the existing document.
 
 A durable `source.ingest` job converts the file with Docling into page-level
 Markdown, text, tables, formulas, page numbers, and normalized bounding boxes.
@@ -575,6 +577,10 @@ and citation deep links, and logout.
 - `POST /api/sources/{id}/versions` — upload a replacement file as a new version.
 - `POST /api/sources/{id}/reingest` — queue a fresh ingestion job from the stored file.
 - `POST /api/sources/{id}/archive` — hide the source from new searches.
+- `GET /api/sources/batches` and `GET /api/sources/batches/{id}` — recent durable batch imports and per-file states, progress, errors, and duplicate metadata.
+- `POST /api/sources/batches` — multipart batch upload with files, defaults, and per-file `items` metadata.
+- `POST /api/sources/batches/{id}/items/{item_id}/retry` — retry a failed batch file from its stored upload.
+- `POST /api/sources/batches/{id}/items/{item_id}/duplicate` — resolve one content-hash duplicate as `skip` or `add_version`.
 - `GET /api/search` — hybrid source-and-wiki search with reciprocal rank fusion, trust/recency boosts, `degraded` fallback metadata, evidence, and citation links. The authenticated owner's search also includes `personal` and `restricted` sources through full-text matching; they are never embedded or exposed through MCP.
 - `GET /api/search/sources` — source-only French/English full-text chunks with source, page, bounding box, snippet, and citation link; filter with `course`, `kind`, and `format`.
 - `GET /api/wiki/pages` — browse and rank wiki pages with `q`, `course`, `type`, and `status` filters; approved pages rank above drafts.

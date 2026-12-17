@@ -329,16 +329,21 @@ them to `ATLAS_SOURCE_DIR` (the shared `sources` volume in Compose) and the
 worker reads the same path. The database stores the relative path, hash, size,
 media type, version, and per-page extraction state.
 
-- The same bytes cannot be uploaded twice; the API returns `source.duplicate`
-  with the existing source ID.
+- Single-file uploads cannot reuse existing bytes; the API returns
+  `source.duplicate` with the existing source ID. Batch imports record
+  content-hash duplicates as per-file `duplicate` rows instead; each file is
+  resolved separately as **Skip** (`skipped`) or **Add as new version** (a new
+  `sources` row on the existing document with the next version, superseding
+  older versions only after the new source is ready). Decisions persist across
+  reloads and retries.
 - Batch imports create one `source_batches` row and one `source_batch_items` row
   per file before any worker runs, so progress and errors survive reloads.
-  Empty, unsupported, oversized, invalid-metadata, and duplicate files are
-  recorded as failed rows without failing the batch. Stored files enqueue
-  independent `source.ingest` jobs; a failed item can be retried from its
-  already stored file without restarting successful files. A batch is not
-  complete while any item's ingest job is queued or running, including a
-  scheduled worker retry.
+  Empty, unsupported, oversized, and invalid-metadata files are recorded as
+  failed rows without failing the batch. Stored files enqueue independent
+  `source.ingest` jobs; a failed item can be retried from its already stored
+  file without restarting successful files. A batch is not complete while any
+  item's ingest job is queued or running, including a scheduled worker retry,
+  or while any duplicate item is still awaiting a decision.
 - Replacing a source creates a new row with the next version and the same
   document ID. Older versions become `superseded` only after the new version is
   ready, so citations keep resolving during conversion.

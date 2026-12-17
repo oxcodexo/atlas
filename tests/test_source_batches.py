@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import uuid
 from pathlib import Path
 
 import httpx
@@ -13,7 +14,14 @@ from atlas.conversion import ConvertedBlock, ConvertedDocument, ConvertedPage
 from atlas.db import Database
 from atlas.embeddings import EmbeddingService
 from atlas.llamaparse import LlamaParseClient
-from atlas.models import Chunk, ChunkEmbedding, Job, Source, WikiPage
+from atlas.models import (
+    Chunk,
+    ChunkEmbedding,
+    Job,
+    Source,
+    SourceBatchItem,
+    WikiPage,
+)
 from atlas.worker import Worker
 from tests.conftest import FakeUpstream
 from tests.fakes import FakeConverter
@@ -347,6 +355,14 @@ async def test_batch_import_resolves_duplicate_hashes_per_file(
         is True
     )
 
+    # Pending duplicate rows are not failed ingestion rows and cannot be retried.
+    retry_duplicate = await client.post(
+        f"/api/sources/batches/{batch['id']}/items/{duplicate_existing['id']}/retry",
+        headers=headers,
+    )
+    assert retry_duplicate.status_code == 409
+    assert retry_duplicate.json()["error"]["code"] == "source.batch_item_not_retryable"
+
     # Skip leaves the existing source untouched and does not block other rows.
     skipped = await client.post(
         f"/api/sources/batches/{batch['id']}/items/{duplicate_existing['id']}/duplicate",
@@ -365,9 +381,8 @@ async def test_batch_import_resolves_duplicate_hashes_per_file(
     assert skipped_item["retryable"] is False
     assert skipped_item["duplicate"]["decision"] == "skip"
     assert skipped_item["duplicate"]["pending"] is False
-    pending_after_skip = items_by_filename["second.pptx"]
     pending_after_skip = next(
-        item for item in skipped_batch["items"] if item["id"] == pending_after_skip["id"]
+        item for item in skipped_batch["items"] if item["filename"] == "second.pptx"
     )
     assert pending_after_skip["state"] == "duplicate"
     assert pending_after_skip["duplicate"]["pending"] is True
@@ -673,6 +688,187 @@ async def test_batch_duplicate_requires_valid_metadata_before_resolution(
     assert new_version["course"] == "euler"
     assert new_version["kind"] == "td"
     assert new_version["sensitivity"] == "personal"
+
+
+async def test_batch_duplicate_decision_revalidates_stored_metadata(
+    client: httpx.AsyncClient, login, database: Database
+) -> None:
+    headers = await authenticate(client, login)
+    existing = (await upload_source(client, headers)).json()
+    response = await upload_batch(
+        client,
+        headers,
+        [("dup_valid.pdf", fixture_bytes("ada_sample.pdf"))],
+        items=[
+            {
+                "title": "Doublon valide",
+                "course": "euler",
+                "kind": "td",
+                "sensitivity": "course",
+            }
+        ],
+    )
+    assert response.status_code == 201, response.text
+    batch = response.json()
+    item_id = batch["items"][0]["id"]
+
+    for field, value, code in [
+        ("course", "biology", "source.invalid_course"),
+        ("sensitivity", "secret", "source.invalid_sensitivity"),
+        ("kind", "flashcards", "source.invalid_kind"),
+    ]:
+        async with database.session() as session:
+            item = await session.get(SourceBatchItem, uuid.UUID(item_id))
+            assert item is not None
+            item.title = "Doublon valide"
+            item.course = "euler"
+            item.kind = "td"
+            item.sensitivity = "course"
+            setattr(item, field, value)
+            await session.commit()
+
+        rejected = await client.post(
+            f"/api/sources/batches/{batch['id']}/items/{item_id}/duplicate",
+            json={"decision": "add_version"},
+            headers=headers,
+        )
+        assert rejected.status_code == 409, rejected.text
+        assert rejected.json()["error"]["code"] == code
+
+        async with database.session() as session:
+            item = await session.get(SourceBatchItem, uuid.UUID(item_id))
+            assert item is not None
+            assert item.duplicate_decision is None
+            assert item.source_id is None
+
+    # A blank stored title is re-detected from the filename at decision time.
+    async with database.session() as session:
+        item = await session.get(SourceBatchItem, uuid.UUID(item_id))
+        assert item is not None
+        item.title = "  "
+        item.course = "euler"
+        item.kind = "td"
+        item.sensitivity = "personal"
+        await session.commit()
+
+    decided = await client.post(
+        f"/api/sources/batches/{batch['id']}/items/{item_id}/duplicate",
+        json={"decision": "add_version"},
+        headers=headers,
+    )
+    assert decided.status_code == 202, decided.text
+    decided_item = next(item for item in decided.json()["items"] if item["id"] == item_id)
+    new_version = (await client.get(f"/api/sources/{decided_item['source_id']}")).json()
+    assert new_version["document_id"] == existing["document_id"]
+    assert new_version["version"] == 2
+    assert new_version["title"] == "Dup valid"
+    assert new_version["course"] == "euler"
+    assert new_version["kind"] == "td"
+    assert new_version["sensitivity"] == "personal"
+
+
+async def test_batch_duplicate_pending_is_isolated_from_sibling_ingestion_and_retry(
+    client: httpx.AsyncClient,
+    login,
+    settings,
+    database: Database,
+) -> None:
+    headers = await authenticate(client, login)
+    existing = (await upload_source(client, headers)).json()
+    initial_worker = Worker(
+        settings,
+        database,
+        worker_id="batch-isolation-existing",
+        converter=SelectiveConverter(),
+    )
+    assert await run_worker_jobs(initial_worker) == 1
+    assert (await client.get(f"/api/sources/{existing['id']}")).json()["status"] == "ready"
+
+    response = await upload_batch(
+        client,
+        headers,
+        [
+            ("ada_sample.pdf", fixture_bytes("ada_sample.pdf")),
+            ("ada_td.docx", fixture_bytes("ada_td.docx")),
+            ("broken.pptx", fixture_bytes("ada_slides.pptx")),
+        ],
+        items=[
+            {"title": "Doublon"},
+            {"title": "TD OK"},
+            {"title": "Diapo cassée"},
+        ],
+    )
+    assert response.status_code == 201, response.text
+    batch = response.json()
+    by_filename = {item["filename"]: item for item in batch["items"]}
+    duplicate_item = by_filename["ada_sample.pdf"]
+    assert duplicate_item["state"] == "duplicate"
+    assert duplicate_item["duplicate"]["pending"] is True
+
+    converter = SelectiveConverter(failing_suffix=".pptx")
+    worker = Worker(
+        settings,
+        database,
+        worker_id="batch-isolation-worker",
+        converter=converter,
+    )
+    assert await run_worker_jobs(worker) == 2
+
+    after_failure = (await client.get(f"/api/sources/batches/{batch['id']}")).json()
+    after_failure_items = {item["filename"]: item for item in after_failure["items"]}
+    assert after_failure_items["ada_td.docx"]["state"] == "ready"
+    assert after_failure_items["broken.pptx"]["state"] == "failed"
+    assert after_failure_items["broken.pptx"]["retryable"] is True
+    pending = after_failure_items["ada_sample.pdf"]
+    assert pending["state"] == "duplicate"
+    assert pending["duplicate"]["decision"] is None
+    assert pending["duplicate"]["pending"] is True
+    assert pending["duplicate"]["existing_source_id"] == existing["id"]
+    assert after_failure["completed"] is False
+    assert after_failure["ready_count"] == 1
+    assert after_failure["failed_count"] == 1
+
+    retry = await client.post(
+        f"/api/sources/batches/{batch['id']}/items/{after_failure_items['broken.pptx']['id']}/retry",
+        headers=headers,
+    )
+    assert retry.status_code == 202, retry.text
+    retried_items = {item["filename"]: item for item in retry.json()["items"]}
+    assert retried_items["broken.pptx"]["state"] == "queued"
+    assert retried_items["ada_td.docx"]["state"] == "ready"
+    pending_after_retry = retried_items["ada_sample.pdf"]
+    assert pending_after_retry["state"] == "duplicate"
+    assert pending_after_retry["duplicate"]["decision"] is None
+    assert pending_after_retry["duplicate"]["pending"] is True
+
+    converter.failing_suffix = None
+    assert await run_worker_jobs(worker) == 1
+    after_retry = (await client.get(f"/api/sources/batches/{batch['id']}")).json()
+    after_retry_items = {item["filename"]: item for item in after_retry["items"]}
+    assert after_retry_items["broken.pptx"]["state"] == "ready"
+    assert after_retry["ready_count"] == 2
+    assert after_retry["failed_count"] == 0
+    # Unresolved duplicate choices keep the batch open so the completion draft
+    # waits for every file, while sibling ingestion and retries run normally.
+    assert after_retry["completed"] is False
+    assert after_retry_items["ada_sample.pdf"]["state"] == "duplicate"
+    assert after_retry_items["ada_sample.pdf"]["duplicate"]["pending"] is True
+
+    skipped = await client.post(
+        f"/api/sources/batches/{batch['id']}/items/{duplicate_item['id']}/duplicate",
+        json={"decision": "skip"},
+        headers=headers,
+    )
+    assert skipped.status_code == 202, skipped.text
+    completed = skipped.json()
+    assert completed["completed"] is True
+    assert completed["status"] == "completed"
+    assert completed["ready_count"] == 2
+    assert completed["failed_count"] == 0
+    assert completed["draft_prompt"] is not None
+    assert "TD OK" in completed["draft_prompt"]
+    assert "Diapo cassée" in completed["draft_prompt"]
+    assert "Doublon" not in completed["draft_prompt"]
 
 
 async def test_batch_worker_isolates_failure_and_retries_without_restarting_others(

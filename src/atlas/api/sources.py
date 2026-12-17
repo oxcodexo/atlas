@@ -69,6 +69,17 @@ async def _load_source(session: AsyncSession, source_id: uuid.UUID) -> Source:
     return source
 
 
+async def _load_sources_by_ids(
+    session: AsyncSession, source_ids: list[uuid.UUID]
+) -> dict[uuid.UUID, Source]:
+    if not source_ids:
+        return {}
+    return {
+        source.id: source
+        for source in await session.scalars(select(Source).where(Source.id.in_(source_ids)))
+    }
+
+
 async def _load_job(session: AsyncSession, source: Source) -> Job | None:
     if source.ingest_job_id is None:
         return None
@@ -394,16 +405,8 @@ async def _batch_payload(session: AsyncSession, batch: SourceBatch) -> dict[str,
     duplicate_source_ids = [
         item.duplicate_source_id for item in items if item.duplicate_source_id is not None
     ]
-    sources: dict[uuid.UUID, Source] = {}
-    if source_ids:
-        for source in await session.scalars(select(Source).where(Source.id.in_(source_ids))):
-            sources[source.id] = source
-    duplicate_sources: dict[uuid.UUID, Source] = {}
-    if duplicate_source_ids:
-        for source in await session.scalars(
-            select(Source).where(Source.id.in_(duplicate_source_ids))
-        ):
-            duplicate_sources[source.id] = source
+    sources = await _load_sources_by_ids(session, source_ids)
+    duplicate_sources = await _load_sources_by_ids(session, duplicate_source_ids)
     job_ids = [
         source.ingest_job_id for source in sources.values() if source.ingest_job_id is not None
     ]
@@ -796,6 +799,15 @@ def _resolved_duplicate_metadata(item: SourceBatchItem) -> _RowMetadata:
     return metadata
 
 
+def _duplicate_file_unavailable(item_id: uuid.UUID) -> ApiError:
+    return ApiError(
+        "source.duplicate_file_unavailable",
+        "The duplicate file is no longer available for a new version.",
+        status_code=409,
+        details={"item_id": str(item_id)},
+    )
+
+
 @router.post("/batches/{batch_id}/items/{item_id}/duplicate", status_code=202)
 async def decide_source_batch_duplicate(
     batch_id: uuid.UUID,
@@ -851,10 +863,10 @@ async def decide_source_batch_duplicate(
         await db.commit()
         return await _batch_payload(db, batch)
 
-    base = await db.scalar(
+    existing_source = await db.scalar(
         select(Source).where(Source.id == item.duplicate_source_id).with_for_update()
     )
-    if base is None:
+    if existing_source is None:
         raise ApiError(
             "source.duplicate_target_not_found",
             "The existing source for this duplicate was not found.",
@@ -870,25 +882,15 @@ async def decide_source_batch_duplicate(
         or item.sha256 is None
         or item.size_bytes is None
     ):
-        raise ApiError(
-            "source.duplicate_file_unavailable",
-            "The duplicate file is no longer available for a new version.",
-            status_code=409,
-            details={"item_id": str(item.id)},
-        )
+        raise _duplicate_file_unavailable(item.id)
     settings: Settings = request.app.state.settings
     try:
         _storage(request).path_for(item.storage_path)
     except StorageError as exc:
-        raise ApiError(
-            "source.duplicate_file_unavailable",
-            "The duplicate file is no longer available for a new version.",
-            status_code=409,
-            details={"item_id": str(item.id)},
-        ) from exc
+        raise _duplicate_file_unavailable(item.id) from exc
 
     max_version = await db.scalar(
-        select(func.max(Source.version)).where(Source.document_id == base.document_id)
+        select(func.max(Source.version)).where(Source.document_id == existing_source.document_id)
     )
     upload = _ReceivedUpload(
         filename=item.filename,
@@ -899,7 +901,7 @@ async def decide_source_batch_duplicate(
     )
     source = _new_source(
         upload,
-        document_id=base.document_id,
+        document_id=existing_source.document_id,
         course=metadata.course,
         kind=metadata.kind,
         sensitivity=metadata.sensitivity,

@@ -157,17 +157,23 @@ def _duplicate_payload(
 ) -> dict[str, Any] | None:
     if item.duplicate_source_id is None:
         return None
+    existing = (
+        {
+            "existing_source_id": str(duplicate_source.id),
+            "existing_source_title": duplicate_source.title,
+            "existing_source_course": duplicate_source.course,
+            "existing_source_version": duplicate_source.version,
+        }
+        if duplicate_source is not None
+        else {
+            "existing_source_id": str(item.duplicate_source_id),
+            "existing_source_title": None,
+            "existing_source_course": None,
+            "existing_source_version": None,
+        }
+    )
     return {
-        "existing_source_id": str(
-            duplicate_source.id if duplicate_source is not None else item.duplicate_source_id
-        ),
-        "existing_source_title": (duplicate_source.title if duplicate_source is not None else None),
-        "existing_source_course": (
-            duplicate_source.course if duplicate_source is not None else None
-        ),
-        "existing_source_version": (
-            duplicate_source.version if duplicate_source is not None else None
-        ),
+        **existing,
         "decision": item.duplicate_decision,
         "pending": item.duplicate_decision is None,
     }
@@ -285,6 +291,8 @@ def batch_dict(
         if status in ("ready", "superseded", "archived", "skipped"):
             any_done = True
 
+    # Pending duplicate choices keep the batch open so the completion draft waits
+    # for every file, while sibling sources ingest and retry independently.
     completed = in_flight == 0 and pending_duplicates == 0
     if completed:
         status = "completed"

@@ -72,10 +72,12 @@ scheduled retries. A completed batch can offer a `?draft=` deep link into the
 ATLAS Study session without sending a chat message.
 
 **Batch item** — One file row in a source batch: filename, editable title, kind,
-course, and sensitivity, content hash, validation or ingestion error, and an
-optional linked **Source** and ingest job. Its `state` is `queued`,
-`converting`, `ready`, or `failed` (source `processing` maps to `converting`);
-invalid and duplicate rows stay failed on the row without failing the batch.
+course, and sensitivity, content hash, validation or ingestion error, duplicate
+metadata, and an optional linked **Source** and ingest job. Its `state` is
+`queued`, `converting`, `ready`, `failed`, `superseded`, `archived`, `duplicate`,
+or `skipped` (source `processing` maps to `converting`); invalid rows stay
+failed on the row without failing the batch, and content-hash duplicates stay
+`duplicate` until resolved per file as **Skip** or **Add as new version**.
 
 **Pedagogical kind** — The document's role: `slides`, `td`, `exam`, `external`,
 or `notes`. The upload form labels it “Document type.” It is not the file format.
