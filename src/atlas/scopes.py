@@ -8,4 +8,5 @@ COURSE_CODES = ("ada", "euler", "turing", "codd", "shannon", "berners")
 MCP_SCOPES = ("atlas", *COURSE_CODES)
 
 Course = Literal["ada", "euler", "turing", "codd", "shannon", "berners"]
+SOURCE_KINDS: tuple[str, ...] = ("slides", "td", "exam", "external", "notes")
 SourceKind = Literal["slides", "td", "exam", "external", "notes"]

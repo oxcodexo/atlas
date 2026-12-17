@@ -10,10 +10,9 @@ from __future__ import annotations
 import re
 from pathlib import PurePath
 
-SOURCE_KINDS: tuple[str, ...] = ("slides", "td", "exam", "external", "notes")
-SENSITIVITY_VALUES: tuple[str, ...] = ("course", "personal", "restricted")
+from atlas.scopes import SourceKind
 
-_KIND_KEYWORDS: tuple[tuple[str, tuple[str, ...]], ...] = (
+_KIND_KEYWORDS: tuple[tuple[SourceKind, tuple[str, ...]], ...] = (
     (
         "exam",
         (
@@ -92,7 +91,7 @@ def detect_title(filename: str) -> str:
     return title[:300]
 
 
-def detect_kind(filename: str) -> str:
+def detect_kind(filename: str) -> SourceKind:
     """Infer a pedagogical kind from filename hints and extension."""
 
     name = PurePath(filename or "").name.casefold()

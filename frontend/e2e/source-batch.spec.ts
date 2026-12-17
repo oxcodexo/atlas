@@ -1,80 +1,32 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
 
+import type {
+  SourceBatch,
+  SourceBatchError,
+  SourceBatchItem,
+  SourceBatchState,
+  SourceCourse,
+  SourceFormat,
+  SourceKind,
+  SourceSensitivity,
+} from "../src/api";
+
 const password = process.env.ATLAS_E2E_PASSWORD ?? "atlas-e2e-password";
 const batchId = "batch-e2e";
 const timestamp = "2026-12-17T10:00:00Z";
-
-type BatchError = {
-  code: string;
-  message: string;
-  details: Record<string, unknown>;
-};
-
-type BatchItem = {
-  id: string;
-  batch_id: string;
-  position: number;
-  filename: string;
-  title: string;
-  course: string;
-  kind: string;
-  sensitivity: string;
-  media_type: string | null;
-  format: string;
-  sha256: string | null;
-  size_bytes: number | null;
-  status: string;
-  state: string;
-  progress: number;
-  stage: string | null;
-  retryable: boolean;
-  error: BatchError | null;
-  source_id: string | null;
-  source: null;
-  job: {
-    id: string;
-    kind: string;
-    status: string;
-    progress: number;
-    stage: string | null;
-    attempts: number;
-    max_attempts: number;
-    last_error: string | null;
-    created_at: string | null;
-    started_at: string | null;
-    finished_at: string | null;
-  } | null;
-};
-
-type Batch = {
-  id: string;
-  default_course: string;
-  default_sensitivity: string;
-  status: string;
-  completed: boolean;
-  total_count: number;
-  ready_count: number;
-  failed_count: number;
-  in_flight_count: number;
-  ready_source_ids: string[];
-  draft_prompt: string | null;
-  created_at: string;
-  updated_at: string;
-  items: BatchItem[];
-};
 
 function makeItem(
   id: string,
   filename: string,
   title: string,
-  course: string,
-  kind: string,
-  sensitivity: string,
-  format: string,
-  state: "queued" | "converting" | "ready" | "failed",
+  course: SourceCourse,
+  kind: SourceKind,
+  sensitivity: SourceSensitivity,
+  format: SourceFormat,
+  state: Extract<SourceBatchState, "queued" | "converting" | "ready" | "failed">,
   progress: number,
-  error: BatchError | null = null,
-): BatchItem {
+  error: SourceBatchError | null = null,
+): SourceBatchItem {
   const jobStatus =
     state === "ready"
       ? "succeeded"
@@ -137,13 +89,13 @@ function makeItem(
 }
 
 function makeBatch(
-  items: BatchItem[],
+  items: SourceBatchItem[],
   options: {
     completed?: boolean;
     draftPrompt?: string | null;
-    status?: string;
+    status?: SourceBatch["status"];
   } = {},
-): Batch {
+): SourceBatch {
   const completed = options.completed ?? false;
   const readyCount = items.filter((item) => item.state === "ready").length;
   const failedCount = items.filter((item) => item.state === "failed").length;
@@ -160,10 +112,6 @@ function makeBatch(
     ready_count: readyCount,
     failed_count: failedCount,
     in_flight_count: inFlightCount,
-    ready_source_ids: items
-      .filter((item) => item.state === "ready")
-      .map((item) => item.source_id)
-      .filter((value): value is string => value !== null),
     draft_prompt: options.draftPrompt ?? null,
     created_at: timestamp,
     updated_at: timestamp,
@@ -205,7 +153,7 @@ test("batch import detects metadata, applies overrides, tracks per-file progress
     requests.push(request.url());
   });
 
-  const initialItems: BatchItem[] = [
+  const initialItems: SourceBatchItem[] = [
     makeItem(
       "item-1",
       "euler_exam_2026.pdf",
@@ -255,35 +203,63 @@ test("batch import detects metadata, applies overrides, tracks per-file progress
       "queued",
       0,
     ),
+    {
+      ...makeItem(
+        "item-5",
+        "big_scan.pdf",
+        "Big scan",
+        "euler",
+        "slides",
+        "course",
+        "pdf",
+        "failed",
+        0,
+        {
+          code: "source.too_large",
+          message: "The file exceeds the 10 MB limit.",
+          details: { max_bytes: 10 * 1024 * 1024, filename: "big_scan.pdf" },
+        },
+      ),
+      source_id: null,
+      source: null,
+      job: null,
+      retryable: false,
+      sha256: null,
+      size_bytes: null,
+    },
   ];
   const draftPrompt =
     "Help me study the sources I just imported: TD Ada (EULER); Turing notes (EULER); Ada scan (EULER).";
-  const completedItems = initialItems.map((item) => ({
-    ...item,
-    state: "ready",
-    status: "ready",
-    progress: 100,
-    stage: "done",
-    retryable: false,
-    error: null,
-    job: item.job
-      ? {
-          ...item.job,
-          status: "succeeded",
+  const completedItems: SourceBatchItem[] = initialItems.map((item) =>
+    item.id === "item-5"
+      ? item
+      : {
+          ...item,
+          state: "ready",
+          status: "ready",
           progress: 100,
           stage: "done",
-          last_error: null,
-          finished_at: timestamp,
-        }
-      : null,
-  }));
+          retryable: false,
+          error: null,
+          job: item.job
+            ? {
+                ...item.job,
+                status: "succeeded",
+                progress: 100,
+                stage: "done",
+                last_error: null,
+                finished_at: timestamp,
+              }
+            : null,
+        },
+  );
   const completedBatch = makeBatch(completedItems, {
     completed: true,
     status: "completed",
     draftPrompt,
   });
 
-  let batchState: Batch | null = null;
+  let batchState: SourceBatch | null = null;
   let capturedBody = "";
   let retried = false;
   let completionServed = false;
@@ -325,7 +301,7 @@ test("batch import detects metadata, applies overrides, tracks per-file progress
         expect(retryMatch[1]).toBe(batchId);
         expect(retryMatch[2]).toBe("item-3");
         retried = true;
-        const retryItems = initialItems.map((item) =>
+        const retryItems: SourceBatchItem[] = initialItems.map((item) =>
           item.id === "item-3"
             ? makeItem(
                 "item-3",
@@ -376,6 +352,11 @@ test("batch import detects metadata, applies overrides, tracks per-file progress
       mimeType: "image/png",
       buffer: Buffer.from("png bytes"),
     },
+    {
+      name: "big_scan.pdf",
+      mimeType: "application/pdf",
+      buffer: Buffer.from("%PDF-1.4 oversized"),
+    },
   ]);
 
   await expect(page.getByTestId("batch-staged-row-0")).toContainText(
@@ -391,6 +372,8 @@ test("batch import detects metadata, applies overrides, tracks per-file progress
   await expect(page.getByTestId("batch-kind-2")).toHaveValue("notes");
   await expect(page.getByTestId("batch-title-3")).toHaveValue("Ada scan");
   await expect(page.getByTestId("batch-kind-3")).toHaveValue("notes");
+  await expect(page.getByTestId("batch-title-4")).toHaveValue("Big scan");
+  await expect(page.getByTestId("batch-kind-4")).toHaveValue("slides");
   await expect(page.getByTestId("batch-course-0")).toHaveValue("ada");
   await expect(page.getByTestId("batch-sensitivity-0")).toHaveValue("course");
 
@@ -408,10 +391,12 @@ test("batch import detects metadata, applies overrides, tracks per-file progress
   );
   await expect(page.getByTestId("batch-sensitivity-0")).toHaveValue("personal");
   await expect(page.getByTestId("batch-sensitivity-3")).toHaveValue("personal");
+  await expect(page.getByTestId("batch-sensitivity-4")).toHaveValue("personal");
 
   await page.getByTestId("batch-sensitivity-1").selectOption("course");
   await page.getByTestId("batch-sensitivity-2").selectOption("course");
   await page.getByTestId("batch-sensitivity-3").selectOption("course");
+  await page.getByTestId("batch-sensitivity-4").selectOption("course");
   await page.getByTestId("batch-sensitivity-0").selectOption("restricted");
   await expect(page.getByTestId("batch-sensitivity-0")).toHaveValue(
     "restricted",
@@ -427,7 +412,7 @@ test("batch import detects metadata, applies overrides, tracks per-file progress
   await expect(page.getByTestId(`batch-${batchId}`)).toBeVisible();
   expect(capturedBody).toMatch(/name="default_course"\r?\n\r?\neuler/);
   expect(capturedBody).toMatch(/name="default_sensitivity"\r?\n\r?\npersonal/);
-  expect((capturedBody.match(/name="files"/g) ?? []).length).toBe(4);
+  expect((capturedBody.match(/name="files"/g) ?? []).length).toBe(5);
   const itemsMatch = capturedBody.match(
     /name="items"\r?\n\r?\n([\s\S]*?)\r?\n--/,
   );
@@ -447,10 +432,16 @@ test("batch import detects metadata, applies overrides, tracks per-file progress
       sensitivity: "course",
     },
     { title: "Ada scan", course: "euler", kind: "notes", sensitivity: "course" },
+    {
+      title: "Big scan",
+      course: "euler",
+      kind: "slides",
+      sensitivity: "course",
+    },
   ]);
 
   await expect(page.getByTestId("batch-summary-batch-e2e")).toContainText(
-    "1 of 4 ready · 1 failed",
+    "1 of 5 ready · 2 failed",
   );
   await expect(page.getByTestId("batch-item-state-item-1")).toHaveText("Ready");
   await expect(
@@ -471,6 +462,13 @@ test("batch import detects metadata, applies overrides, tracks per-file progress
   await expect(page.getByTestId("batch-item-state-item-4")).toHaveText(
     "Queued",
   );
+  await expect(page.getByTestId("batch-item-state-item-5")).toHaveText(
+    "Failed",
+  );
+  await expect(page.getByTestId("batch-item-error-item-5")).toHaveText(
+    "The file exceeds the 10 MB upload limit.",
+  );
+  await expect(page.getByTestId("batch-item-retry-item-5")).toHaveCount(0);
 
   // Reloading the page recovers the durable batch and its per-file states.
   await page.reload();
@@ -491,7 +489,7 @@ test("batch import detects metadata, applies overrides, tracks per-file progress
   const askAtlas = page.getByTestId(`batch-ask-atlas-${batchId}`);
   await expect(askAtlas).toBeVisible();
   await expect(page.getByTestId("batch-summary-batch-e2e")).toContainText(
-    "4 of 4 ready · 0 failed",
+    "4 of 5 ready · 1 failed",
   );
   await expect(page.getByTestId("batch-status-batch-e2e")).toHaveText(
     "Completed",

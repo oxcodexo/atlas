@@ -87,7 +87,6 @@
   "sources.batchState.converting": "Conversion",
   "sources.batchState.ready": "Prêt",
   "sources.batchState.failed": "Échec",
-  "sources.batchState.processing": "Conversion",
   "sources.batchState.superseded": "Remplacé",
   "sources.batchState.archived": "Archivé",
   "sources.batchStatus.queued": "En attente",

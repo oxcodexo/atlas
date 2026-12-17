@@ -50,7 +50,7 @@ export function translateCode(
   if (!code) {
     return fallback;
   }
-  return renderCode(code, params ?? {}, t) ?? fallback;
+  return renderCode(code, interpolationParams(params ?? {}), t) ?? fallback;
 }
 
 export function translateApiError(

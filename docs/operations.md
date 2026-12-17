@@ -331,6 +331,14 @@ media type, version, and per-page extraction state.
 
 - The same bytes cannot be uploaded twice; the API returns `source.duplicate`
   with the existing source ID.
+- Batch imports create one `source_batches` row and one `source_batch_items` row
+  per file before any worker runs, so progress and errors survive reloads.
+  Empty, unsupported, oversized, invalid-metadata, and duplicate files are
+  recorded as failed rows without failing the batch. Stored files enqueue
+  independent `source.ingest` jobs; a failed item can be retried from its
+  already stored file without restarting successful files. A batch is not
+  complete while any item's ingest job is queued or running, including a
+  scheduled worker retry.
 - Replacing a source creates a new row with the next version and the same
   document ID. Older versions become `superseded` only after the new version is
   ready, so citations keep resolving during conversion.

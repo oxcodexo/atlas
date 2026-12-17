@@ -397,6 +397,16 @@ export interface UploadSourceInput {
   sensitivity: SourceSensitivity;
 }
 
+export type SourceBatchState =
+  | "queued"
+  | "converting"
+  | "ready"
+  | "failed"
+  | "superseded"
+  | "archived";
+
+export type SourceBatchStatus = "queued" | "processing" | "completed";
+
 export interface SourceBatchError {
   code: string;
   message: string;
@@ -417,7 +427,7 @@ export interface SourceBatchItem {
   sha256: string | null;
   size_bytes: number | null;
   status: SourceStatus;
-  state: string;
+  state: SourceBatchState;
   progress: number;
   stage: string | null;
   retryable: boolean;
@@ -431,13 +441,12 @@ export interface SourceBatch {
   id: string;
   default_course: SourceCourse;
   default_sensitivity: SourceSensitivity;
-  status: string;
+  status: SourceBatchStatus;
   completed: boolean;
   total_count: number;
   ready_count: number;
   failed_count: number;
   in_flight_count: number;
-  ready_source_ids: string[];
   draft_prompt: string | null;
   created_at: string | null;
   updated_at: string | null;
@@ -483,10 +492,6 @@ export async function uploadSource(input: UploadSourceInput): Promise<Source> {
 
 export async function listSourceBatches(): Promise<SourceBatchList> {
   return request<SourceBatchList>("/api/sources/batches");
-}
-
-export async function getSourceBatch(batchId: string): Promise<SourceBatch> {
-  return request<SourceBatch>(`/api/sources/batches/${batchId}`);
 }
 
 export async function uploadSourceBatch(

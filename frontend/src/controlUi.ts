@@ -40,13 +40,6 @@ export function studySessionUrl(
   return `${base}?draft=${encodeURIComponent(draft)}`;
 }
 
-export function studySessionDraftUrl(
-  draft: string,
-  origin: BrowserOrigin = window.location,
-): string {
-  return studySessionUrl(origin, draft);
-}
-
 export function isLoopbackOrigin(origin: BrowserOrigin = window.location): boolean {
   return LOOPBACK_HOSTS.has(withoutIpv6Brackets(origin.hostname));
 }

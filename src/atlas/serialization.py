@@ -136,10 +136,18 @@ def source_dict(
     return body
 
 
-def _batch_item_effective_status(item: SourceBatchItem, source: Source | None) -> str:
+def _batch_item_status(source: Source | None) -> str:
     if source is None:
         return "failed"
     return source.status
+
+
+def _batch_item_state(status: str) -> str:
+    return "converting" if status == "processing" else status
+
+
+def _job_in_flight(job: Job | None) -> bool:
+    return job is not None and job.status in ("queued", "running")
 
 
 def _batch_item_error(
@@ -165,21 +173,13 @@ def _batch_item_error(
     return None
 
 
-def _batch_item_state(item: SourceBatchItem, source: Source | None) -> str:
-    if source is None:
-        return "failed"
-    if source.status == "processing":
-        return "converting"
-    return source.status
-
-
 def batch_item_dict(
     item: SourceBatchItem,
     *,
     source: Source | None,
     job: Job | None,
 ) -> dict[str, Any]:
-    status = _batch_item_effective_status(item, source)
+    status = _batch_item_status(source)
     return {
         "id": str(item.id),
         "batch_id": str(item.batch_id),
@@ -194,10 +194,10 @@ def batch_item_dict(
         "sha256": item.sha256,
         "size_bytes": item.size_bytes,
         "status": status,
-        "state": _batch_item_state(item, source),
+        "state": _batch_item_state(status),
         "progress": job.progress if job is not None else 0,
         "stage": job.stage if job is not None else None,
-        "retryable": (item.error_code is None and source is not None and source.status == "failed"),
+        "retryable": (item.error_code is None and status == "failed"),
         "error": _batch_item_error(item, source, job),
         "source_id": str(source.id) if source is not None else None,
         "source": source_dict(source, job=job) if source is not None else None,
@@ -227,26 +227,29 @@ def batch_dict(
     failed_count = 0
     any_running = False
     any_done = False
-    for item, source, job in resolved:
-        status = _batch_item_effective_status(item, source)
+    any_retry_scheduled = False
+    for _item, source, job in resolved:
+        status = _batch_item_status(source)
         if status == "ready":
             ready_count += 1
         if status == "failed":
             failed_count += 1
         active_source = source is not None and source.status in ("queued", "processing")
-        if active_source:
+        if active_source or _job_in_flight(job):
             in_flight += 1
         if source is not None and source.status == "processing":
             any_running = True
         if job is not None and job.status == "running":
             any_running = True
+        if job is not None and job.status == "queued" and job.last_error is not None:
+            any_retry_scheduled = True
         if status in ("ready", "superseded", "archived"):
             any_done = True
 
     completed = in_flight == 0
     if completed:
         status = "completed"
-    elif any_running or any_done:
+    elif any_running or any_done or any_retry_scheduled:
         status = "processing"
     else:
         status = "queued"
@@ -283,7 +286,6 @@ def batch_dict(
         "ready_count": ready_count,
         "failed_count": failed_count,
         "in_flight_count": in_flight,
-        "ready_source_ids": [str(source.id) for source in ready_sources],
         "draft_prompt": draft_prompt,
         "created_at": isoformat(batch.created_at),
         "updated_at": isoformat(updated_at),

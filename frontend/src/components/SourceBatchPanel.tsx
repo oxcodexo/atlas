@@ -9,12 +9,14 @@ import {
   uploadSourceBatch,
   type SourceBatch,
   type SourceBatchItem,
+  type SourceBatchState,
+  type SourceBatchStatus,
   type SourceCourse,
   type SourceKind,
   type SourceSensitivity,
 } from "../api";
 import { SUPPORTED_ACCEPT, detectKind, detectTitle } from "../batchImport";
-import { studySessionDraftUrl } from "../controlUi";
+import { studySessionUrl } from "../controlUi";
 import { translateApiError, translateCode } from "../errors";
 import { formatNumber } from "../format";
 import { hasTranslation } from "../i18n";
@@ -24,6 +26,7 @@ import {
   SENSITIVITIES,
   SENSITIVITY_CLASS,
   courseDescription,
+  formatLabel,
   kindLabel,
   sensitivityLabel,
   stageLabel,
@@ -49,35 +52,27 @@ function stagedKey(file: File): string {
   return `${file.name}:${file.size}:${file.lastModified}:${stagedSequence}`;
 }
 
-function itemStateClass(state: string): string {
+function itemStateClass(state: SourceBatchState): string {
   if (state === "ready") {
     return "ok";
   }
   if (state === "failed") {
     return "down";
   }
-  if (state === "queued" || state === "converting" || state === "processing") {
+  if (state === "queued" || state === "converting") {
     return "pending";
   }
   return "neutral";
 }
 
-function batchStateLabel(t: TFunction, state: string): string {
+function batchStateLabel(t: TFunction, state: SourceBatchState): string {
   const key = `sources.batchState.${state}`;
   return hasTranslation(key) ? t(key) : state;
 }
 
-function batchStatusLabel(t: TFunction, status: string): string {
+function batchStatusLabel(t: TFunction, status: SourceBatchStatus): string {
   const key = `sources.batchStatus.${status}`;
   return hasTranslation(key) ? t(key) : status;
-}
-
-function errorParams(details: Record<string, unknown>): Record<string, unknown> {
-  const params = { ...details };
-  if (typeof params.max_bytes === "number") {
-    params.megabytes = Math.floor(params.max_bytes / (1024 * 1024));
-  }
-  return params;
 }
 
 export function SourceBatchPanel({
@@ -148,7 +143,7 @@ export function SourceBatchPanel({
         key: stagedKey(file),
         file,
         title: detectTitle(file.name),
-        kind: detectKind(file.name) as SourceKind,
+        kind: detectKind(file.name),
         course: defaultCourse,
         sensitivity: defaultSensitivity,
         courseOverridden: false,
@@ -474,7 +469,7 @@ function BatchCard({
 }) {
   const { t, i18n } = useTranslation();
   const draftUrl = batch.draft_prompt
-    ? studySessionDraftUrl(batch.draft_prompt)
+    ? studySessionUrl(window.location, batch.draft_prompt)
     : null;
 
   return (
@@ -539,7 +534,7 @@ function BatchItemRow({
   const errorText = item.error
     ? translateCode(
         item.error.code,
-        errorParams(item.error.details),
+        item.error.details,
         item.error.message,
         t,
       )
@@ -561,6 +556,7 @@ function BatchItemRow({
               {courseDescription(t, item.course)}
             </span>
             <span className="badge neutral">{kindLabel(t, item.kind)}</span>
+            <span className="badge neutral">{formatLabel(t, item.format)}</span>
             <span
               className={`badge ${SENSITIVITY_CLASS[item.sensitivity]}`}
               data-testid={`batch-item-sensitivity-${item.id}`}

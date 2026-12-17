@@ -1,4 +1,6 @@
-const KIND_KEYWORDS: Array<[string, string[]]> = [
+import type { SourceKind } from "./api";
+
+const KIND_KEYWORDS: Array<[SourceKind, string[]]> = [
   [
     "exam",
     [
@@ -101,7 +103,7 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-export function detectKind(filename: string): string {
+export function detectKind(filename: string): SourceKind {
   const name = baseName(filename).toLowerCase();
   const { stem, suffix } = splitExtension(name);
   for (const [kind, keywords] of KIND_KEYWORDS) {

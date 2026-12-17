@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import uuid
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile
@@ -13,12 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from atlas.api.deps import get_current_session, get_db, require_session_csrf
-from atlas.batch_import import (
-    SENSITIVITY_VALUES,
-    SOURCE_KINDS,
-    detect_kind,
-    detect_title,
-)
+from atlas.batch_import import detect_kind, detect_title
 from atlas.config import Settings
 from atlas.errors import ApiError
 from atlas.models import (
@@ -30,8 +26,8 @@ from atlas.models import (
     SourcePage,
     utcnow,
 )
-from atlas.scopes import COURSE_CODES, Course, SourceKind
-from atlas.sensitivity import Sensitivity
+from atlas.scopes import COURSE_CODES, SOURCE_KINDS, Course, SourceKind
+from atlas.sensitivity import SENSITIVITY_VALUES, Sensitivity
 from atlas.serialization import batch_dict, page_dict, source_dict
 from atlas.storage import (
     SUPPORTED_MEDIA_TYPES,
@@ -100,6 +96,55 @@ class _ReceivedUpload:
     sha256: str
     size_bytes: int
     storage_path: str
+
+
+@dataclass(frozen=True)
+class _PendingUpload:
+    filename: str
+    media_type: str
+    sha256: str
+    size_bytes: int
+    temp_path: Path
+
+
+def _stage_upload(
+    file: UploadFile,
+    storage: SourceStorage,
+    settings: Settings,
+    *,
+    filename: str,
+    media_type: str,
+) -> _PendingUpload:
+    temp_path = storage.new_temp_path()
+    try:
+        sha256, size_bytes = storage.write_upload(
+            file.file, temp_path, settings.ingestion_max_upload_bytes
+        )
+    except Exception:
+        storage.discard(temp_path)
+        raise
+    return _PendingUpload(
+        filename=filename,
+        media_type=media_type,
+        sha256=sha256,
+        size_bytes=size_bytes,
+        temp_path=temp_path,
+    )
+
+
+def _commit_upload(storage: SourceStorage, pending: _PendingUpload) -> _ReceivedUpload:
+    try:
+        storage_path = storage.commit(pending.temp_path, pending.sha256, pending.filename)
+    except Exception:
+        storage.discard(pending.temp_path)
+        raise
+    return _ReceivedUpload(
+        filename=pending.filename,
+        media_type=pending.media_type,
+        sha256=pending.sha256,
+        size_bytes=pending.size_bytes,
+        storage_path=storage_path,
+    )
 
 
 @dataclass(frozen=True)
@@ -197,6 +242,7 @@ def _resolve_row_metadata(
                 details={"field": "sensitivity", "value": sensitivity_value},
             )
 
+    kind: str
     kind_value = raw.get("kind")
     if kind_value is None or (isinstance(kind_value, str) and not kind_value.strip()):
         kind = detect_kind(filename)
@@ -273,10 +319,13 @@ async def _receive_batch_upload(
             },
         ) from exc
 
-    temp_path = storage.new_temp_path()
     try:
-        sha256, size = storage.write_upload(
-            file.file, temp_path, settings.ingestion_max_upload_bytes
+        pending = _stage_upload(
+            file,
+            storage,
+            settings,
+            filename=filename,
+            media_type=media_type,
         )
     except EmptyUpload as exc:
         raise _BatchRowError(
@@ -296,36 +345,22 @@ async def _receive_batch_upload(
             },
             media_type=media_type,
         ) from exc
-    except Exception:
-        storage.discard(temp_path)
-        raise
 
-    existing = known_sources.get(sha256)
+    existing = known_sources.get(pending.sha256)
     if existing is None:
-        existing = await _find_by_hash(db, sha256)
+        existing = await _find_by_hash(db, pending.sha256)
     if existing is not None:
-        storage.discard(temp_path)
+        storage.discard(pending.temp_path)
         raise _BatchRowError(
             "source.duplicate",
             "This file has already been imported.",
             details={"existing_source_id": str(existing.id)},
             media_type=media_type,
-            sha256=sha256,
-            size_bytes=size,
+            sha256=pending.sha256,
+            size_bytes=pending.size_bytes,
         )
 
-    try:
-        storage_path = storage.commit(temp_path, sha256, filename)
-    except Exception:
-        storage.discard(temp_path)
-        raise
-    return _ReceivedUpload(
-        filename=filename,
-        media_type=media_type,
-        sha256=sha256,
-        size_bytes=size,
-        storage_path=storage_path,
-    )
+    return _commit_upload(storage, pending)
 
 
 async def _load_batch(session: AsyncSession, batch_id: uuid.UUID) -> SourceBatch:
@@ -383,10 +418,13 @@ async def _receive_upload(
             },
         ) from exc
 
-    temp_path = storage.new_temp_path()
     try:
-        sha256, size = storage.write_upload(
-            file.file, temp_path, settings.ingestion_max_upload_bytes
+        pending = _stage_upload(
+            file,
+            storage,
+            settings,
+            filename=filename,
+            media_type=media_type,
         )
     except EmptyUpload as exc:
         raise ApiError(
@@ -405,27 +443,13 @@ async def _receive_upload(
                 "filename": filename,
             },
         ) from exc
-    except Exception:
-        storage.discard(temp_path)
-        raise
 
-    existing = await _find_by_hash(db, sha256)
+    existing = await _find_by_hash(db, pending.sha256)
     if existing is not None:
-        storage.discard(temp_path)
+        storage.discard(pending.temp_path)
         raise _duplicate(existing)
 
-    try:
-        storage_path = storage.commit(temp_path, sha256, filename)
-    except Exception:
-        storage.discard(temp_path)
-        raise
-    return _ReceivedUpload(
-        filename=filename,
-        media_type=media_type,
-        sha256=sha256,
-        size_bytes=size,
-        storage_path=storage_path,
-    )
+    return _commit_upload(storage, pending)
 
 
 def _new_source(

@@ -363,13 +363,16 @@ async def test_batch_worker_isolates_failure_and_retries_without_restarting_othe
     assert failed_item["retryable"] is True
     assert failed_item["error"]["code"] == "source.ingestion_failed"
     assert "Docling a échoué" in failed_item["error"]["message"]
-    assert after_failure["completed"] is True
-    assert after_failure["status"] == "completed"
+    assert failed_item["job"]["status"] == "queued"
+    assert failed_item["job"]["stage"] == "retry_scheduled"
+    # The worker scheduled another attempt, so the batch is not complete yet and
+    # the browser keeps polling while the failed row remains retryable.
+    assert after_failure["completed"] is False
+    assert after_failure["status"] == "processing"
+    assert after_failure["in_flight_count"] == 1
     assert after_failure["ready_count"] == 2
     assert after_failure["failed_count"] == 1
-    assert "Cours PDF" in after_failure["draft_prompt"]
-    assert "Diapositives" in after_failure["draft_prompt"]
-    assert "TD cassé" not in after_failure["draft_prompt"]
+    assert after_failure["draft_prompt"] is None
 
     successful_ids = {
         items_by_title["Cours PDF"]["source_id"]: items_by_title["Cours PDF"]["job"]["id"],
@@ -433,6 +436,43 @@ async def test_batch_worker_isolates_failure_and_retries_without_restarting_othe
     )
     assert ready_retry.status_code == 409
     assert ready_retry.json()["error"]["code"] == "source.batch_item_not_retryable"
+
+
+async def test_batch_completes_after_terminal_worker_failure(
+    client: httpx.AsyncClient,
+    login,
+    settings,
+    database: Database,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(settings, "ingestion_max_attempts", 1)
+    headers = await authenticate(client, login)
+    response = await upload_batch(
+        client,
+        headers,
+        [("fail_td.docx", fixture_bytes("ada_td.docx"))],
+    )
+    assert response.status_code == 201, response.text
+    batch_id = response.json()["id"]
+
+    worker = Worker(
+        settings,
+        database,
+        worker_id="batch-terminal-failure",
+        converter=SelectiveConverter(failing_suffix=".docx"),
+    )
+    assert await worker.run_once() is True
+
+    failed = (await client.get(f"/api/sources/batches/{batch_id}")).json()
+    assert failed["completed"] is True
+    assert failed["status"] == "completed"
+    assert failed["failed_count"] == 1
+    assert failed["in_flight_count"] == 0
+    assert failed["draft_prompt"] is None
+    item = failed["items"][0]
+    assert item["state"] == "failed"
+    assert item["retryable"] is True
+    assert item["job"]["status"] == "dead"
 
 
 async def test_batch_sensitivity_keeps_personal_and_restricted_local(

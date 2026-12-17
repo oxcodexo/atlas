@@ -26,6 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from atlas.models import AuditLog
 
 Sensitivity = Literal["course", "personal", "restricted"]
+SENSITIVITY_VALUES: tuple[str, ...] = ("course", "personal", "restricted")
 SENSITIVE: tuple[str, ...] = ("personal", "restricted")
 COURSE_SENSITIVITY = "course"
 
