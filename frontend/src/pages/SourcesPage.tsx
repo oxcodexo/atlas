@@ -13,6 +13,7 @@ import {
   type SourceKind,
   type SourceSensitivity,
 } from "../api";
+import { SourceBatchPanel } from "../components/SourceBatchPanel";
 import { TechnicalDetails } from "../components/TechnicalDetails";
 import { translateApiError } from "../errors";
 import { formatBytes, formatNumber } from "../format";
@@ -147,6 +148,8 @@ export function SourcesPage() {
         </div>
       </header>
 
+      <SourceBatchPanel onSourcesChanged={load} />
+
       <article className="panel">
         <h2>{t("sources.uploadTitle")}</h2>
         <form className="source-form" onSubmit={(event) => void handleUpload(event)}>
@@ -198,6 +201,7 @@ export function SourcesPage() {
           <label className="form-span">
             {t("sources.sensitivity")}
             <select
+              data-testid="sources-sensitivity"
               value={sensitivity}
               onChange={(event) => setSensitivity(event.target.value as SourceSensitivity)}
             >

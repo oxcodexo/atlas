@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import uuid
 from dataclasses import dataclass
 from typing import Annotated, Any
@@ -12,12 +13,26 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from atlas.api.deps import get_current_session, get_db, require_session_csrf
+from atlas.batch_import import (
+    SENSITIVITY_VALUES,
+    SOURCE_KINDS,
+    detect_kind,
+    detect_title,
+)
 from atlas.config import Settings
 from atlas.errors import ApiError
-from atlas.models import AuthSession, Job, Source, SourcePage, utcnow
-from atlas.scopes import Course, SourceKind
+from atlas.models import (
+    AuthSession,
+    Job,
+    Source,
+    SourceBatch,
+    SourceBatchItem,
+    SourcePage,
+    utcnow,
+)
+from atlas.scopes import COURSE_CODES, Course, SourceKind
 from atlas.sensitivity import Sensitivity
-from atlas.serialization import page_dict, source_dict
+from atlas.serialization import batch_dict, page_dict, source_dict
 from atlas.storage import (
     SUPPORTED_MEDIA_TYPES,
     EmptyUpload,
@@ -85,6 +100,267 @@ class _ReceivedUpload:
     sha256: str
     size_bytes: int
     storage_path: str
+
+
+@dataclass(frozen=True)
+class _RowMetadata:
+    title: str
+    course: str
+    kind: str
+    sensitivity: str
+
+
+class _BatchRowError(Exception):
+    def __init__(
+        self,
+        code: str,
+        message: str,
+        *,
+        details: dict[str, Any] | None = None,
+        media_type: str | None = None,
+        sha256: str | None = None,
+        size_bytes: int | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+        self.details = details or {}
+        self.media_type = media_type
+        self.sha256 = sha256
+        self.size_bytes = size_bytes
+
+
+def _parse_batch_items(raw: str | None) -> list[dict[str, Any]]:
+    if raw is None or not raw.strip():
+        return []
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise ApiError(
+            "source.invalid_metadata",
+            "The batch metadata must be valid JSON.",
+            status_code=400,
+            details={"field": "items"},
+        ) from exc
+    if not isinstance(parsed, list):
+        raise ApiError(
+            "source.invalid_metadata",
+            "The batch metadata must be a JSON array.",
+            status_code=400,
+            details={"field": "items"},
+        )
+    for index, entry in enumerate(parsed):
+        if not isinstance(entry, dict):
+            raise ApiError(
+                "source.invalid_metadata",
+                "Each batch metadata entry must be a JSON object.",
+                status_code=400,
+                details={"field": "items", "index": index},
+            )
+    return parsed
+
+
+def _resolve_row_metadata(
+    raw: dict[str, Any],
+    *,
+    default_course: str,
+    default_sensitivity: str,
+    filename: str,
+) -> tuple[_RowMetadata, _BatchRowError | None]:
+    title_value = raw.get("title")
+    title = title_value.strip() if isinstance(title_value, str) else ""
+    if not title:
+        title = detect_title(filename)
+    title = title[:300]
+
+    error: _BatchRowError | None = None
+    course_value = raw.get("course", default_course)
+    if isinstance(course_value, str) and course_value in COURSE_CODES:
+        course = course_value
+    else:
+        course = default_course
+        error = _BatchRowError(
+            "source.invalid_course",
+            "Unsupported course override for this file.",
+            details={"field": "course", "value": course_value},
+        )
+
+    sensitivity_value = raw.get("sensitivity", default_sensitivity)
+    if isinstance(sensitivity_value, str) and sensitivity_value in SENSITIVITY_VALUES:
+        sensitivity = sensitivity_value
+    else:
+        sensitivity = default_sensitivity
+        if error is None:
+            error = _BatchRowError(
+                "source.invalid_sensitivity",
+                "Unsupported sensitivity override for this file.",
+                details={"field": "sensitivity", "value": sensitivity_value},
+            )
+
+    kind_value = raw.get("kind")
+    if kind_value is None or (isinstance(kind_value, str) and not kind_value.strip()):
+        kind = detect_kind(filename)
+    elif isinstance(kind_value, str) and kind_value in SOURCE_KINDS:
+        kind = kind_value
+    else:
+        kind = detect_kind(filename)
+        if error is None:
+            error = _BatchRowError(
+                "source.invalid_kind",
+                "Unsupported document type override for this file.",
+                details={"field": "kind", "value": kind_value},
+            )
+
+    return (
+        _RowMetadata(
+            title=title,
+            course=course,
+            kind=kind,
+            sensitivity=sensitivity,
+        ),
+        error,
+    )
+
+
+def _batch_item(
+    batch_id: uuid.UUID,
+    position: int,
+    filename: str,
+    metadata: _RowMetadata,
+    *,
+    media_type: str | None = None,
+    sha256: str | None = None,
+    size_bytes: int | None = None,
+    source_id: uuid.UUID | None = None,
+    error: _BatchRowError | None = None,
+) -> SourceBatchItem:
+    return SourceBatchItem(
+        id=uuid.uuid4(),
+        batch_id=batch_id,
+        position=position,
+        filename=filename,
+        title=metadata.title,
+        course=metadata.course,
+        kind=metadata.kind,
+        sensitivity=metadata.sensitivity,
+        media_type=media_type,
+        sha256=sha256,
+        size_bytes=size_bytes,
+        source_id=source_id,
+        error_code=error.code if error is not None else None,
+        error_message=error.message if error is not None else None,
+        error_details=error.details if error is not None else {},
+    )
+
+
+async def _receive_batch_upload(
+    file: UploadFile,
+    db: AsyncSession,
+    storage: SourceStorage,
+    settings: Settings,
+    known_sources: dict[str, Source],
+) -> _ReceivedUpload:
+    filename = safe_filename(file.filename)
+    try:
+        media_type = media_type_for(filename)
+    except UnsupportedFileType as exc:
+        raise _BatchRowError(
+            "source.unsupported_type",
+            str(exc),
+            details={
+                "filename": filename,
+                "supported_extensions": sorted(SUPPORTED_MEDIA_TYPES),
+            },
+        ) from exc
+
+    temp_path = storage.new_temp_path()
+    try:
+        sha256, size = storage.write_upload(
+            file.file, temp_path, settings.ingestion_max_upload_bytes
+        )
+    except EmptyUpload as exc:
+        raise _BatchRowError(
+            "source.empty",
+            str(exc),
+            details={"filename": filename},
+            media_type=media_type,
+            size_bytes=0,
+        ) from exc
+    except UploadTooLarge as exc:
+        raise _BatchRowError(
+            "source.too_large",
+            str(exc),
+            details={
+                "max_bytes": settings.ingestion_max_upload_bytes,
+                "filename": filename,
+            },
+            media_type=media_type,
+        ) from exc
+    except Exception:
+        storage.discard(temp_path)
+        raise
+
+    existing = known_sources.get(sha256)
+    if existing is None:
+        existing = await _find_by_hash(db, sha256)
+    if existing is not None:
+        storage.discard(temp_path)
+        raise _BatchRowError(
+            "source.duplicate",
+            "This file has already been imported.",
+            details={"existing_source_id": str(existing.id)},
+            media_type=media_type,
+            sha256=sha256,
+            size_bytes=size,
+        )
+
+    try:
+        storage_path = storage.commit(temp_path, sha256, filename)
+    except Exception:
+        storage.discard(temp_path)
+        raise
+    return _ReceivedUpload(
+        filename=filename,
+        media_type=media_type,
+        sha256=sha256,
+        size_bytes=size,
+        storage_path=storage_path,
+    )
+
+
+async def _load_batch(session: AsyncSession, batch_id: uuid.UUID) -> SourceBatch:
+    batch = await session.get(SourceBatch, batch_id)
+    if batch is None:
+        raise ApiError(
+            "source.batch_not_found",
+            "The requested import batch was not found.",
+            status_code=404,
+            details={"batch_id": str(batch_id)},
+        )
+    return batch
+
+
+async def _batch_payload(session: AsyncSession, batch: SourceBatch) -> dict[str, Any]:
+    items = list(
+        await session.scalars(
+            select(SourceBatchItem)
+            .where(SourceBatchItem.batch_id == batch.id)
+            .order_by(SourceBatchItem.position)
+        )
+    )
+    source_ids = [item.source_id for item in items if item.source_id is not None]
+    sources: dict[uuid.UUID, Source] = {}
+    if source_ids:
+        for source in await session.scalars(select(Source).where(Source.id.in_(source_ids))):
+            sources[source.id] = source
+    job_ids = [
+        source.ingest_job_id for source in sources.values() if source.ingest_job_id is not None
+    ]
+    jobs: dict[uuid.UUID, Job] = {}
+    if job_ids:
+        for job in await session.scalars(select(Job).where(Job.id.in_(job_ids))):
+            jobs[job.id] = job
+    return batch_dict(batch, items=items, sources=sources, jobs=jobs)
 
 
 async def _receive_upload(
@@ -258,6 +534,180 @@ async def list_sources(
             for source in sources
         ]
     }
+
+
+@router.post("/batches", status_code=201)
+async def create_source_batch(
+    request: Request,
+    files: Annotated[list[UploadFile], File()],
+    default_course: Annotated[Course, Form()],
+    default_sensitivity: Annotated[Sensitivity, Form()],
+    session: Annotated[AuthSession, Depends(require_session_csrf)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    items: Annotated[str | None, Form()] = None,
+) -> dict[str, Any]:
+    settings: Settings = request.app.state.settings
+    storage = _storage(request)
+    parsed_items = _parse_batch_items(items)
+
+    batch = SourceBatch(
+        id=uuid.uuid4(),
+        default_course=default_course,
+        default_sensitivity=default_sensitivity,
+    )
+    batch_items: list[SourceBatchItem] = []
+    sources: list[Source] = []
+    jobs: list[Job] = []
+    known_sources: dict[str, Source] = {}
+
+    for position, file in enumerate(files, start=1):
+        filename = safe_filename(file.filename)
+        raw = parsed_items[position - 1] if position - 1 < len(parsed_items) else {}
+        metadata, metadata_error = _resolve_row_metadata(
+            raw,
+            default_course=default_course,
+            default_sensitivity=default_sensitivity,
+            filename=filename,
+        )
+        if metadata_error is not None:
+            try:
+                media_type: str | None = media_type_for(filename)
+            except UnsupportedFileType:
+                media_type = None
+            batch_items.append(
+                _batch_item(
+                    batch.id,
+                    position,
+                    filename,
+                    metadata,
+                    media_type=media_type,
+                    error=metadata_error,
+                )
+            )
+            continue
+
+        try:
+            upload = await _receive_batch_upload(file, db, storage, settings, known_sources)
+        except _BatchRowError as exc:
+            batch_items.append(
+                _batch_item(
+                    batch.id,
+                    position,
+                    filename,
+                    metadata,
+                    media_type=exc.media_type,
+                    sha256=exc.sha256,
+                    size_bytes=exc.size_bytes,
+                    error=exc,
+                )
+            )
+            continue
+
+        source = _new_source(
+            upload,
+            document_id=uuid.uuid4(),
+            course=metadata.course,
+            kind=metadata.kind,
+            sensitivity=metadata.sensitivity,
+            title=metadata.title,
+            version=1,
+        )
+        job = _queue_ingestion(source, settings)
+        sources.append(source)
+        jobs.append(job)
+        known_sources[upload.sha256] = source
+        batch_items.append(
+            _batch_item(
+                batch.id,
+                position,
+                filename,
+                metadata,
+                media_type=upload.media_type,
+                sha256=upload.sha256,
+                size_bytes=upload.size_bytes,
+                source_id=source.id,
+            )
+        )
+
+    db.add_all([batch, *batch_items, *sources, *jobs])
+    await db.commit()
+    return await _batch_payload(db, batch)
+
+
+@router.get("/batches")
+async def list_source_batches(
+    db: Annotated[AsyncSession, Depends(get_db)],
+    session: Annotated[AuthSession, Depends(get_current_session)],
+    limit: int = Query(default=20, ge=1, le=100),
+) -> dict[str, Any]:
+    batches = list(
+        await db.scalars(select(SourceBatch).order_by(SourceBatch.created_at.desc()).limit(limit))
+    )
+    return {"items": [await _batch_payload(db, batch) for batch in batches]}
+
+
+@router.get("/batches/{batch_id}")
+async def get_source_batch(
+    batch_id: uuid.UUID,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    session: Annotated[AuthSession, Depends(get_current_session)],
+) -> dict[str, Any]:
+    batch = await _load_batch(db, batch_id)
+    return await _batch_payload(db, batch)
+
+
+@router.post("/batches/{batch_id}/items/{item_id}/retry", status_code=202)
+async def retry_source_batch_item(
+    batch_id: uuid.UUID,
+    item_id: uuid.UUID,
+    request: Request,
+    session: Annotated[AuthSession, Depends(require_session_csrf)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> dict[str, Any]:
+    batch = await _load_batch(db, batch_id)
+    item = await db.get(SourceBatchItem, item_id)
+    if item is None or item.batch_id != batch.id:
+        raise ApiError(
+            "source.batch_item_not_found",
+            "The requested import batch file was not found.",
+            status_code=404,
+            details={"batch_id": str(batch_id), "item_id": str(item_id)},
+        )
+    if item.source_id is None:
+        raise ApiError(
+            "source.batch_item_not_retryable",
+            "This file was not stored and cannot be retried.",
+            status_code=409,
+            details={"item_id": str(item.id), "reason": item.error_code},
+        )
+    source = await _load_source(db, item.source_id)
+    if source.status != "failed":
+        raise ApiError(
+            "source.batch_item_not_retryable",
+            "Only failed files can be retried.",
+            status_code=409,
+            details={
+                "item_id": str(item.id),
+                "source_id": str(source.id),
+                "status": source.status,
+            },
+        )
+
+    settings: Settings = request.app.state.settings
+    if source.ingest_job_id is not None:
+        await db.execute(
+            update(Job)
+            .where(
+                Job.id == source.ingest_job_id,
+                Job.status.in_(("queued", "running")),
+            )
+            .values(status="cancelled", finished_at=utcnow())
+        )
+    job = _queue_ingestion(source, settings)
+    db.add(job)
+    await db.commit()
+    await db.refresh(source)
+    return await _batch_payload(db, batch)
 
 
 @router.get("/{source_id}")

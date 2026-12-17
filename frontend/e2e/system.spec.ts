@@ -59,6 +59,14 @@ test("Open ATLAS follows loopback and Tailscale-style browser origins", () => {
       hostname: "atlas-node.tailnet.ts.net",
     }),
   ).toBe("https://atlas-node.tailnet.ts.net:8443/chat/atlas");
+  expect(
+    studySessionUrl(
+      { protocol: "https:", hostname: "atlas-node.tailnet.ts.net" },
+      "Help me study: ADA & more",
+    ),
+  ).toBe(
+    "https://atlas-node.tailnet.ts.net:8443/chat/atlas?draft=Help%20me%20study%3A%20ADA%20%26%20more",
+  );
 });
 
 test("Tailscale-style HTTPS origin renders the pinned Control UI port", async ({

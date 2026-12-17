@@ -176,6 +176,65 @@ class Source(Base):
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
+class SourceBatch(Base):
+    """One durable multi-file source import batch."""
+
+    __tablename__ = "source_batches"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    default_course: Mapped[str] = mapped_column(String(16))
+    default_sensitivity: Mapped[str] = mapped_column(String(16))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow, server_default=func.now()
+    )
+
+
+class SourceBatchItem(Base):
+    """One file row in a source import batch.
+
+    Validation and duplicate failures are recorded on the row without creating
+    a ``Source``. Valid files link to the durable source and its ingest job.
+    """
+
+    __tablename__ = "source_batch_items"
+    __table_args__ = (
+        UniqueConstraint(
+            "batch_id",
+            "position",
+            name="uq_source_batch_items_batch_position",
+        ),
+        Index("ix_source_batch_items_batch_id", "batch_id"),
+        Index("ix_source_batch_items_source_id", "source_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    batch_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("source_batches.id", ondelete="CASCADE"))
+    position: Mapped[int] = mapped_column(Integer)
+    filename: Mapped[str] = mapped_column(String(255))
+    title: Mapped[str] = mapped_column(String(300))
+    course: Mapped[str] = mapped_column(String(16))
+    kind: Mapped[str] = mapped_column(String(16))
+    sensitivity: Mapped[str] = mapped_column(String(16))
+    media_type: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    size_bytes: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    source_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("sources.id", ondelete="SET NULL"), nullable=True
+    )
+    error_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    error_details: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow, server_default=func.now()
+    )
+
+
 class SourcePage(Base):
     __tablename__ = "source_pages"
     __table_args__ = (

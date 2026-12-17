@@ -397,6 +397,71 @@ export interface UploadSourceInput {
   sensitivity: SourceSensitivity;
 }
 
+export interface SourceBatchError {
+  code: string;
+  message: string;
+  details: Record<string, unknown>;
+}
+
+export interface SourceBatchItem {
+  id: string;
+  batch_id: string;
+  position: number;
+  filename: string;
+  title: string;
+  course: SourceCourse;
+  kind: SourceKind;
+  sensitivity: SourceSensitivity;
+  media_type: string | null;
+  format: SourceFormat;
+  sha256: string | null;
+  size_bytes: number | null;
+  status: SourceStatus;
+  state: string;
+  progress: number;
+  stage: string | null;
+  retryable: boolean;
+  error: SourceBatchError | null;
+  source_id: string | null;
+  source: Source | null;
+  job: SourceJob | null;
+}
+
+export interface SourceBatch {
+  id: string;
+  default_course: SourceCourse;
+  default_sensitivity: SourceSensitivity;
+  status: string;
+  completed: boolean;
+  total_count: number;
+  ready_count: number;
+  failed_count: number;
+  in_flight_count: number;
+  ready_source_ids: string[];
+  draft_prompt: string | null;
+  created_at: string | null;
+  updated_at: string | null;
+  items: SourceBatchItem[];
+}
+
+export interface SourceBatchList {
+  items: SourceBatch[];
+}
+
+export interface UploadSourceBatchItemInput {
+  title: string;
+  course: SourceCourse;
+  kind: SourceKind;
+  sensitivity: SourceSensitivity;
+}
+
+export interface UploadSourceBatchInput {
+  files: File[];
+  defaultCourse: SourceCourse;
+  defaultSensitivity: SourceSensitivity;
+  items: UploadSourceBatchItemInput[];
+}
+
 export async function listSources(includeArchived = false): Promise<SourceList> {
   const query = includeArchived ? "?include_archived=true" : "";
   return request<SourceList>(`/api/sources${query}`);
@@ -414,6 +479,40 @@ export async function uploadSource(input: UploadSourceInput): Promise<Source> {
   body.set("kind", input.kind);
   body.set("sensitivity", input.sensitivity);
   return request<Source>("/api/sources", { method: "POST", body });
+}
+
+export async function listSourceBatches(): Promise<SourceBatchList> {
+  return request<SourceBatchList>("/api/sources/batches");
+}
+
+export async function getSourceBatch(batchId: string): Promise<SourceBatch> {
+  return request<SourceBatch>(`/api/sources/batches/${batchId}`);
+}
+
+export async function uploadSourceBatch(
+  input: UploadSourceBatchInput,
+): Promise<SourceBatch> {
+  const body = new FormData();
+  body.set("default_course", input.defaultCourse);
+  body.set("default_sensitivity", input.defaultSensitivity);
+  body.set("items", JSON.stringify(input.items));
+  for (const file of input.files) {
+    body.append("files", file);
+  }
+  return request<SourceBatch>("/api/sources/batches", {
+    method: "POST",
+    body,
+  });
+}
+
+export async function retrySourceBatchItem(
+  batchId: string,
+  itemId: string,
+): Promise<SourceBatch> {
+  return request<SourceBatch>(
+    `/api/sources/batches/${batchId}/items/${itemId}/retry`,
+    { method: "POST" },
+  );
 }
 
 export async function uploadSourceVersion(

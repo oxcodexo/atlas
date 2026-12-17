@@ -92,7 +92,7 @@ test("sensitivity badges and the cloud-chat warning are visible to the owner", a
     page.getByTestId(`source-sensitivity-${restrictedSource.id}`),
   ).toHaveText("Restricted");
 
-  await page.getByLabel("Sensitivity").selectOption("personal");
+  await page.getByTestId("sources-sensitivity").selectOption("personal");
   await expect(page.getByTestId("sources-sensitivity-warning")).toContainText(
     "never sent to 9Router",
   );

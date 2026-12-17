@@ -29,8 +29,22 @@ function controlUiOrigin(origin: BrowserOrigin): string {
   return `${protocol}//${hostnameForUrl(origin.hostname)}:${port}`;
 }
 
-export function studySessionUrl(origin: BrowserOrigin = window.location): string {
-  return `${controlUiOrigin(origin)}/chat/atlas`;
+export function studySessionUrl(
+  origin: BrowserOrigin = window.location,
+  draft?: string | null,
+): string {
+  const base = `${controlUiOrigin(origin)}/chat/atlas`;
+  if (!draft) {
+    return base;
+  }
+  return `${base}?draft=${encodeURIComponent(draft)}`;
+}
+
+export function studySessionDraftUrl(
+  draft: string,
+  origin: BrowserOrigin = window.location,
+): string {
+  return studySessionUrl(origin, draft);
 }
 
 export function isLoopbackOrigin(origin: BrowserOrigin = window.location): boolean {
