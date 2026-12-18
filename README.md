@@ -622,11 +622,13 @@ tests/              API/auth/worker/ingestion/wiki tests against real PostgreSQL
 compose.yaml        loopback-only local stack
 ```
 
-## Out of scope for this ticket
+## Scope boundaries
 
-The chat-first mastery widget lives in ATLAS chat; the existing study-app
-progress routes remain for now. The schema and service boundaries here are
-deliberately small so later chat-first work can land without reshaping auth, the
-worker, the source pipeline, the wiki write path, or the MCP read surface.
-Optional remote access is provided by `scripts/tailscale-serve.sh`; it does not
-change the loopback-only defaults.
+The study app keeps exactly four destinations: **Sources**, **Wiki**, **System**,
+and **Settings**. Dashboard, Quizzes, Progress, and Search pages are removed;
+legacy URLs show a moved-to-ATLAS-chat notice or redirect to the surviving
+destination, while quiz and progress API endpoints stay available to ATLAS chat.
+The schema and service boundaries remain deliberately small so later work can
+land without reshaping auth, the worker, the source pipeline, the wiki write
+path, or the MCP read surface. Optional remote access is provided by
+`scripts/tailscale-serve.sh`; it does not change the loopback-only defaults.

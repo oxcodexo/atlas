@@ -1,16 +1,10 @@
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 
-import type { QuizItem, WikiResolvedEvidence } from "../api";
+import type { WikiResolvedEvidence } from "../api";
 import { translateCode } from "../errors";
-import {
-  QUIZ_DIFFICULTY_CLASS,
-  QUIZ_ITEM_STATUS_CLASS,
-  quizDifficultyLabel,
-  quizItemStatusLabel,
-} from "../quizzes";
 
-export function QuizCitationList({
+export function ReviewCitationList({
   citations,
 }: {
   citations: WikiResolvedEvidence[];
@@ -18,7 +12,7 @@ export function QuizCitationList({
   const { t } = useTranslation();
 
   if (citations.length === 0) {
-    return <p className="muted">{t("quizzes.detail.noCitations")}</p>;
+    return <p className="muted">{t("review.citations.none")}</p>;
   }
   return (
     <ul className="wiki-evidence">
@@ -30,11 +24,11 @@ export function QuizCitationList({
             </span>
             {citation.citation_anchor ? (
               <Link to={citation.citation_anchor}>
-                {t("quizzes.detail.openCitation")}
+                {t("review.citations.open")}
               </Link>
             ) : (
               <span className="badge down">
-                {t("quizzes.detail.brokenCitation")}
+                {t("review.citations.broken")}
               </span>
             )}
             {citation.source ? (
@@ -56,23 +50,5 @@ export function QuizCitationList({
         </li>
       ))}
     </ul>
-  );
-}
-
-export function QuizItemBadges({ item }: { item: QuizItem }) {
-  const { t } = useTranslation();
-
-  return (
-    <div className="badges">
-      <span className={`badge ${QUIZ_DIFFICULTY_CLASS[item.difficulty]}`}>
-        {quizDifficultyLabel(t, item.difficulty)}
-      </span>
-      <span className={`badge ${QUIZ_ITEM_STATUS_CLASS[item.status]}`}>
-        {quizItemStatusLabel(t, item.status)}
-      </span>
-      {item.ai_generated ? (
-        <span className="badge pending">{t("quizzes.badge.ai")}</span>
-      ) : null}
-    </div>
   );
 }

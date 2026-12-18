@@ -30,11 +30,17 @@ test("login lands on Wiki and the shell links to the stable loopback session", a
   await useEnglish(page);
 
   const navigation = page.getByRole("navigation");
-  for (const name of ["Sources", "Wiki", "Quizzes", "Progress", "System", "Settings"]) {
-    await expect(navigation.getByRole("link", { name, exact: true })).toBeVisible();
+  await expect(navigation.getByRole("link")).toHaveText([
+    "Sources",
+    "Wiki",
+    "System",
+    "Settings",
+  ]);
+  for (const name of ["Dashboard", "Review", "Quizzes", "Progress", "Search"]) {
+    await expect(
+      navigation.getByRole("link", { name, exact: true }),
+    ).toHaveCount(0);
   }
-  await expect(navigation.getByRole("link", { name: "Dashboard" })).toHaveCount(0);
-  await expect(navigation.getByRole("link", { name: "Review" })).toHaveCount(0);
 
   const openAtlas = page.getByTestId("open-atlas");
   await expect(openAtlas).toBeVisible();
@@ -174,9 +180,7 @@ test("System merges operations, links Approvals, and shows the server pending co
   ).toBeVisible();
 });
 
-test("old review redirects and the old dashboard URL points to ATLAS chat", async ({
-  page,
-}) => {
+test("legacy routes redirect or point to ATLAS chat", async ({ page }) => {
   await signIn(page);
   await useEnglish(page);
 
@@ -186,15 +190,24 @@ test("old review redirects and the old dashboard URL points to ATLAS chat", asyn
     page.getByRole("heading", { name: "Approvals", exact: true }),
   ).toBeVisible();
 
-  await page.goto("/");
-  await expect(page.getByTestId("chat-moved-notice")).toContainText(
-    "This lives in ATLAS chat",
-  );
-  await expect(
-    page.getByRole("heading", { name: "Dashboard", exact: true }),
-  ).toBeVisible();
-  await expect(page.getByTestId("chat-moved-open-atlas")).toHaveAttribute(
-    "href",
-    "http://127.0.0.1:18789/chat/atlas",
-  );
+  for (const legacy of [
+    { path: "/", heading: "Dashboard" },
+    { path: "/quizzes", heading: "Quizzes" },
+    { path: "/quizzes/quiz-e2e-1", heading: "Quizzes" },
+    { path: "/progress", heading: "Progress" },
+    { path: "/progress/concepts/ada.concept.recursion", heading: "Progress" },
+  ]) {
+    await page.goto(legacy.path);
+    await expect(page).toHaveURL(`http://127.0.0.1:8010${legacy.path}`);
+    await expect(page.getByTestId("chat-moved-notice")).toContainText(
+      "This lives in ATLAS chat",
+    );
+    await expect(
+      page.getByRole("heading", { name: legacy.heading, exact: true }),
+    ).toBeVisible();
+    await expect(page.getByTestId("chat-moved-open-atlas")).toHaveAttribute(
+      "href",
+      "http://127.0.0.1:18789/chat/atlas",
+    );
+  }
 });

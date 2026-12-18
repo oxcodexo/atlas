@@ -2,8 +2,8 @@ import { useTranslation } from "react-i18next";
 
 import type { ReviewStatus, ShortAnswerReviewProposal } from "../api";
 import { formatNumber } from "../format";
-import { QuizCitationList } from "./QuizCitations";
-import { QuizRubricFeedback } from "./QuizRubricFeedback";
+import { ReviewCitationList } from "./ReviewCitations";
+import { ReviewRubricFeedback } from "./ReviewRubricFeedback";
 
 export function ShortAnswerReview({
   proposal,
@@ -31,7 +31,7 @@ export function ShortAnswerReview({
       {data.prompt ? (
         <div className="review-short-answer-block">
           <span className="muted">{t("review.shortAnswer.prompt")}</span>
-          <p className="quiz-prompt">{data.prompt}</p>
+          <p className="review-prompt">{data.prompt}</p>
         </div>
       ) : null}
 
@@ -88,14 +88,14 @@ export function ShortAnswerReview({
       {criteria.length > 0 ? (
         <div className="review-short-answer-block">
           <h4>{t("review.shortAnswer.criteria")}</h4>
-          <QuizRubricFeedback criteria={criteria} />
+          <ReviewRubricFeedback criteria={criteria} />
         </div>
       ) : null}
 
       {citations.length > 0 ? (
         <div className="review-short-answer-block">
           <h4>{t("review.shortAnswer.citations")}</h4>
-          <QuizCitationList citations={citations} />
+          <ReviewCitationList citations={citations} />
         </div>
       ) : null}
     </section>

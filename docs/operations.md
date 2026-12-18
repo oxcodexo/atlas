@@ -1118,10 +1118,12 @@ non-loopback address.
 
 ## Out of scope for this slice
 
-The chat-first mastery widget lives in ATLAS chat; standalone study-app progress
-pages remain until the chat-first rollout removes them. The health page, model
-doctor, source storage, ingestion pipeline, full-text and hybrid source and wiki
-search, wiki notes and Git history, review queue, quiz generation, code sandbox,
-quiz runner and grading UI, scoped MCP read and write surface, worker heartbeat,
-encrypted backups, restore rehearsals, audit, usage accounting, and the optional
-Tailscale Serve deployment are the operational hooks those features extend.
+The study app is the library and operations surface only: **Sources**, **Wiki**,
+**System**, and **Settings**. The chat-first mastery widget and quiz loop live in
+ATLAS chat; removed study-app Dashboard, Quizzes, Progress, and Search URLs show
+a moved-to-chat notice or redirect to the surviving destination. The health page,
+model doctor, source storage, ingestion pipeline, full-text and hybrid source and
+wiki search, wiki notes and Git history, Approvals queue, quiz generation, code
+sandbox, scoped MCP read and write surface, worker heartbeat, encrypted backups,
+restore rehearsals, audit, usage accounting, and the optional Tailscale Serve
+deployment are the operational hooks those features extend.

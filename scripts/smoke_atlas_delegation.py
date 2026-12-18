@@ -637,8 +637,8 @@ def mastery_detail_problem(
 def progress_archive_surface_problem(root: Path = ROOT) -> str | None:
     """Check that no standalone progress archive surface was added.
 
-    The legacy study-app `/progress` routes from before the chat-first rollout
-    remain until ticket 10; this probe rejects a replacement archive surface.
+    The legacy study-app `/progress` URLs only show the moved-to-chat notice;
+    this probe rejects a replacement archive surface.
     """
 
     frontend = root / "frontend" / "src"

@@ -7,10 +7,6 @@ import { AppLayout } from "./pages/AppLayout";
 import { ApprovalsPage } from "./pages/ApprovalsPage";
 import { LoginPage } from "./pages/LoginPage";
 import { MovedToChatPage } from "./pages/MovedToChatPage";
-import { ProgressConceptPage } from "./pages/ProgressConceptPage";
-import { ProgressPage } from "./pages/ProgressPage";
-import { QuizDetailPage } from "./pages/QuizDetailPage";
-import { QuizIndexPage } from "./pages/QuizIndexPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { SourcesPage } from "./pages/SourcesPage";
 import { SourceViewerPage } from "./pages/SourceViewerPage";
@@ -74,12 +70,23 @@ export function App() {
         <Route path="/search" element={<LegacySearchRedirect />} />
         <Route path="/wiki" element={<WikiIndexPage />} />
         <Route path="/wiki/:pageId" element={<WikiPageView />} />
-        <Route path="/quizzes" element={<QuizIndexPage />} />
-        <Route path="/quizzes/:quizId" element={<QuizDetailPage />} />
-        <Route path="/progress" element={<ProgressPage />} />
         <Route
-          path="/progress/concepts/:conceptId"
-          element={<ProgressConceptPage />}
+          path="/quizzes/*"
+          element={
+            <MovedToChatPage
+              titleKey="moved.quizzes.title"
+              leadKey="moved.quizzes.lead"
+            />
+          }
+        />
+        <Route
+          path="/progress/*"
+          element={
+            <MovedToChatPage
+              titleKey="moved.progress.title"
+              leadKey="moved.progress.lead"
+            />
+          }
         />
         <Route
           path="/review"

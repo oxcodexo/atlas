@@ -29,8 +29,6 @@ export function AppLayout() {
         <nav aria-label={t("nav.label")}>
           <NavLink to="/sources">{t("nav.sources")}</NavLink>
           <NavLink to="/wiki">{t("nav.wiki")}</NavLink>
-          <NavLink to="/quizzes">{t("nav.quizzes")}</NavLink>
-          <NavLink to="/progress">{t("nav.progress")}</NavLink>
           <NavLink to="/system">{t("nav.system")}</NavLink>
           <NavLink to="/settings">{t("nav.settings")}</NavLink>
         </nav>
