@@ -57,7 +57,8 @@ test("the interface defaults to English and remembers French after reload", asyn
   await page.reload();
   await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
 
-  await page.getByRole("button", { name: "Sign out" }).click();
+  await page.getByTestId("account-menu").click();
+  await page.getByTestId("account-logout").click();
   await expect(page).toHaveURL(/\/login$/);
   await page.goto("/system");
   await expect(page).toHaveURL(/\/login$/);

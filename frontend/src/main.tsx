@@ -5,6 +5,8 @@ import { BrowserRouter } from "react-router-dom";
 import "./i18n";
 import { App } from "./App";
 import { AuthProvider } from "./auth";
+import { TooltipProvider } from "./components/ui/tooltip";
+import { ThemeProvider } from "./theme";
 import "./styles.css";
 
 const root = document.getElementById("root");
@@ -14,10 +16,14 @@ if (root === null) {
 
 createRoot(root).render(
   <StrictMode>
-    <BrowserRouter>
-      <AuthProvider>
-        <App />
-      </AuthProvider>
-    </BrowserRouter>
+    <ThemeProvider>
+      <TooltipProvider delayDuration={300}>
+        <BrowserRouter>
+          <AuthProvider>
+            <App />
+          </AuthProvider>
+        </BrowserRouter>
+      </TooltipProvider>
+    </ThemeProvider>
   </StrictMode>,
 );
