@@ -314,8 +314,18 @@ prepared in v1.
 
 ## Runtime and operations
 
-**Gateway** — The OpenClaw Gateway container, exposed only at
-`127.0.0.1:18789`. Owns agent sessions, prompts, workspaces, and delegation.
+**Gateway** — The OpenClaw Gateway container, exposed on `127.0.0.1:18789`
+(Control UI) and `127.0.0.1:18790` (widget sandbox). Owns agent sessions,
+prompts, workspaces, and delegation.
+
+**Widget sandbox** — The OpenClaw dedicated sandbox listener at
+`127.0.0.1:18790` (Gateway port + 1). It serves dashboard widget iframe HTML
+and public renderer assets only, never Control UI routes or user data. Browsers
+load pinned dashboard widgets from `mcp.apps.sandboxOrigin`, configured by
+`ATLAS_TAILSCALE_SANDBOX_ORIGIN` (loopback default
+`http://127.0.0.1:18790`; Tailscale Serve uses
+`https://<host>.<tailnet>.ts.net:9443`). `mcp.apps.enabled` stays off; this is
+not the MCP Apps bridge or custom plugin UI.
 
 **Chat-first UI tools** — The OpenClaw built-ins enabled for ATLAS only:
 `ask_user` (structured questions and chat approvals), `show_widget` (inline and

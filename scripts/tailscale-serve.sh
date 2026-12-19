@@ -18,6 +18,7 @@ SANDBOX_TARGET="http://127.0.0.1:18790"
 LOOPBACK_BASE_URL="http://127.0.0.1:8000"
 LOOPBACK_CONTROL_UI_ORIGIN="http://127.0.0.1:18789"
 LOOPBACK_SANDBOX_ORIGIN="http://127.0.0.1:18790"
+LOOPBACK_PUBLICATIONS=("study:8000" "gateway:18789" "gateway:18790" "router:20128")
 ENV_FILE="$ROOT/.env"
 COMPOSE=(docker compose)
 
@@ -146,7 +147,7 @@ recreate_services() {
 
 require_loopback_ports() {
   local spec service port mapping
-  for spec in "study:8000" "gateway:18789" "gateway:18790" "router:20128"; do
+  for spec in "${LOOPBACK_PUBLICATIONS[@]}"; do
     service="${spec%%:*}"
     port="${spec##*:}"
     mapping="$("${COMPOSE[@]}" port "$service" "$port" 2>/dev/null || true)"
@@ -295,7 +296,7 @@ status() {
 
   echo
   echo "== Docker host publications (must be 127.0.0.1) =="
-  for spec in "study:8000" "gateway:18789" "gateway:18790" "router:20128"; do
+  for spec in "${LOOPBACK_PUBLICATIONS[@]}"; do
     service="${spec%%:*}"
     port="${spec##*:}"
     mapping="$("${COMPOSE[@]}" port "$service" "$port" 2>/dev/null || true)"

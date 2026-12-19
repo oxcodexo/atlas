@@ -170,7 +170,7 @@ The spec uses the following terms consistently. They seed `GLOSSARY.md` in Phase
 
 The production stack is one Compose project with these services:
 
-- **gateway** — OpenClaw Gateway, exposed only on `127.0.0.1:18789`.
+- **gateway** — OpenClaw Gateway, exposed only on `127.0.0.1:18789` (Control UI) and `127.0.0.1:18790` (widget sandbox).
 - **router** — 9Router, exposed only on `127.0.0.1:20128`.
 - **study** — FastAPI application and API, exposed only on `127.0.0.1:8000`; serves the built React SPA in production.
 - **worker** — the same Python image as `study`, running the Postgres-backed job consumer.
@@ -386,7 +386,7 @@ The UI is English by default with a per-user French option. It preserves source 
 
 ### Security, privacy, and operations
 
-**Ports:** only `127.0.0.1:18789` (OpenClaw), `127.0.0.1:20128` (9Router), and `127.0.0.1:8000` (study app). No public ports.
+**Ports:** only `127.0.0.1:18789` (OpenClaw Control UI), `127.0.0.1:18790` (widget sandbox), `127.0.0.1:20128` (9Router), and `127.0.0.1:8000` (study app). No public ports.
 
 **Networks:** `edge` for gateway, router, and study; `data` for study, worker, and db; `sandbox` for study and the runner. The runner has no internet. Postgres is not exposed to the host.
 

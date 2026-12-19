@@ -1,6 +1,6 @@
 # ADR-0001: Local-first single-host Compose topology
 
-- Status: Accepted
+- Status: Accepted; amended 2026-12-19 by ADR-0016 (gateway widget sandbox loopback port)
 - Date: 2026-12-05
 
 ## Context

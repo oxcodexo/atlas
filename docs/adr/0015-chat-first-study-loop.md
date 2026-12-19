@@ -1,6 +1,6 @@
 # ADR-0015: Chat-first study loop; study app as library and operations
 
-- Status: Accepted
+- Status: Accepted; amended 2026-12-19 by ADR-0016 (built-in dashboard widget sandbox origin; MCP Apps and custom plugin UI remain rejected)
 - Date: 2026-12-15
 - Amends: ADR-0008 (two-surface UI), ADR-0012 (scoped MCP bundles and write guard), ADR-0013 (assessment read scope guard)
 
