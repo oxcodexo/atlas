@@ -29,13 +29,13 @@ recorded in [`docs/adr/`](docs/adr/), and the shared vocabulary is in
 | Service | Host address | Purpose |
 |---|---|---|
 | `study` | `http://127.0.0.1:8000` | FastAPI API and the built React study app |
-| `gateway` | `http://127.0.0.1:18789` | OpenClaw Gateway / Control UI |
+| `gateway` | `http://127.0.0.1:18789`, `http://127.0.0.1:18790` | OpenClaw Gateway / Control UI and isolated widget sandbox |
 | `router` | `http://127.0.0.1:20128` | 9Router dashboard and OpenAI-compatible API |
 | `db` | internal `data` network only | PostgreSQL 17 + pgvector |
 | `worker` | internal networks only | Postgres-backed job consumer and Docling ingestion |
 | `sandbox` | internal `sandbox` network only | Isolated runner for registered pytest code exercises |
 
-Only the three loopback ports above are published. `db` and `worker` are never
+Only the loopback ports above are published. `db` and `worker` are never
 reachable from the host network. The worker joins the `edge` network without a
 published port so Docling can download its OCR models and LlamaParse can be
 reached when a key is configured. The `sandbox` runner has no internet access
@@ -102,13 +102,15 @@ UI from another device on your tailnet, with no public port:
 ./scripts/tailscale-serve.sh enable
 ```
 
-The script serves `https://<host>.<tailnet>.ts.net/` for the study app and
-`https://<host>.<tailnet>.ts.net:8443/` for the Control UI, points citation
-links at the tailnet origin, marks cookies `Secure` on HTTPS, and adds the
-tailnet Control UI origin to the gateway allowlist without removing the
-loopback origins. It reuses the running stack's Compose files (so `make dev`
-keeps its overlay) and recreates `gateway` and `study`; the local
-`http://127.0.0.1:8000` workflow keeps working.
+The script serves `https://<host>.<tailnet>.ts.net/` for the study app,
+`https://<host>.<tailnet>.ts.net:8443/` for the Control UI, and
+`https://<host>.<tailnet>.ts.net:9443/` for the dashboard widget sandbox,
+points citation links at the tailnet origin, marks cookies `Secure` on HTTPS,
+adds the tailnet Control UI origin to the gateway allowlist without removing
+the loopback origins, and sets the dedicated widget sandbox origin. It reuses
+the running stack's Compose files (so `make dev` keeps its overlay) and
+recreates `gateway` and `study`; the local `http://127.0.0.1:8000` workflow
+keeps working.
 
 Verify from a second tailnet device: login and the Secure session cookie, source
 viewing and citation deep links, the wiki, the merged System page and Approvals,

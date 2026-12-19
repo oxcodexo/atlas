@@ -201,6 +201,7 @@ FORBIDDEN_TOOL_NAMES = {
 EXPECTED_ENV = {
     "ATLAS_ROUTER_API_KEY": "router-key",
     "ATLAS_TAILSCALE_CONTROL_UI_ORIGIN": "https://atlas-test.tailnet.ts.net:8443",
+    "ATLAS_TAILSCALE_SANDBOX_ORIGIN": "https://atlas-test.tailnet.ts.net:9443",
     **{f"ATLAS_{scope.upper()}_MCP_TOKEN": f"{scope}-mcp-token" for scope in AGENT_IDS},
     **{f"OPENCLAW_{agent_id.upper()}_MODEL": f"{agent_id}-model" for agent_id in AGENT_IDS},
 }
@@ -247,6 +248,18 @@ def test_control_ui_allows_loopback_and_configured_tailnet_origins() -> None:
     assert "http://127.0.0.1:18789" in origins
     assert "http://localhost:18789" in origins
     assert EXPECTED_ENV["ATLAS_TAILSCALE_CONTROL_UI_ORIGIN"] in origins
+
+
+def test_widget_sandbox_uses_a_dedicated_origin_routed_to_the_sandbox_listener() -> None:
+    apps = config()["mcp"]["apps"]
+
+    # Dashboard widgets load in a dedicated double-iframe origin, so the
+    # sandbox origin must not collide with the Control UI or the Gateway.
+    assert apps["sandboxOrigin"] == EXPECTED_ENV["ATLAS_TAILSCALE_SANDBOX_ORIGIN"]
+    assert apps.get("enabled", False) is False
+    assert apps["sandboxOrigin"] != EXPECTED_ENV["ATLAS_TAILSCALE_CONTROL_UI_ORIGIN"]
+    assert apps["sandboxOrigin"].startswith("https://")
+    assert apps["sandboxOrigin"].endswith(":9443")
 
 
 def test_provider_declares_one_budgeted_model_connection_per_agent() -> None:
@@ -796,6 +809,10 @@ def test_compose_passes_every_agent_secret_and_mounts_the_scope_guard() -> None:
         environment["ATLAS_TAILSCALE_CONTROL_UI_ORIGIN"]
         == "${ATLAS_TAILSCALE_CONTROL_UI_ORIGIN:-http://127.0.0.1:18789}"
     )
+    assert (
+        environment["ATLAS_TAILSCALE_SANDBOX_ORIGIN"]
+        == "${ATLAS_TAILSCALE_SANDBOX_ORIGIN:-http://127.0.0.1:18790}"
+    )
     for scope in AGENT_IDS:
         key = f"ATLAS_{scope.upper()}_MCP_TOKEN"
         assert environment[key] == f"${{{key}:-}}"
@@ -821,6 +838,7 @@ def test_env_example_documents_every_agent_secret() -> None:
     for agent_id, model in DEFAULT_MODEL_ENV.items():
         assert f"{agent_id}={model}" in env_example
     assert "ATLAS_TAILSCALE_CONTROL_UI_ORIGIN=http://127.0.0.1:18789" in env_example
+    assert "ATLAS_TAILSCALE_SANDBOX_ORIGIN=http://127.0.0.1:18790" in env_example
     assert "ATLAS_COOKIE_SECURE=auto" in env_example
 
 

@@ -129,7 +129,7 @@ before copying `src/`, so later source-only rebuilds reuse the dependency layer.
 | Service | Address | Network |
 |---|---|---|
 | `study` | `http://127.0.0.1:8000` | `edge`, `data`, `sandbox` |
-| `gateway` | `http://127.0.0.1:18789` | `edge` |
+| `gateway` | `http://127.0.0.1:18789` (Control UI), `http://127.0.0.1:18790` (widget sandbox) | `edge` |
 | `router` | `http://127.0.0.1:20128` | `edge` |
 | `db` | no host port | `data` (internal) |
 | `worker` | no host port | `data` (internal), `edge` (egress only) |
@@ -146,12 +146,19 @@ and router never do. Only loopback ports are published. Do not change these
 mappings to `0.0.0.0` for convenience; remote access uses Tailscale Serve (see
 [Remote access with Tailscale](#remote-access-with-tailscale)).
 
+OpenClaw serves dashboard widgets from a dedicated widget sandbox listener on
+Gateway port + 1 (`18790`), separate from the authenticated Control UI on
+`18789`. The sandbox listener only serves the isolated widget proxy and public
+renderer assets, never Control UI routes or user data. Both ports stay
+loopback-only by default; the browser resolves the sandbox origin from
+`mcp.apps.sandboxOrigin`.
+
 ## Remote access with Tailscale
 
 The default Compose stack publishes only `127.0.0.1` ports, so nothing is
 reachable from another device until Tailscale Serve is deliberately enabled.
-Serve exposes the study app and OpenClaw Control UI over HTTPS to the tailnet
-only. It never enables Funnel and opens no public port.
+Serve exposes the study app, OpenClaw Control UI, and widget sandbox origin over
+HTTPS to the tailnet only. It never enables Funnel and opens no public port.
 
 ### Prerequisites
 
@@ -178,11 +185,13 @@ stack keeps its overlay), and then serves:
 |---|---|
 | `https://<host>.<tailnet>.ts.net/` | `http://127.0.0.1:8000` |
 | `https://<host>.<tailnet>.ts.net:8443/` | `http://127.0.0.1:18789` |
+| `https://<host>.<tailnet>.ts.net:9443/` (widget sandbox) | `http://127.0.0.1:18790` |
 
 ```text
 ATLAS_PUBLIC_BASE_URL=https://<host>.<tailnet>.ts.net
 ATLAS_COOKIE_SECURE=auto
 ATLAS_TAILSCALE_CONTROL_UI_ORIGIN=https://<host>.<tailnet>.ts.net:8443
+ATLAS_TAILSCALE_SANDBOX_ORIGIN=https://<host>.<tailnet>.ts.net:9443
 ```
 
 `ATLAS_PUBLIC_BASE_URL` makes citation links point at the tailnet origin.
@@ -194,6 +203,11 @@ Docker bridge and overwrites `X-Forwarded-For` with the real tailnet peer, so
 `X-Forwarded-Proto: https` produces the HTTPS scheme and login rate limits key
 on the tailnet client. The gateway adds the tailnet Control UI origin to
 `controlUi.allowedOrigins`; the loopback origins stay allowlisted.
+`ATLAS_TAILSCALE_SANDBOX_ORIGIN` is written into `mcp.apps.sandboxOrigin`, so
+pinned dashboard widgets load their isolated iframe from the dedicated HTTPS
+origin on port `9443` instead of guessing the Gateway host and port. The
+tailnet widget sandbox origin must stay distinct from the Control UI origin;
+the local default is `http://127.0.0.1:18790`.
 
 The study app's **Open ATLAS** link follows the browser host: loopback opens
 `http://127.0.0.1:18789/chat/atlas` or `http://localhost:18789/chat/atlas`,
@@ -224,8 +238,9 @@ the Docker host:
       equivalent). Paste `OPENCLAW_GATEWAY_TOKEN` in the Control UI chat, send
       a message, and confirm the answer and citation render.
 - [ ] In the ATLAS chat, confirm a quiz attempt, the full result with citations
-      and mastery delta, the pinned progress widget, and a chat approval with
-      the Approvals page fallback.
+      and mastery delta, the pinned progress widget rendering inside the
+      `https://<host>.<tailnet>.ts.net:9443` widget sandbox iframe, and a chat
+      approval with the Approvals page fallback.
 - [ ] On the host, open `http://127.0.0.1:8000` and confirm the local workflow
       still logs in and loads Sources, Wiki, System, and Settings.
 
@@ -235,9 +250,10 @@ the Docker host:
 ./scripts/tailscale-serve.sh disable
 ```
 
-The script removes only the two ATLAS Serve routes and verifies they are gone
-before restoring `ATLAS_PUBLIC_BASE_URL=http://127.0.0.1:8000` and the loopback
-Control UI origin in `.env`. It then recreates `gateway` and `study`. If a
+The script removes only the three ATLAS Serve routes and verifies they are gone
+before restoring `ATLAS_PUBLIC_BASE_URL=http://127.0.0.1:8000`, the loopback
+Control UI origin, and the loopback widget sandbox origin in `.env`. It then
+recreates `gateway` and `study`. If a
 route remains, it exits nonzero and leaves the remote settings in place so the
 failure is visible. The default local workflow is unchanged.
 
@@ -254,6 +270,7 @@ tailscale serve status
 tailscale funnel status
 docker compose port study 8000
 docker compose port gateway 18789
+docker compose port gateway 18790
 docker compose port router 20128
 ```
 
@@ -261,11 +278,12 @@ The audit must show:
 
 - `tailscale serve status` routes marked `(tailnet only)`, never `(Funnel on)`.
 - `tailscale funnel status` with no public Funnel route.
-- All three `docker compose port` outputs beginning with `127.0.0.1:`. If any
+- All four `docker compose port` outputs beginning with `127.0.0.1:`. If any
   mapping starts with `0.0.0.0` or a LAN address, stop and restore the loopback
   mapping before continuing. `status` exits nonzero for a non-loopback mapping.
 - `.env` with the tailnet `ATLAS_PUBLIC_BASE_URL`, `ATLAS_COOKIE_SECURE=auto`,
-  and the tailnet `ATLAS_TAILSCALE_CONTROL_UI_ORIGIN`.
+  the tailnet `ATLAS_TAILSCALE_CONTROL_UI_ORIGIN`, and the tailnet
+  `ATLAS_TAILSCALE_SANDBOX_ORIGIN`.
 
 Tailnet ACLs still decide which devices and users may reach this host. The
 OpenClaw Control UI still requires `OPENCLAW_GATEWAY_TOKEN`, and the study app
@@ -278,7 +296,8 @@ still requires its own login. Remote access adds no bypass around either.
 | `tailscale serve` says HTTPS is disabled | Enable HTTPS certificates for the tailnet in the admin console, then retry. |
 | Study login loops back to the login page | Confirm the stack was recreated after the `.env` change and that `ATLAS_COOKIE_SECURE` is `auto` or `true`. Inspect the `Set-Cookie` header and the request scheme. |
 | Control UI says the origin is not allowed | Loopback origins are always allowlisted. For remote access, `ATLAS_TAILSCALE_CONTROL_UI_ORIGIN` must be the full `https://<host>:8443` origin; recreate `gateway` and reload the tab. |
-| Serve port already in use | Another Serve route owns HTTPS 443 or 8443. Merge or stop it first; `disable` only removes the ATLAS mounts. |
+| Dashboard widget card says "This widget could not load" and "Widget authorization failed after repeated refresh attempts" | The browser cannot reach the widget sandbox origin. Confirm the gateway publishes `127.0.0.1:18790:18790` (`docker compose port gateway 18790`) and recreate the gateway after pulling this change. For remote access, confirm `ATLAS_TAILSCALE_SANDBOX_ORIGIN` is the full `https://<host>:9443` origin, the Serve route on HTTPS 9443 targets `http://127.0.0.1:18790`, and `docker compose logs gateway` shows no sandbox listener error. |
+| Serve port already in use | Another Serve route owns HTTPS 443, 8443, or 9443. Merge or stop it first; `disable` only removes the ATLAS mounts. |
 | Certificate warning | Confirm the tailnet HTTPS certificates are issued and the device is on the tailnet. Never switch to Funnel to work around a certificate problem. |
 
 ## Code sandbox
@@ -837,6 +856,7 @@ Common tutor failures:
 | `Cross-scope write blocked` | The agent tried to write through another scope's prefix. ATLAS writes only `atlas-atlas__*`; each tutor writes only its own course. |
 | Wrong reply language | A clear latest message always wins. For a formula or other language-neutral message, check the account language in study settings and confirm the agent called its own `user_profile`. |
 | Control UI cannot connect | Paste `OPENCLAW_GATEWAY_TOKEN`. Loopback origins are always allowlisted; remote access requires `ATLAS_TAILSCALE_CONTROL_UI_ORIGIN=https://<host>:8443`. |
+| Mastery widget card says "This widget could not load" | Confirm the gateway publishes loopback port 18790 and recreate the gateway after Compose or config changes. Remote access also needs `ATLAS_TAILSCALE_SANDBOX_ORIGIN=https://<host>:9443` and a Serve route on HTTPS 9443 targeting `http://127.0.0.1:18790`. |
 
 ### Golden-set evaluation
 

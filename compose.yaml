@@ -281,6 +281,10 @@ services:
       # Browser origin of the Control UI. The Tailscale Serve script sets this
       # to https://<host>.<tailnet>.ts.net:8443 for tailnet access.
       ATLAS_TAILSCALE_CONTROL_UI_ORIGIN: ${ATLAS_TAILSCALE_CONTROL_UI_ORIGIN:-http://127.0.0.1:18789}
+      # Dedicated browser origin of OpenClaw's widget sandbox listener (Gateway
+      # port + 1). Dashboard widgets load their isolated iframe from here, so it
+      # must stay distinct from the Control UI origin.
+      ATLAS_TAILSCALE_SANDBOX_ORIGIN: ${ATLAS_TAILSCALE_SANDBOX_ORIGIN:-http://127.0.0.1:18790}
       OPENCLAW_DISABLE_BONJOUR: "1"
       OPENCLAW_TZ: ${ATLAS_TIMEZONE:-Europe/Paris}
       # 9Router provider and the scoped MCP credentials for ATLAS and the six
@@ -321,6 +325,7 @@ services:
       - ./docker/openclaw/workspace-berners:/opt/atlas/workspaces/berners:ro
     ports:
       - "127.0.0.1:18789:18789"
+      - "127.0.0.1:18790:18790"
     networks:
       - edge
     healthcheck:

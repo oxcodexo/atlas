@@ -11,10 +11,13 @@ cd "$ROOT"
 
 STUDY_HTTPS_PORT=443
 CONTROL_UI_HTTPS_PORT=8443
+SANDBOX_HTTPS_PORT=9443
 STUDY_TARGET="http://127.0.0.1:8000"
 CONTROL_UI_TARGET="http://127.0.0.1:18789"
+SANDBOX_TARGET="http://127.0.0.1:18790"
 LOOPBACK_BASE_URL="http://127.0.0.1:8000"
 LOOPBACK_CONTROL_UI_ORIGIN="http://127.0.0.1:18789"
+LOOPBACK_SANDBOX_ORIGIN="http://127.0.0.1:18790"
 ENV_FILE="$ROOT/.env"
 COMPOSE=(docker compose)
 
@@ -23,12 +26,12 @@ usage() {
 Usage: scripts/tailscale-serve.sh <command>
 
 Commands:
-  enable   Serve the study app and Control UI on the tailnet, update .env,
-           recreate gateway and study, and print the remote URLs.
-  disable  Remove the two ATLAS Serve routes, restore loopback settings in
+  enable   Serve the study app, Control UI, and widget sandbox on the tailnet,
+           update .env, recreate gateway and study, and print the remote URLs.
+  disable  Remove the three ATLAS Serve routes, restore loopback settings in
            .env, and recreate gateway and study.
   status   Audit Serve/Funnel state, Docker port publications, and the
-           effective remote settings. Also probes the tailnet study health URL.
+           effective remote settings. Also probes the tailnet health URLs.
 
 Environment:
   ATLAS_TAILSCALE_HOSTNAME  Override the detected MagicDNS name
@@ -42,9 +45,9 @@ Prerequisites:
   secrets do not exist yet.
 
 The script reuses the Compose files of the running stack, so `make dev` keeps
-its bind mounts and reload command. It owns the root mounts on HTTPS ports 443
-and 8443. Do not point other Serve routes at those mounts; merge or stop them
-first. Use `disable` rather than `tailscale serve reset` so only the ATLAS
+its bind mounts and reload command. It owns the root mounts on HTTPS ports 443,
+8443, and 9443. Do not point other Serve routes at those mounts; merge or stop
+them first. Use `disable` rather than `tailscale serve reset` so only the ATLAS
 routes are removed.
 EOF
 }
@@ -130,9 +133,11 @@ write_env() {
 write_remote_env() {
   local study_origin="$1"
   local control_ui_origin="$2"
+  local sandbox_origin="$3"
   write_env ATLAS_PUBLIC_BASE_URL "$study_origin"
   write_env ATLAS_COOKIE_SECURE "auto"
   write_env ATLAS_TAILSCALE_CONTROL_UI_ORIGIN "$control_ui_origin"
+  write_env ATLAS_TAILSCALE_SANDBOX_ORIGIN "$sandbox_origin"
 }
 
 recreate_services() {
@@ -141,7 +146,7 @@ recreate_services() {
 
 require_loopback_ports() {
   local spec service port mapping
-  for spec in "study:8000" "gateway:18789" "router:20128"; do
+  for spec in "study:8000" "gateway:18789" "gateway:18790" "router:20128"; do
     service="${spec%%:*}"
     port="${spec##*:}"
     mapping="$("${COMPOSE[@]}" port "$service" "$port" 2>/dev/null || true)"
@@ -162,10 +167,11 @@ enable() {
   require_env_file
   require_loopback_ports
 
-  local hostname study_origin control_ui_origin serve_status funnel_status
+  local hostname study_origin control_ui_origin sandbox_origin serve_status funnel_status
   hostname="$(tailnet_hostname)"
   study_origin="https://${hostname}"
   control_ui_origin="https://${hostname}:${CONTROL_UI_HTTPS_PORT}"
+  sandbox_origin="https://${hostname}:${SANDBOX_HTTPS_PORT}"
 
   serve_status="$(tailscale serve status 2>/dev/null || true)"
   echo "Current Serve configuration:"
@@ -181,7 +187,7 @@ enable() {
     exit 1
   fi
 
-  write_remote_env "$study_origin" "$control_ui_origin"
+  write_remote_env "$study_origin" "$control_ui_origin" "$sandbox_origin"
   echo "Recreating gateway and study with the tailnet origins..."
   recreate_services
   # Re-check after recreation: a cold stack has no published port to inspect
@@ -192,20 +198,24 @@ enable() {
   tailscale serve --bg --yes --https="$STUDY_HTTPS_PORT" "$STUDY_TARGET"
   echo "Serving the Control UI on HTTPS port ${CONTROL_UI_HTTPS_PORT}..."
   tailscale serve --bg --yes --https="$CONTROL_UI_HTTPS_PORT" "$CONTROL_UI_TARGET"
+  echo "Serving the widget sandbox on HTTPS port ${SANDBOX_HTTPS_PORT}..."
+  tailscale serve --bg --yes --https="$SANDBOX_HTTPS_PORT" "$SANDBOX_TARGET"
 
   cat <<EOF
 
 Tailscale Serve is enabled for this tailnet only.
 
-  Study app:   ${study_origin}/
-  Control UI:  ${control_ui_origin}/
+  Study app:      ${study_origin}/
+  Control UI:     ${control_ui_origin}/
+  Widget sandbox: ${sandbox_origin}/
 
 Verify from another tailnet device:
   1. Log in and confirm the session cookie is Secure in browser devtools.
   2. Open a source, its page viewer, and a citation deep link.
   3. Browse the wiki, generate or take a quiz, and read the feedback.
   4. Open the Control UI, paste OPENCLAW_GATEWAY_TOKEN, and send a chat.
-  5. Confirm http://127.0.0.1:8000 still works on this host.
+  5. Confirm the pinned mastery widget card renders without an authorization error.
+  6. Confirm http://127.0.0.1:8000 still works on this host.
 
 Audit with: scripts/tailscale-serve.sh status
 Disable with: scripts/tailscale-serve.sh disable
@@ -221,6 +231,8 @@ disable() {
     || echo "Study route was not present or could not be removed." >&2
   tailscale serve --yes --https="$CONTROL_UI_HTTPS_PORT" "$CONTROL_UI_TARGET" off \
     || echo "Control UI route was not present or could not be removed." >&2
+  tailscale serve --yes --https="$SANDBOX_HTTPS_PORT" "$SANDBOX_TARGET" off \
+    || echo "Widget sandbox route was not present or could not be removed." >&2
 
   local remaining
   if ! remaining="$(tailscale serve status 2>/dev/null)"; then
@@ -229,14 +241,15 @@ disable() {
     exit 1
   fi
   if grep -Fq "127.0.0.1:8000" <<<"$remaining" \
-    || grep -Fq "127.0.0.1:18789" <<<"$remaining"; then
+    || grep -Fq "127.0.0.1:18789" <<<"$remaining" \
+    || grep -Fq "127.0.0.1:18790" <<<"$remaining"; then
     echo "FAIL: an ATLAS Serve route is still configured." >&2
     printf '%s\n' "$remaining" >&2
     echo "Remote settings were left unchanged; fix the route and retry." >&2
     exit 1
   fi
 
-  write_remote_env "$LOOPBACK_BASE_URL" "$LOOPBACK_CONTROL_UI_ORIGIN"
+  write_remote_env "$LOOPBACK_BASE_URL" "$LOOPBACK_CONTROL_UI_ORIGIN" "$LOOPBACK_SANDBOX_ORIGIN"
   echo "Restoring loopback-only service settings..."
   recreate_services
 
@@ -244,8 +257,9 @@ disable() {
 
 Remote access is disabled. The stack is back to its loopback-only defaults.
 
-  Study app:   ${LOOPBACK_BASE_URL}
-  Control UI:  ${LOOPBACK_CONTROL_UI_ORIGIN}
+  Study app:      ${LOOPBACK_BASE_URL}
+  Control UI:     ${LOOPBACK_CONTROL_UI_ORIGIN}
+  Widget sandbox: ${LOOPBACK_SANDBOX_ORIGIN}
 
 Remaining Serve configuration (if any):
 EOF
@@ -281,14 +295,14 @@ status() {
 
   echo
   echo "== Docker host publications (must be 127.0.0.1) =="
-  for spec in "study:8000" "gateway:18789" "router:20128"; do
+  for spec in "study:8000" "gateway:18789" "gateway:18790" "router:20128"; do
     service="${spec%%:*}"
     port="${spec##*:}"
     mapping="$("${COMPOSE[@]}" port "$service" "$port" 2>/dev/null || true)"
     if [[ -z "$mapping" ]]; then
-      echo "${service}: not running"
+      echo "${service}:${port}: not running"
     else
-      echo "${service}: ${mapping}"
+      echo "${service}:${port}: ${mapping}"
       case "$mapping" in
         127.0.0.1:* | "[::1]:"*) ;;
         *)
@@ -302,7 +316,7 @@ status() {
   echo
   echo "== Effective remote settings =="
   if [[ -f "$ENV_FILE" ]]; then
-    grep -E '^(ATLAS_PUBLIC_BASE_URL|ATLAS_COOKIE_SECURE|ATLAS_TAILSCALE_CONTROL_UI_ORIGIN)=' \
+    grep -E '^(ATLAS_PUBLIC_BASE_URL|ATLAS_COOKIE_SECURE|ATLAS_TAILSCALE_CONTROL_UI_ORIGIN|ATLAS_TAILSCALE_SANDBOX_ORIGIN)=' \
       "$ENV_FILE" || true
   else
     echo ".env is missing; run make init."
@@ -315,6 +329,11 @@ status() {
     if ! curl --max-time 5 -fsS "https://${hostname}/health"; then
       echo
       echo "Could not reach https://${hostname}/health" >&2
+      failures=1
+    fi
+    if ! curl --max-time 5 -fsS -o /dev/null "https://${hostname}:${SANDBOX_HTTPS_PORT}/mcp-app-sandbox"; then
+      echo
+      echo "Could not reach https://${hostname}:${SANDBOX_HTTPS_PORT}/mcp-app-sandbox" >&2
       failures=1
     fi
     echo

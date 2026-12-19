@@ -37,6 +37,10 @@ def test_compose_publishes_only_loopback_host_ports() -> None:
 
     assert "127.0.0.1:8000:8000" in published
     assert "127.0.0.1:18789:18789" in published
+    # Dashboard widgets load from OpenClaw's dedicated sandbox listener on
+    # Gateway port + 1. Without the loopback publication every pinned widget
+    # card fails authorization after its refresh attempts.
+    assert "127.0.0.1:18790:18790" in published
     assert "127.0.0.1:20128:20128" in published
 
 
@@ -67,8 +71,12 @@ def test_tailscale_script_is_shell_valid_and_serve_only() -> None:
     assert SCRIPT_PATH.stat().st_mode & stat.S_IXUSR
     assert "STUDY_HTTPS_PORT=443" in script
     assert "CONTROL_UI_HTTPS_PORT=8443" in script
+    assert "SANDBOX_HTTPS_PORT=9443" in script
     assert '"$STUDY_TARGET"' in script
     assert '"$CONTROL_UI_TARGET"' in script
+    assert '"$SANDBOX_TARGET"' in script
+    assert "http://127.0.0.1:18790" in script
+    assert "gateway:18790" in script
     assert "tailscale serve --bg" in script
     assert "tailscale funnel --bg" not in script
     assert "tailscale funnel status" in script
@@ -79,6 +87,7 @@ def test_tailscale_script_is_shell_valid_and_serve_only() -> None:
         "ATLAS_PUBLIC_BASE_URL",
         "ATLAS_COOKIE_SECURE",
         "ATLAS_TAILSCALE_CONTROL_UI_ORIGIN",
+        "ATLAS_TAILSCALE_SANDBOX_ORIGIN",
     ):
         assert key in script
     assert "docker compose" in script
@@ -100,6 +109,7 @@ def test_operations_docs_cover_enable_disable_audit_and_remote_checklist() -> No
         "tailscale funnel status",
         "docker compose port study 8000",
         "docker compose port gateway 18789",
+        "docker compose port gateway 18790",
         "docker compose port router 20128",
     ):
         assert command in docs
@@ -110,6 +120,7 @@ def test_operations_docs_cover_enable_disable_audit_and_remote_checklist() -> No
         "wiki",
         "quiz",
         "Control UI chat",
+        "widget sandbox",
         "http://127.0.0.1:8000",
         "no public port",
     ):

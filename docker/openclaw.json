@@ -21,6 +21,11 @@
       }
     }
   },
+  "mcp": {
+    "apps": {
+      "sandboxOrigin": "${ATLAS_TAILSCALE_SANDBOX_ORIGIN}"
+    }
+  },
   "models": {
     "providers": {
       "ninerouter": {
