@@ -21,7 +21,7 @@ interface ThemeContextValue {
 
 const ThemeContext = createContext<ThemeContextValue | null>(null);
 
-function isThemeMode(value: string | null): value is ThemeMode {
+export function isThemeMode(value: string | null): value is ThemeMode {
   return value === "light" || value === "dark" || value === "system";
 }
 
@@ -66,7 +66,7 @@ function applyThemeToDocument(
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const [theme, setThemeState] = useState<ThemeMode>(() => readStoredTheme());
   const [resolvedTheme, setResolvedTheme] = useState<ResolvedTheme>(() =>
-    resolveTheme(readStoredTheme()),
+    resolveTheme(theme),
   );
 
   useEffect(() => {
@@ -86,19 +86,6 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     media.addEventListener("change", update);
     return () => media.removeEventListener("change", update);
   }, [theme]);
-
-  useEffect(() => {
-    function handleStorage(event: StorageEvent) {
-      if (event.key !== THEME_STORAGE_KEY) {
-        return;
-      }
-      const next = isThemeMode(event.newValue) ? event.newValue : "system";
-      setThemeState(next);
-      setResolvedTheme(resolveTheme(next));
-    }
-    window.addEventListener("storage", handleStorage);
-    return () => window.removeEventListener("storage", handleStorage);
-  }, []);
 
   const setTheme = useCallback((next: ThemeMode) => {
     setThemeState(next);

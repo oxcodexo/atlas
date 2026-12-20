@@ -1,7 +1,7 @@
 import { useTranslation } from "react-i18next";
 import { Monitor, Moon, Sun, type LucideIcon } from "lucide-react";
 
-import { useTheme, type ThemeMode } from "../theme";
+import { isThemeMode, useTheme, type ThemeMode } from "../theme";
 import { cn } from "../lib/utils";
 import { Button } from "./ui/button";
 import {
@@ -46,7 +46,11 @@ export function ThemeMenu({ className }: { className?: string }) {
         <DropdownMenuSeparator />
         <DropdownMenuRadioGroup
           value={theme}
-          onValueChange={(value) => setTheme(value as ThemeMode)}
+          onValueChange={(value) => {
+            if (isThemeMode(value)) {
+              setTheme(value);
+            }
+          }}
         >
           {THEME_OPTIONS.map((option) => {
             const OptionIcon = THEME_ICONS[option];

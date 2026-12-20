@@ -227,6 +227,7 @@ export function AppLayout() {
           />
           <div
             className="flex min-w-0 items-center gap-2"
+            role="group"
             data-testid="page-context"
             aria-label={t("shell.contextLabel")}
           >

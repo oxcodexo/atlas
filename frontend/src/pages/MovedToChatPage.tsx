@@ -40,7 +40,9 @@ export function MovedToChatPage({ titleKey, leadKey }: MovedToChatPageProps) {
             <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-accent text-accent-foreground">
               <MessageSquare className="size-5" aria-hidden="true" />
             </span>
-            <CardTitle>{t("moved.title")}</CardTitle>
+            <CardTitle asChild>
+              <h2>{t("moved.title")}</h2>
+            </CardTitle>
           </div>
         </CardHeader>
         <CardContent className="space-y-4">
