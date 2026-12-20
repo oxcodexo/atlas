@@ -101,11 +101,13 @@ async def test_batch_import_mixed_formats_defaults_overrides_and_metadata(
         ("euler_exam_2026.pdf", fixture_bytes("ada_sample.pdf") + b"\n% euler exam\n"),
         ("ada_td.docx", fixture_bytes("ada_td.docx")),
         ("turing_notes.pptx", fixture_bytes("ada_slides.pptx")),
+        ("ada_notes.md", fixture_bytes("ada_notes.md")),
         ("ada_scan.png", fixture_bytes("ada_scan.png")),
     ]
     items = [
         {"course": "euler"},
         {"title": "Feuille TD personnalisée", "sensitivity": "personal"},
+        {},
         {},
         {"kind": "external"},
     ]
@@ -115,10 +117,10 @@ async def test_batch_import_mixed_formats_defaults_overrides_and_metadata(
     batch = response.json()
     assert batch["default_course"] == "ada"
     assert batch["default_sensitivity"] == "course"
-    assert batch["total_count"] == 4
+    assert batch["total_count"] == 5
     assert batch["ready_count"] == 0
     assert batch["failed_count"] == 0
-    assert batch["in_flight_count"] == 4
+    assert batch["in_flight_count"] == 5
     assert batch["status"] == "queued"
     assert batch["completed"] is False
     assert batch["draft_prompt"] is None
@@ -146,6 +148,13 @@ async def test_batch_import_mixed_formats_defaults_overrides_and_metadata(
             "sensitivity": "course",
             "format": "pptx",
         },
+        "ada_notes.md": {
+            "title": "Ada notes",
+            "course": "ada",
+            "kind": "notes",
+            "sensitivity": "course",
+            "format": "md",
+        },
         "ada_scan.png": {
             "title": "Ada scan",
             "course": "ada",
@@ -169,7 +178,7 @@ async def test_batch_import_mixed_formats_defaults_overrides_and_metadata(
 
     listed = await client.get("/api/sources")
     assert listed.status_code == 200
-    assert len(listed.json()["items"]) == 4
+    assert len(listed.json()["items"]) == 5
 
     # The batch is durable and readable again through detail and list endpoints.
     detail = await client.get(f"/api/sources/batches/{batch['id']}")

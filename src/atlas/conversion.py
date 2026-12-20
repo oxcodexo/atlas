@@ -58,7 +58,7 @@ class ConvertedDocument:
 
 
 class DoclingConverter:
-    """Converts PDF, DOCX, PPTX, and image files locally with Docling."""
+    """Converts PDF, DOCX, PPTX, Markdown, and image files locally with Docling."""
 
     def __init__(
         self,

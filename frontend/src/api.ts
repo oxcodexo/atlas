@@ -322,7 +322,13 @@ export type SourceCourse =
   | "berners";
 
 export type SourceKind = "slides" | "td" | "exam" | "external" | "notes";
-export type SourceFormat = "pdf" | "docx" | "pptx" | "image" | "other";
+export type SourceFormat =
+  | "pdf"
+  | "docx"
+  | "pptx"
+  | "md"
+  | "image"
+  | "other";
 export type SourceSensitivity = "course" | "personal" | "restricted";
 export type SourceEngine = "docling" | "llamaparse";
 

@@ -61,6 +61,20 @@ async def test_docling_extracts_docx_text_and_tables(
     assert "O(n)" in table.markdown
 
 
+async def test_docling_extracts_markdown_text_and_table(
+    docling_converter: DoclingConverter,
+) -> None:
+    document = await convert(docling_converter, "ada_notes.md")
+
+    assert len(document.pages) == 1
+    page = document.pages[0]
+    assert "Récursion" in page.text
+    assert "récursive" in page.text
+    table = next(block for block in page.blocks if block.kind == "table")
+    assert "Cas" in table.markdown
+    assert "f(n - 1)" in table.markdown
+
+
 async def test_docling_extracts_pptx_slides_and_bboxes(
     docling_converter: DoclingConverter,
 ) -> None:
@@ -104,3 +118,36 @@ async def test_real_docling_ingestion_through_the_worker(
     assert "recursive" in page["text"]
     assert page["width"] > 0
     assert page["blocks"]
+
+
+async def test_real_docling_ingests_markdown_through_the_worker(
+    client, login, settings, database: Database, docling_converter: DoclingConverter
+) -> None:
+    headers = await authenticate(client, login)
+    created = (
+        await upload_source(
+            client,
+            headers,
+            filename="ada_notes.md",
+            title="ADA — notes Markdown",
+            kind="notes",
+        )
+    ).json()
+    assert created["media_type"] == "text/markdown"
+    assert created["format"] == "md"
+
+    worker = Worker(
+        settings,
+        database,
+        worker_id="docling-md-test",
+        converter=docling_converter,
+    )
+    assert await worker.run_once() is True
+
+    detail = (await client.get(f"/api/sources/{created['id']}")).json()
+    assert detail["status"] == "ready"
+    assert detail["format"] == "md"
+    assert detail["page_count"] == 1
+    page = (await client.get(f"/api/sources/{created['id']}/pages/1")).json()
+    assert "Récursion" in page["text"]
+    assert any(block["kind"] == "table" for block in page["blocks"])

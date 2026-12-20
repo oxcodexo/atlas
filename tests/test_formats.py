@@ -18,6 +18,7 @@ from atlas.storage import SUPPORTED_MEDIA_TYPES
             "application/vnd.openxmlformats-officedocument.presentationml.presentation",
             "pptx",
         ),
+        ("text/markdown", "md"),
         ("image/png", "image"),
         ("image/jpeg", "image"),
         ("image/webp", "image"),
@@ -32,7 +33,7 @@ def test_supported_media_types_map_to_a_stable_format(media_type: str, expected:
 def test_every_supported_upload_type_has_a_known_format() -> None:
     formats = {format_for_media_type(media_type) for media_type in SUPPORTED_MEDIA_TYPES.values()}
 
-    assert formats == {"pdf", "docx", "pptx", "image"}
+    assert formats == {"pdf", "docx", "pptx", "md", "image"}
 
 
 @pytest.mark.parametrize(

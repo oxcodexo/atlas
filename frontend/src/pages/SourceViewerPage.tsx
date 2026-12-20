@@ -9,6 +9,7 @@ import {
   Upload,
 } from "lucide-react";
 
+import { SUPPORTED_ACCEPT } from "../batchImport";
 import {
   archiveSource,
   getSource,
@@ -679,7 +680,7 @@ export function SourceViewerPage() {
             id="viewer-version-file"
             type="file"
             data-testid="viewer-version-file"
-            accept=".pdf,.docx,.pptx,.png,.jpg,.jpeg,.webp,.tif,.tiff,.bmp"
+            accept={SUPPORTED_ACCEPT}
             className="h-auto max-w-md cursor-pointer border-border bg-card p-1.5 text-xs file:mr-3 file:cursor-pointer file:rounded-md file:border-0 file:bg-secondary file:px-2.5 file:py-1.5 file:text-xs file:font-semibold file:text-secondary-foreground hover:file:bg-accent"
             onChange={(event) => setVersionFile(event.target.files?.[0] ?? null)}
           />

@@ -23,6 +23,7 @@ def fixture_mime(name: str) -> str:
         ".pdf": "application/pdf",
         ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        ".md": "text/markdown",
         ".png": "image/png",
     }.get(Path(name).suffix.lower(), "application/octet-stream")
 
@@ -102,6 +103,7 @@ async def test_upload_rejects_bad_files_and_metadata(client: httpx.AsyncClient, 
     unsupported = await upload_source(client, headers, filename="notes.exe", data=b"MZ")
     assert unsupported.status_code == 415
     assert unsupported.json()["error"]["code"] == "source.unsupported_type"
+    assert ".md" in unsupported.json()["error"]["details"]["supported_extensions"]
 
     empty = await upload_source(client, headers, filename="empty.pdf", data=b"")
     assert empty.status_code == 400
@@ -111,12 +113,15 @@ async def test_upload_rejects_bad_files_and_metadata(client: httpx.AsyncClient, 
     assert bad_course.status_code == 422
 
 
-async def test_upload_accepts_pdf_docx_pptx_and_image(client: httpx.AsyncClient, login) -> None:
+async def test_upload_accepts_pdf_docx_pptx_markdown_and_image(
+    client: httpx.AsyncClient, login
+) -> None:
     headers = await authenticate(client, login)
     expected_formats = {
         "ada_sample.pdf": "pdf",
         "ada_td.docx": "docx",
         "ada_slides.pptx": "pptx",
+        "ada_notes.md": "md",
         "ada_scan.png": "image",
     }
 
@@ -135,7 +140,7 @@ async def test_upload_accepts_pdf_docx_pptx_and_image(client: httpx.AsyncClient,
         assert body["sha256"] == hashlib.sha256(fixture_bytes(filename)).hexdigest()
 
     listed = (await client.get("/api/sources")).json()["items"]
-    assert {item["format"] for item in listed} == {"pdf", "docx", "pptx", "image"}
+    assert {item["format"] for item in listed} == {"pdf", "docx", "pptx", "md", "image"}
 
 
 async def test_upload_derives_format_for_every_supported_image_type(

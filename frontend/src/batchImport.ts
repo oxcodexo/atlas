@@ -72,7 +72,7 @@ const IMAGE_SUFFIXES = new Set([
 ]);
 
 export const SUPPORTED_ACCEPT =
-  ".pdf,.docx,.pptx,.png,.jpg,.jpeg,.webp,.tif,.tiff,.bmp";
+  ".pdf,.docx,.pptx,.md,.png,.jpg,.jpeg,.webp,.tif,.tiff,.bmp";
 
 function baseName(filename: string): string {
   return filename.split(/[\\/]/).pop() ?? filename;
@@ -119,7 +119,7 @@ export function detectKind(filename: string): SourceKind {
   if (suffix === ".pptx" || suffix === ".pdf") {
     return "slides";
   }
-  if (suffix === ".docx" || IMAGE_SUFFIXES.has(suffix)) {
+  if (suffix === ".docx" || suffix === ".md" || IMAGE_SUFFIXES.has(suffix)) {
     return "notes";
   }
   return "notes";

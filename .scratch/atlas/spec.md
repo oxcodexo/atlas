@@ -57,7 +57,7 @@ The course code remains the stable slug (`ada`, `euler`, `turing`, `codd`, `shan
 
 **Ingestion**
 
-12. As the student, I want to upload or drop a PDF, DOCX, PPTX, or image and tag it with course, document type, sensitivity, and title, so that the system knows what the file is, what pedagogical role it plays, and where it may be sent; the file format is derived automatically.
+12. As the student, I want to upload or drop a PDF, DOCX, PPTX, Markdown, or image and tag it with course, document type, sensitivity, and title, so that the system knows what the file is, what pedagogical role it plays, and where it may be sent; the file format is derived automatically.
 13. As the student, I want Docling to convert each page into text, tables, formulas, page numbers, and bounding boxes, so that citations can point to the exact place in the source.
 14. As the student, I want poorly converted or scanned pages to fall back to LlamaParse when a key is configured and the fallback setting is enabled, with the engine recorded per page, so that French scans do not silently become empty pages.
 15. As the student, I want raw sources to be immutable and versioned by content hash, so that old citations remain valid when a file is replaced.
@@ -138,7 +138,7 @@ The spec uses the following terms consistently. They seed `GLOSSARY.md` in Phase
 | **Tutor** | One of six course agents: ADA, EULER, TURING, CODD, SHANNON, BERNERS. Each owns the course mapped in the course topology table; reads all courses, writes only its own course, and owns that course's quizzes and progress. |
 | **Source** | An immutable uploaded artifact (slides, TD, exam, external reference, student note) with course, pedagogical kind, sensitivity, media type, SHA-256, format derived from that media type, and version. |
 | **Pedagogical kind** | The document's role: `slides`, `td`, `exam`, `external`, or `notes`. It is not the file format. |
-| **Format** | The derived presentation format (`pdf`, `docx`, `pptx`, `image`, `other`) from the stored media type. It is displayed and filterable but never a user-editable upload field. |
+| **Format** | The derived presentation format (`pdf`, `docx`, `pptx`, `md`, `image`, `other`) from the stored media type. It is displayed and filterable but never a user-editable upload field. |
 | **UI language** | The account's interface language: `en` by default, `fr` optional. It never applies to source text, quotes, filenames, user-entered source titles, or citation snippets. |
 | **Request language** | The language of the student's latest message. Generated content and agent replies follow it, falling back to the UI language; quoted evidence stays in its original language. |
 | **Runtime setting** | A non-secret, allowlisted ingestion option stored in `system_config`; database override > environment > code default. |
@@ -205,7 +205,7 @@ Course codes are `ada`, `euler`, `turing`, `codd`, `shannon`, and `berners`, map
 
 ### Source kind and format
 
-`kind` is the pedagogical role of the uploaded document: `slides`, `td`, `exam`, `external`, or `notes`. `format` is the file presentation derived from `media_type`: `pdf`, `docx`, `pptx`, `image`, or `other`. The two are independent: a TD can be a PDF or a DOCX, and a slide deck can be a PPTX or a PDF export.
+`kind` is the pedagogical role of the uploaded document: `slides`, `td`, `exam`, `external`, or `notes`. `format` is the file presentation derived from `media_type`: `pdf`, `docx`, `pptx`, `md`, `image`, or `other`. The two are independent: a TD can be a PDF or a DOCX, and a slide deck can be a PPTX or a PDF export.
 
 The upload form labels `kind` as “Document type” / “Type de document” and does not ask for a format. Sources and search show both as badges and allow filtering by either. One shared helper computes the format so the Sources page, search, and API cannot disagree. There is no migration and no new stored column.
 
@@ -495,7 +495,7 @@ A good test asserts externally observable behavior through a public seam. Tests 
 
 **Fixtures and fakes:**
 
-- Small, synthesized PDF, DOCX, PPTX, and image fixtures with known text and page numbers, plus one French scan fixture for the fallback path.
+- Small, synthesized PDF, DOCX, PPTX, Markdown, and image fixtures with known text and page numbers, plus one French scan fixture for the fallback path.
 - A fake 9Router implementing chat, tool-call, JSON, and embedding endpoints with configurable failures, deterministic vectors, and a record of received content for sensitivity assertions.
 - A fake LlamaParse for fallback tests.
 - A real PostgreSQL instance via testcontainers or a dedicated Compose test service; the same migrations run in tests and production.

@@ -100,6 +100,25 @@ def make_pptx() -> None:
     presentation.save(FIXTURES / "ada_slides.pptx")
 
 
+def make_markdown() -> None:
+    (FIXTURES / "ada_notes.md").write_text(
+        """# ADA: Récursion
+
+Une fonction récursive s'appelle elle-même jusqu'à atteindre un cas de base.
+
+## Cas de base
+
+Quand n = 0, la fonction retourne 1 sans nouvel appel récursif.
+
+| Cas | Calcul |
+| --- | --- |
+| n = 0 | 1 |
+| n > 0 | n x f(n - 1) |
+""",
+        encoding="utf-8",
+    )
+
+
 def make_image() -> None:
     image = Image.new("RGB", (1400, 800), "white")
     draw = ImageDraw.Draw(image)
@@ -124,6 +143,7 @@ def main() -> None:
     make_pdf()
     make_docx()
     make_pptx()
+    make_markdown()
     make_image()
     print(f"fixtures written to {FIXTURES}")
 

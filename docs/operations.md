@@ -398,10 +398,10 @@ Each source has two independent presentation labels:
 - **Document type** (`kind`, chosen at upload): `slides`, `td`, `exam`,
   `external`, or `notes`. It describes the document's pedagogical role.
 - **Format** (derived from the recorded `media_type`): `pdf`, `docx`, `pptx`,
-  `image`, or `other`. Unknown media types fall back to `other`. The mapping is
-  applied during serialization, so there is no stored format column and no
-  migration. The Sources page shows both labels as badges and filters by either;
-  the filters compose with the archived toggle. Source search reuses the same
+  `md`, `image`, or `other`. Unknown media types fall back to `other`. The
+  mapping is applied during serialization, so there is no stored format column
+  and no migration. The Sources page shows both labels as badges and filters by
+  either; the filters compose with the archived toggle. Source search reuses the same
   mapping.
 
 Changing the media type therefore changes the displayed format, while changing

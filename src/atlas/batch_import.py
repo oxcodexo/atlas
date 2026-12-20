@@ -107,6 +107,6 @@ def detect_kind(filename: str) -> SourceKind:
         return "slides"
     if suffix == ".pdf":
         return "slides"
-    if suffix == ".docx" or suffix in _IMAGE_SUFFIXES:
+    if suffix == ".docx" or suffix == ".md" or suffix in _IMAGE_SUFFIXES:
         return "notes"
     return "notes"

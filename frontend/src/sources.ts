@@ -21,7 +21,14 @@ export const COURSE_CODES: SourceCourse[] = [
 
 export const KINDS: SourceKind[] = ["slides", "td", "exam", "external", "notes"];
 
-export const FORMATS: SourceFormat[] = ["pdf", "docx", "pptx", "image", "other"];
+export const FORMATS: SourceFormat[] = [
+  "pdf",
+  "docx",
+  "pptx",
+  "md",
+  "image",
+  "other",
+];
 
 export const SENSITIVITIES: SourceSensitivity[] = [
   "course",

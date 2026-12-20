@@ -278,6 +278,10 @@ test("Add sources dialog stages drag-and-dropped mixed files and fills mobile sc
   const dialog = page.getByTestId("add-sources-dialog");
   await expect(dialog).toBeVisible();
   await expect(dialog).toContainText("Add sources");
+  await expect(page.getByTestId("batch-files-input")).toHaveAttribute(
+    "accept",
+    /\.md/,
+  );
 
   await page.getByTestId("batch-dropzone").evaluate((element) => {
     const dataTransfer = new DataTransfer();
@@ -288,6 +292,11 @@ test("Add sources dialog stages drag-and-dropped mixed files and fills mobile sc
     );
     dataTransfer.items.add(
       new File(["png bytes"], "notes_perso.png", { type: "image/png" }),
+    );
+    dataTransfer.items.add(
+      new File(["# Notes de cours"], "math_notes.md", {
+        type: "text/markdown",
+      }),
     );
     for (const type of ["dragenter", "dragover", "drop"]) {
       element.dispatchEvent(
@@ -309,6 +318,11 @@ test("Add sources dialog stages drag-and-dropped mixed files and fills mobile sc
   await expect(page.getByTestId("batch-kind-0")).toHaveValue("exam");
   await expect(page.getByTestId("batch-title-1")).toHaveValue("Notes perso");
   await expect(page.getByTestId("batch-kind-1")).toHaveValue("notes");
+  await expect(page.getByTestId("batch-staged-row-2")).toContainText(
+    "math_notes.md",
+  );
+  await expect(page.getByTestId("batch-title-2")).toHaveValue("Math notes");
+  await expect(page.getByTestId("batch-kind-2")).toHaveValue("notes");
 
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();

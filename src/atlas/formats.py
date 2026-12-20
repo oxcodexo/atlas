@@ -9,12 +9,13 @@ from __future__ import annotations
 
 from typing import Literal
 
-SourceFormat = Literal["pdf", "docx", "pptx", "image", "other"]
+SourceFormat = Literal["pdf", "docx", "pptx", "md", "image", "other"]
 
 FORMAT_BY_MEDIA_TYPE: dict[str, SourceFormat] = {
     "application/pdf": "pdf",
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
     "application/vnd.openxmlformats-officedocument.presentationml.presentation": "pptx",
+    "text/markdown": "md",
     "image/png": "image",
     "image/jpeg": "image",
     "image/webp": "image",

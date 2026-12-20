@@ -329,12 +329,13 @@ From the study app: **System → Run doctor**.
 
 ### Sources and ingestion
 
-Open **Sources** to upload a PDF, DOCX, PPTX, or image with a course, document
-type, sensitivity, and title. The **document type** is the pedagogical kind:
-`slides`, `td` (tutorial/exercises), `exam`, `external`, or `notes`. It is
-separate from the **format** (`pdf`, `docx`, `pptx`, `image`, or `other`), which
-is derived from the recorded media type for display and filtering. Format is
-never an upload field and is not stored in the database. The Sources page shows
+Open **Sources** to upload a PDF, DOCX, PPTX, Markdown, or image with a
+course, document type, sensitivity, and title. The **document type** is the
+pedagogical kind: `slides`, `td` (tutorial/exercises), `exam`, `external`, or
+`notes`. It is separate from the **format** (`pdf`, `docx`, `pptx`, `md`,
+`image`, or `other`), which is derived from the recorded media type for display
+and filtering. Format is never an upload field and is not stored in the
+database. The Sources page shows
 both as separate badges and lets you filter by either; those filters combine
 with **Show archived sources**.
 

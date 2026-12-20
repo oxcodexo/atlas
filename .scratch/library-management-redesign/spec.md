@@ -204,8 +204,8 @@ study-app UI; no new MCP tools are exposed to agents.
     clearly separated.
 48. As the student, I want a primary **Add sources** button that opens one
     import dialog, so that single and batch uploads use one surface.
-49. As the student, I want to drag and drop mixed PDF, DOCX, PPTX, and image
-    files into the dialog, so that importing many files stays quick.
+49. As the student, I want to drag and drop mixed PDF, DOCX, PPTX, Markdown,
+    and image files into the dialog, so that importing many files stays quick.
 50. As the student, I want the pre-upload table with auto-detected titles and
     kinds, a batch-default tutor/course and sensitivity, and per-file overrides,
     so that existing batch import behavior is preserved.
