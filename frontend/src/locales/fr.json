@@ -709,7 +709,7 @@
   "sources.tutorFilter": "Tuteur",
   "sources.allTutors": "Tous les tuteurs",
   "sources.statusFilter": "Statut",
-  "sources.allStatuses": "Tous les statuts",
+  "sources.allStatuses": "Tous les statuts actifs",
   "sources.sensitivityFilter": "Sensibilité",
   "sources.allSensitivities": "Toutes les sensibilités",
   "sources.clearFilters": "Effacer les filtres",

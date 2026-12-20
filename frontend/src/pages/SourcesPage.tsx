@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useSearchParams } from "react-router-dom";
@@ -26,7 +27,7 @@ import {
   FORMATS,
   KINDS,
   SENSITIVITIES,
-  SOURCE_STATUSES,
+  SOURCE_FILTER_STATUSES,
   courseDescription,
   courseTitle,
   formatLabel,
@@ -82,6 +83,33 @@ function readEnumFilter<T extends string>(
   return "all";
 }
 
+function FilterSelect({
+  label,
+  testId,
+  value,
+  onChange,
+  children,
+}: {
+  label: string;
+  testId: string;
+  value: string;
+  onChange: (value: string) => void;
+  children: ReactNode;
+}) {
+  return (
+    <label className="grid gap-1.5 text-xs font-semibold text-muted-foreground">
+      <span>{label}</span>
+      <NativeSelect
+        data-testid={testId}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+      >
+        {children}
+      </NativeSelect>
+    </label>
+  );
+}
+
 export function SourcesPage() {
   const { t, i18n } = useTranslation();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -102,7 +130,7 @@ export function SourcesPage() {
   const formatFilter = readEnumFilter(searchParams.get("format"), FORMATS);
   const statusFilter = readEnumFilter(
     searchParams.get("status"),
-    SOURCE_STATUSES,
+    SOURCE_FILTER_STATUSES,
   );
   const sensitivityFilter = readEnumFilter(
     searchParams.get("sensitivity"),
@@ -292,87 +320,75 @@ export function SourcesPage() {
         </div>
 
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-          <label className="grid gap-1.5 text-xs font-semibold text-muted-foreground">
-            <span>{t("sources.tutorFilter")}</span>
-            <NativeSelect
-              data-testid="sources-tutor-filter"
-              value={tutorFilter}
-              onChange={(event) => setFilter("tutor", event.target.value)}
-            >
-              <option value="all">{t("sources.allTutors")}</option>
-              {COURSE_CODES.map((course) => (
-                <option key={course} value={course}>
-                  {courseDescription(t, course)}
-                </option>
-              ))}
-            </NativeSelect>
-          </label>
+          <FilterSelect
+            label={t("sources.tutorFilter")}
+            testId="sources-tutor-filter"
+            value={tutorFilter}
+            onChange={(value) => setFilter("tutor", value)}
+          >
+            <option value="all">{t("sources.allTutors")}</option>
+            {COURSE_CODES.map((course) => (
+              <option key={course} value={course}>
+                {courseDescription(t, course)}
+              </option>
+            ))}
+          </FilterSelect>
 
-          <label className="grid gap-1.5 text-xs font-semibold text-muted-foreground">
-            <span>{t("sources.kindFilter")}</span>
-            <NativeSelect
-              data-testid="sources-kind-filter"
-              value={kindFilter}
-              onChange={(event) => setFilter("kind", event.target.value)}
-            >
-              <option value="all">{t("sources.allKinds")}</option>
-              {KINDS.map((kind) => (
-                <option key={kind} value={kind}>
-                  {kindLabel(t, kind)}
-                </option>
-              ))}
-            </NativeSelect>
-          </label>
+          <FilterSelect
+            label={t("sources.kindFilter")}
+            testId="sources-kind-filter"
+            value={kindFilter}
+            onChange={(value) => setFilter("kind", value)}
+          >
+            <option value="all">{t("sources.allKinds")}</option>
+            {KINDS.map((kind) => (
+              <option key={kind} value={kind}>
+                {kindLabel(t, kind)}
+              </option>
+            ))}
+          </FilterSelect>
 
-          <label className="grid gap-1.5 text-xs font-semibold text-muted-foreground">
-            <span>{t("sources.formatFilter")}</span>
-            <NativeSelect
-              data-testid="sources-format-filter"
-              value={formatFilter}
-              onChange={(event) => setFilter("format", event.target.value)}
-            >
-              <option value="all">{t("sources.allFormats")}</option>
-              {FORMATS.map((format) => (
-                <option key={format} value={format}>
-                  {formatLabel(t, format)}
-                </option>
-              ))}
-            </NativeSelect>
-          </label>
+          <FilterSelect
+            label={t("sources.formatFilter")}
+            testId="sources-format-filter"
+            value={formatFilter}
+            onChange={(value) => setFilter("format", value)}
+          >
+            <option value="all">{t("sources.allFormats")}</option>
+            {FORMATS.map((format) => (
+              <option key={format} value={format}>
+                {formatLabel(t, format)}
+              </option>
+            ))}
+          </FilterSelect>
 
-          <label className="grid gap-1.5 text-xs font-semibold text-muted-foreground">
-            <span>{t("sources.statusFilter")}</span>
-            <NativeSelect
-              data-testid="sources-status-filter"
-              value={statusFilter}
-              onChange={(event) => setFilter("status", event.target.value)}
-            >
-              <option value="all">{t("sources.allStatuses")}</option>
-              {SOURCE_STATUSES.map((status) => (
-                <option key={status} value={status}>
-                  {statusLabel(t, status)}
-                </option>
-              ))}
-            </NativeSelect>
-          </label>
+          <FilterSelect
+            label={t("sources.statusFilter")}
+            testId="sources-status-filter"
+            value={statusFilter}
+            onChange={(value) => setFilter("status", value)}
+          >
+            <option value="all">{t("sources.allStatuses")}</option>
+            {SOURCE_FILTER_STATUSES.map((status) => (
+              <option key={status} value={status}>
+                {statusLabel(t, status)}
+              </option>
+            ))}
+          </FilterSelect>
 
-          <label className="grid gap-1.5 text-xs font-semibold text-muted-foreground">
-            <span>{t("sources.sensitivityFilter")}</span>
-            <NativeSelect
-              data-testid="sources-sensitivity-filter"
-              value={sensitivityFilter}
-              onChange={(event) =>
-                setFilter("sensitivity", event.target.value)
-              }
-            >
-              <option value="all">{t("sources.allSensitivities")}</option>
-              {SENSITIVITIES.map((sensitivity) => (
-                <option key={sensitivity} value={sensitivity}>
-                  {sensitivityLabel(t, sensitivity)}
-                </option>
-              ))}
-            </NativeSelect>
-          </label>
+          <FilterSelect
+            label={t("sources.sensitivityFilter")}
+            testId="sources-sensitivity-filter"
+            value={sensitivityFilter}
+            onChange={(value) => setFilter("sensitivity", value)}
+          >
+            <option value="all">{t("sources.allSensitivities")}</option>
+            {SENSITIVITIES.map((sensitivity) => (
+              <option key={sensitivity} value={sensitivity}>
+                {sensitivityLabel(t, sensitivity)}
+              </option>
+            ))}
+          </FilterSelect>
         </div>
 
         {hasActiveFilters ? (

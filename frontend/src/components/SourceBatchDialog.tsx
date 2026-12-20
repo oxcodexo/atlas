@@ -131,13 +131,31 @@ export function SourceBatchDialog({
   }, [t]);
 
   useEffect(() => {
-    void loadBatches();
-  }, [loadBatches]);
+    if (open) {
+      void loadBatches();
+    }
+  }, [loadBatches, open]);
 
   usePolling(
     () => void loadBatches(),
-    batches.some((batch) => !batch.completed),
+    open && batches.some((batch) => !batch.completed),
   );
+
+  function replaceBatch(updated: SourceBatch) {
+    setBatches((current) =>
+      current.map((batch) => (batch.id === updated.id ? updated : batch)),
+    );
+  }
+
+  function handleOpenChange(nextOpen: boolean) {
+    if (!nextOpen) {
+      setStaged([]);
+      setDragActive(false);
+      setUploadError(null);
+      setActionError(null);
+    }
+    onOpenChange(nextOpen);
+  }
 
   function changeDefaultCourse(next: SourceCourse) {
     setDefaultCourse(next);
@@ -256,9 +274,7 @@ export function SourceBatchDialog({
     setActionError(null);
     try {
       const updated = await retrySourceBatchItem(batchId, itemId);
-      setBatches((current) =>
-        current.map((batch) => (batch.id === batchId ? updated : batch)),
-      );
+      replaceBatch(updated);
       await onSourcesChanged();
     } catch (caught) {
       setActionError(translateApiError(caught, t, "sources.batchRetryFailed"));
@@ -280,9 +296,7 @@ export function SourceBatchDialog({
         itemId,
         decision,
       );
-      setBatches((current) =>
-        current.map((batch) => (batch.id === batchId ? updated : batch)),
-      );
+      replaceBatch(updated);
       await onSourcesChanged();
     } catch (caught) {
       setActionError(
@@ -298,7 +312,7 @@ export function SourceBatchDialog({
     staged.some((row) => row.sensitivity !== "course");
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent
         closeLabel={t("common.close")}
         data-testid="add-sources-dialog"

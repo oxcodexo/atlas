@@ -1,6 +1,7 @@
 import type { TFunction } from "i18next";
 
 import { hasTranslation } from "./i18n";
+import type { BadgeProps } from "./components/ui/badge";
 import type {
   SourceCourse,
   SourceFormat,
@@ -28,29 +29,21 @@ export const SENSITIVITIES: SourceSensitivity[] = [
   "restricted",
 ];
 
-export const SOURCE_STATUSES: SourceStatus[] = [
+export const SOURCE_FILTER_STATUSES: SourceStatus[] = [
   "queued",
   "processing",
   "ready",
   "failed",
-  "superseded",
   "archived",
 ];
-
-export const SOURCE_STATUS_CLASS: Record<SourceStatus, string> = {
-  queued: "pending",
-  processing: "pending",
-  ready: "ok",
-  failed: "down",
-  superseded: "neutral",
-  archived: "neutral",
-};
 
 export const SENSITIVITY_CLASS: Record<SourceSensitivity, string> = {
   course: "neutral",
   personal: "pending",
   restricted: "down",
 };
+
+export type SourceBadgeVariant = NonNullable<BadgeProps["variant"]>;
 
 export function isSourceInFlight(status: SourceStatus): boolean {
   return status === "queued" || status === "processing";
@@ -109,15 +102,6 @@ export function blockKindLabel(t: TFunction, kind: string): string {
   const key = `viewer.blockKind.${kind}`;
   return hasTranslation(key) ? t(key) : kind;
 }
-
-export type SourceBadgeVariant =
-  | "default"
-  | "secondary"
-  | "outline"
-  | "muted"
-  | "destructive"
-  | "success"
-  | "warning";
 
 export function sourceStatusBadgeVariant(
   status: SourceStatus,
