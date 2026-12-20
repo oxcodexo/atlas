@@ -92,10 +92,15 @@ test("sensitivity badges and the cloud-chat warning are visible to the owner", a
     page.getByTestId(`source-sensitivity-${restrictedSource.id}`),
   ).toHaveText("Restricted");
 
-  await page.getByTestId("sources-sensitivity").selectOption("personal");
-  await expect(page.getByTestId("sources-sensitivity-warning")).toContainText(
+  await page.getByTestId("add-sources-button").click();
+  const dialog = page.getByTestId("add-sources-dialog");
+  await expect(dialog).toBeVisible();
+  await page.getByTestId("batch-default-sensitivity").selectOption("personal");
+  await expect(page.getByTestId("batch-sensitivity-warning")).toContainText(
     "never sent to 9Router",
   );
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
 
   await page.getByRole("link", { name: personalSource.title }).click();
   await expect(page.getByTestId("viewer-source-sensitivity")).toHaveText(

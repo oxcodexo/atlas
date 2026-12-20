@@ -90,7 +90,7 @@ test("source kind and format are separate badges and their filters compose with 
 
   await page.goto("/sources");
   await expect(
-    page.locator('label:has([data-testid="sources-kind"])'),
+    page.locator('label:has([data-testid="sources-kind-filter"])'),
   ).toContainText("Document type");
   const pdfCard = page.getByTestId(`source-${pdfSource.id}`);
   const docxCard = page.getByTestId(`source-${docxSource.id}`);
@@ -118,9 +118,10 @@ test("source kind and format are separate badges and their filters compose with 
   await expect(pdfCard).toBeVisible();
   await expect(docxCard).toHaveCount(0);
 
-  await page.getByLabel("Show archived sources").check();
-  await expect(pdfCard).toBeVisible();
+  const statusFilter = page.getByTestId("sources-status-filter");
+  await statusFilter.selectOption("archived");
   await expect(archivedCard).toBeVisible();
+  await expect(pdfCard).toHaveCount(0);
   await expect(docxCard).toHaveCount(0);
 
   await kindFilter.selectOption("slides");
@@ -130,7 +131,13 @@ test("source kind and format are separate badges and their filters compose with 
   await filter.selectOption("image");
   await expect(page.getByTestId("sources-empty-filtered")).toBeVisible();
   await filter.selectOption("pdf");
+  await expect(archivedCard).toBeVisible();
+
+  await statusFilter.selectOption("all");
+  await filter.selectOption("all");
   await expect(pdfCard).toBeVisible();
+  await expect(docxCard).toBeVisible();
+  await expect(archivedCard).toHaveCount(0);
 
   await page.getByRole("link", { name: "Settings" }).click();
   await page.getByRole("radio", { name: "French" }).click();
@@ -138,7 +145,7 @@ test("source kind and format are separate badges and their filters compose with 
   await page.getByRole("link", { name: "Sources" }).click();
 
   await expect(
-    page.locator('label:has([data-testid="sources-kind"])'),
+    page.locator('label:has([data-testid="sources-kind-filter"])'),
   ).toContainText("Type de document");
   await expect(pdfCard.getByTestId(`source-kind-${pdfSource.id}`)).toHaveText(
     "TD / exercices",

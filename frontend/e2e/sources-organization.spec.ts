@@ -1,0 +1,325 @@
+import { expect, test, type Page } from "@playwright/test";
+
+const password = process.env.ATLAS_E2E_PASSWORD ?? "atlas-e2e-password";
+const timestamp = "2026-12-17T10:00:00Z";
+
+const baseSource = {
+  media_type: "application/pdf",
+  sha256: "a".repeat(64),
+  size_bytes: 2048,
+  version: 1,
+  page_count: 2,
+  created_at: timestamp,
+  updated_at: timestamp,
+  archived_at: null,
+  job: null,
+};
+
+const adaSlides = {
+  ...baseSource,
+  id: "org-ada-slides",
+  document_id: "org-ada-slides-doc",
+  course: "ada",
+  kind: "slides",
+  sensitivity: "course",
+  title: "Structures de données",
+  filename: "ada_cours.pdf",
+  format: "pdf",
+  status: "ready",
+};
+
+const adaNotes = {
+  ...baseSource,
+  id: "org-ada-notes",
+  document_id: "org-ada-notes-doc",
+  course: "ada",
+  kind: "notes",
+  sensitivity: "personal",
+  title: "Notes privées",
+  filename: "ada_notes.png",
+  media_type: "image/png",
+  format: "image",
+  sha256: "b".repeat(64),
+  status: "processing",
+};
+
+const eulerTd = {
+  ...baseSource,
+  id: "org-euler-td",
+  document_id: "org-euler-td-doc",
+  course: "euler",
+  kind: "td",
+  sensitivity: "restricted",
+  title: "TD algèbre",
+  filename: "euler_td.docx",
+  media_type:
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  format: "docx",
+  sha256: "c".repeat(64),
+  status: "failed",
+};
+
+const turingExam = {
+  ...baseSource,
+  id: "org-turing-exam",
+  document_id: "org-turing-exam-doc",
+  course: "turing",
+  kind: "exam",
+  sensitivity: "course",
+  title: "Examen ML",
+  filename: "turing_exam.pptx",
+  media_type:
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  format: "pptx",
+  sha256: "d".repeat(64),
+  status: "queued",
+};
+
+const archivedShannon = {
+  ...baseSource,
+  id: "org-archived",
+  document_id: "org-archived-doc",
+  course: "shannon",
+  kind: "exam",
+  sensitivity: "course",
+  title: "Ancien examen",
+  filename: "archive.pdf",
+  format: "pdf",
+  sha256: "e".repeat(64),
+  status: "archived",
+  archived_at: "2026-12-18T10:00:00Z",
+};
+
+async function signIn(page: Page) {
+  await page.goto("/login");
+  await page.getByLabel("Username").fill("student");
+  await page.getByLabel("Password").fill(password);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page).toHaveURL("http://127.0.0.1:8010/wiki");
+}
+
+async function useEnglish(page: Page) {
+  await page.goto("/settings");
+  const english = page.locator('input[name="language"][value="en"]');
+  if (!(await english.isChecked())) {
+    await english.click();
+    await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
+  }
+}
+
+async function mockSources(page: Page) {
+  const active = [adaSlides, adaNotes, eulerTd, turingExam];
+  await page.route(/\/api\/sources(\?.*)?$/, async (route) => {
+    if (route.request().method() !== "GET") {
+      await route.continue();
+      return;
+    }
+    const url = new URL(route.request().url());
+    const includeArchived =
+      url.searchParams.get("include_archived") === "true";
+    await route.fulfill({
+      json: {
+        items: includeArchived ? [...active, archivedShannon] : active,
+      },
+    });
+  });
+  await page.route(/\/api\/sources\/batches(?:\?.*)?$/, async (route) => {
+    if (route.request().method() === "GET") {
+      await route.fulfill({ json: { items: [] } });
+      return;
+    }
+    await route.continue();
+  });
+}
+
+test("Sources group by tutor, persist collapse state, filter from the URL, and reproduce copied links", async ({
+  page,
+  context,
+}) => {
+  await signIn(page);
+  await useEnglish(page);
+  await mockSources(page);
+
+  await page.goto("/sources");
+  const sections = page.locator('[data-testid^="sources-tutor-section-"]');
+  await expect(sections).toHaveCount(3);
+  expect(
+    await sections.evaluateAll((elements) =>
+      elements.map((element) => element.getAttribute("data-testid")),
+    ),
+  ).toEqual([
+    "sources-tutor-section-ada",
+    "sources-tutor-section-euler",
+    "sources-tutor-section-turing",
+  ]);
+  await expect(page.getByTestId("sources-tutor-count-ada")).toHaveText(
+    "2 sources",
+  );
+  await expect(page.getByTestId("sources-tutor-count-euler")).toHaveText(
+    "1 source",
+  );
+  await expect(page.getByTestId("sources-tutor-count-turing")).toHaveText(
+    "1 source",
+  );
+  await expect(
+    page.getByTestId("sources-tutor-section-codd"),
+  ).toHaveCount(0);
+  await expect(
+    page.getByTestId("sources-tutor-section-shannon"),
+  ).toHaveCount(0);
+
+  const adaToggle = page.getByTestId("sources-tutor-toggle-ada");
+  await expect(adaToggle).toHaveAttribute("aria-expanded", "true");
+  await expect(page.getByTestId("source-org-ada-slides")).toBeVisible();
+  await adaToggle.click();
+  await expect(adaToggle).toHaveAttribute("aria-expanded", "false");
+  await expect(page.getByTestId("source-org-ada-slides")).toHaveCount(0);
+  await expect(page.getByTestId("sources-tutor-count-ada")).toHaveText(
+    "2 sources",
+  );
+  await expect(page.getByTestId("source-org-euler-td")).toBeVisible();
+
+  await page.reload();
+  await expect(
+    page.getByTestId("sources-tutor-toggle-ada"),
+  ).toHaveAttribute("aria-expanded", "false");
+  await expect(page.getByTestId("source-org-ada-slides")).toHaveCount(0);
+  await page.getByTestId("sources-tutor-toggle-ada").click();
+  await expect(page.getByTestId("source-org-ada-slides")).toBeVisible();
+
+  await page.getByTestId("sources-tutor-filter").selectOption("codd");
+  await expect(page).toHaveURL(/tutor=codd/);
+  await expect(sections).toHaveCount(1);
+  await expect(page.getByTestId("sources-tutor-section-codd")).toBeVisible();
+  await expect(page.getByTestId("sources-tutor-count-codd")).toHaveText(
+    "0 sources",
+  );
+  await expect(page.getByTestId("sources-empty-filtered")).toBeVisible();
+  await page.reload();
+  await expect(page.getByTestId("sources-tutor-filter")).toHaveValue("codd");
+  await expect(page.getByTestId("sources-tutor-section-codd")).toBeVisible();
+  await page.getByTestId("sources-clear-filters").click();
+  await expect(sections).toHaveCount(3);
+
+  const search = page.getByTestId("sources-search");
+  await search.fill("euler_td");
+  await expect(page).toHaveURL(/q=euler_td/);
+  await expect(page.getByTestId("source-org-euler-td")).toBeVisible();
+  await expect(page.getByTestId("source-org-ada-slides")).toHaveCount(0);
+  await search.fill("notes privées");
+  await expect(page.getByTestId("source-org-ada-notes")).toBeVisible();
+  await expect(page.getByTestId("source-org-ada-slides")).toHaveCount(0);
+  await search.fill("slides");
+  await expect(page.getByTestId("sources-empty-filtered")).toBeVisible();
+  await search.fill("ada cours");
+  await expect(page.getByTestId("sources-empty-filtered")).toBeVisible();
+  await search.fill("ada_cours");
+  await expect(page.getByTestId("source-org-ada-slides")).toBeVisible();
+
+  await page.getByTestId("sources-clear-filters").click();
+  await search.fill("ada");
+  await page.getByTestId("sources-tutor-filter").selectOption("ada");
+  await page.getByTestId("sources-kind-filter").selectOption("slides");
+  await page.getByTestId("sources-format-filter").selectOption("pdf");
+  await page.getByTestId("sources-status-filter").selectOption("ready");
+  await page.getByTestId("sources-sensitivity-filter").selectOption("course");
+  await expect(page.getByTestId("source-org-ada-slides")).toBeVisible();
+  await expect(page.getByTestId("source-org-ada-notes")).toHaveCount(0);
+  const params = new URL(page.url()).searchParams;
+  expect(params.get("q")).toBe("ada");
+  expect(params.get("tutor")).toBe("ada");
+  expect(params.get("kind")).toBe("slides");
+  expect(params.get("format")).toBe("pdf");
+  expect(params.get("status")).toBe("ready");
+  expect(params.get("sensitivity")).toBe("course");
+
+  const copied = await context.newPage();
+  await mockSources(copied);
+  await copied.goto(page.url());
+  await expect(copied.getByTestId("sources-search")).toHaveValue("ada");
+  await expect(copied.getByTestId("sources-tutor-filter")).toHaveValue("ada");
+  await expect(copied.getByTestId("sources-kind-filter")).toHaveValue(
+    "slides",
+  );
+  await expect(copied.getByTestId("sources-format-filter")).toHaveValue("pdf");
+  await expect(copied.getByTestId("sources-status-filter")).toHaveValue(
+    "ready",
+  );
+  await expect(copied.getByTestId("sources-sensitivity-filter")).toHaveValue(
+    "course",
+  );
+  await expect(copied.getByTestId("source-org-ada-slides")).toBeVisible();
+  await expect(copied.getByTestId("source-org-ada-notes")).toHaveCount(0);
+  await copied.close();
+
+  await page.getByTestId("sources-clear-filters").click();
+  expect(new URL(page.url()).search).toBe("");
+  await page.getByTestId("sources-status-filter").selectOption("archived");
+  await expect(page).toHaveURL(/status=archived/);
+  await expect(page.getByTestId("source-org-archived")).toBeVisible();
+  await expect(page.getByTestId("source-org-ada-slides")).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByTestId("source-org-archived")).toBeVisible();
+});
+
+test("Add sources dialog stages drag-and-dropped mixed files and fills mobile screens", async ({
+  page,
+}) => {
+  await signIn(page);
+  await useEnglish(page);
+  await mockSources(page);
+  await page.route(/\/api\/sources(\?.*)?$/, (route) =>
+    route.fulfill({ json: { items: [] } }),
+  );
+
+  await page.goto("/sources");
+  await expect(page.getByTestId("sources-empty")).toBeVisible();
+  await page.getByTestId("add-sources-button").click();
+  const dialog = page.getByTestId("add-sources-dialog");
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText("Add sources");
+
+  await page.getByTestId("batch-dropzone").evaluate((element) => {
+    const dataTransfer = new DataTransfer();
+    dataTransfer.items.add(
+      new File(["pdf bytes"], "drag_exam_2026.pdf", {
+        type: "application/pdf",
+      }),
+    );
+    dataTransfer.items.add(
+      new File(["png bytes"], "notes_perso.png", { type: "image/png" }),
+    );
+    for (const type of ["dragenter", "dragover", "drop"]) {
+      element.dispatchEvent(
+        new DragEvent(type, {
+          bubbles: true,
+          cancelable: true,
+          dataTransfer,
+        }),
+      );
+    }
+  });
+
+  await expect(page.getByTestId("batch-staged-row-0")).toContainText(
+    "drag_exam_2026.pdf",
+  );
+  await expect(page.getByTestId("batch-title-0")).toHaveValue(
+    "Drag exam 2026",
+  );
+  await expect(page.getByTestId("batch-kind-0")).toHaveValue("exam");
+  await expect(page.getByTestId("batch-title-1")).toHaveValue("Notes perso");
+  await expect(page.getByTestId("batch-kind-1")).toHaveValue("notes");
+
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByTestId("add-sources-button").click();
+  await expect(dialog).toBeVisible();
+  const box = await dialog.boundingBox();
+  expect(box).not.toBeNull();
+  expect(box?.width).toBeGreaterThanOrEqual(385);
+  expect(box?.height).toBeGreaterThanOrEqual(820);
+  await page.getByRole("button", { name: "Close" }).click();
+  await expect(dialog).toBeHidden();
+});

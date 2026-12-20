@@ -1,6 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useParams, useSearchParams } from "react-router-dom";
+import {
+  ArrowLeft,
+  Copy,
+  RefreshCw,
+  ShieldAlert,
+  Upload,
+} from "lucide-react";
 
 import {
   archiveSource,
@@ -12,11 +19,20 @@ import {
   type SourcePage,
 } from "../api";
 import { TechnicalDetails } from "../components/TechnicalDetails";
+import { Badge } from "../components/ui/badge";
+import { Button } from "../components/ui/button";
+import { Card } from "../components/ui/card";
+import { Input } from "../components/ui/input";
+import { Label } from "../components/ui/label";
+import {
+  EmptyState,
+  ErrorState,
+  LoadingState,
+} from "../components/ui/state";
 import { translateApiError } from "../errors";
 import { formatDate, formatNumber } from "../format";
+import { cn } from "../lib/utils";
 import {
-  SENSITIVITY_CLASS,
-  SOURCE_STATUS_CLASS,
   blockKindLabel,
   courseDescription,
   engineLabel,
@@ -24,7 +40,9 @@ import {
   isSourceInFlight,
   jobStatusLabel,
   kindLabel,
+  sensitivityBadgeVariant,
   sensitivityLabel,
+  sourceStatusBadgeVariant,
   stageLabel,
   statusLabel,
 } from "../sources";
@@ -80,6 +98,16 @@ function blockMatchingQuote(
   );
 }
 
+function jobBadgeVariant(status: string) {
+  if (status === "succeeded") {
+    return "success" as const;
+  }
+  if (status === "dead" || status === "failed" || status === "cancelled") {
+    return "destructive" as const;
+  }
+  return "warning" as const;
+}
+
 export function SourceViewerPage() {
   const { t, i18n } = useTranslation();
   const { sourceId = "" } = useParams();
@@ -113,7 +141,7 @@ export function SourceViewerPage() {
     source !== null && isSourceInFlight(source.status),
   );
 
-  const pages = source?.pages ?? [];
+  const pages = useMemo(() => source?.pages ?? [], [source]);
   const pageParam = Number(searchParams.get("page") ?? "1");
   const selectedPage =
     pages.find((page) => page.page_number === pageParam) ?? pages[0] ?? null;
@@ -183,7 +211,6 @@ export function SourceViewerPage() {
 
   async function handleVersionUpload(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const form = event.currentTarget;
     if (source === null || versionFile === null) {
       setVersionError(t("viewer.chooseFile"));
       return;
@@ -193,10 +220,6 @@ export function SourceViewerPage() {
     try {
       const created = await uploadSourceVersion(source.id, versionFile);
       setVersionFile(null);
-      const input = form.querySelector<HTMLInputElement>('input[type="file"]');
-      if (input) {
-        input.value = "";
-      }
       window.location.assign(`/sources/${created.id}`);
     } catch (caught) {
       setVersionError(translateApiError(caught, t, "viewer.versionFailed"));
@@ -226,130 +249,178 @@ export function SourceViewerPage() {
   }
 
   if (loading && source === null) {
-    return <p className="muted">{t("viewer.loading")}</p>;
+    return <LoadingState label={t("viewer.loading")} testId="viewer-loading" />;
   }
 
   if (error && source === null) {
     return (
-      <section className="page-section">
-        <p className="form-error" role="alert">
-          {error}
-        </p>
-        <Link to="/sources">{t("viewer.back")}</Link>
+      <section className="grid gap-4">
+        <ErrorState message={error} testId="viewer-error" />
+        <div>
+          <Button asChild variant="outline" size="sm">
+            <Link to="/sources">
+              <ArrowLeft aria-hidden="true" />
+              {t("sources.title")}
+            </Link>
+          </Button>
+        </div>
       </section>
     );
   }
 
   if (source === null) {
-    return <p className="muted">{t("viewer.notFound")}</p>;
+    return (
+      <EmptyState
+        title={t("viewer.notFound")}
+        testId="viewer-not-found"
+        action={
+          <Button asChild variant="outline" size="sm">
+            <Link to="/sources">{t("sources.title")}</Link>
+          </Button>
+        }
+      />
+    );
   }
 
   const job = source.job;
   const inFlight = isSourceInFlight(source.status);
 
   return (
-    <section className="page-section">
-      <header className="page-heading">
-        <div>
-          <p className="eyebrow">
-            <Link to="/sources">{t("sources.title")}</Link> /{" "}
-            {courseDescription(t, source.course)}
+    <section className="grid gap-5">
+      <header className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+        <div className="min-w-0 space-y-2">
+          <p className="m-0 flex flex-wrap items-center gap-2 text-xs font-bold uppercase tracking-[0.14em] text-primary">
+            <Link
+              to="/sources"
+              className="inline-flex items-center gap-1 text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+            >
+              <ArrowLeft className="size-3.5" aria-hidden="true" />
+              {t("sources.title")}
+            </Link>
+            <span className="text-muted-foreground">/</span>
+            <span className="text-muted-foreground">
+              {courseDescription(t, source.course)}
+            </span>
           </p>
-          <h1>{source.title}</h1>
-          <p className="muted">
-            {source.filename} · v
-            {formatNumber(source.version, i18n.language)} ·{" "}
-            {source.page_count !== null
-              ? t("sources.pageCount", {
-                  count: source.page_count,
-                  formatted: formatNumber(source.page_count, i18n.language),
-                })
-              : t("viewer.pagesUnknown")}{" "}
-            ·{" "}
-            <span className="badge neutral" data-testid="viewer-source-kind">
+          <h1 className="m-0 break-words text-3xl font-bold tracking-tight text-foreground sm:text-4xl">
+            {source.title}
+          </h1>
+          <div className="flex flex-wrap items-center gap-1.5 text-sm text-muted-foreground">
+            <span className="break-all font-medium text-foreground">
+              {source.filename}
+            </span>
+            <span aria-hidden="true">·</span>
+            <span>v{formatNumber(source.version, i18n.language)}</span>
+            <span aria-hidden="true">·</span>
+            <span>
+              {source.page_count !== null
+                ? t("sources.pageCount", {
+                    count: source.page_count,
+                    formatted: formatNumber(source.page_count, i18n.language),
+                  })
+                : t("viewer.pagesUnknown")}
+            </span>
+            <Badge variant="outline" data-testid="viewer-source-kind">
               {kindLabel(t, source.kind)}
-            </span>{" "}
-            <span className="badge neutral" data-testid="viewer-source-format">
+            </Badge>
+            <Badge variant="outline" data-testid="viewer-source-format">
               {formatLabel(t, source.format)}
-            </span>{" "}
-            <span
-              className={`badge ${SENSITIVITY_CLASS[source.sensitivity]}`}
+            </Badge>
+            <Badge
+              variant={sensitivityBadgeVariant(source.sensitivity)}
               data-testid="viewer-source-sensitivity"
             >
               {sensitivityLabel(t, source.sensitivity)}
-            </span>{" "}
-            <span className={`badge ${SOURCE_STATUS_CLASS[source.status]}`}>
+            </Badge>
+            <Badge variant={sourceStatusBadgeVariant(source.status)}>
               {statusLabel(t, source.status)}
-            </span>
-          </p>
+            </Badge>
+          </div>
         </div>
-        <div className="source-actions">
-          <button
+        <div className="flex flex-wrap items-center gap-2 lg:justify-end">
+          <Button
             type="button"
-            className="ghost"
+            variant="outline"
+            size="sm"
+            data-testid="viewer-copy-citation"
             onClick={() => void copyCitation()}
             disabled={!selectedPage}
           >
+            <Copy aria-hidden="true" />
             {copied ? t("viewer.copied") : t("viewer.copyCitation")}
-          </button>
-          <button
+          </Button>
+          <Button
             type="button"
-            className="ghost"
+            variant="ghost"
+            size="sm"
+            data-testid="viewer-reingest"
             onClick={() => void handleReingest()}
             disabled={busy || inFlight}
           >
+            <RefreshCw aria-hidden="true" />
             {t("sources.reingest")}
-          </button>
+          </Button>
           {source.status !== "archived" ? (
-            <button
+            <Button
               type="button"
-              className="ghost danger"
+              variant="ghost"
+              size="sm"
+              className="text-destructive hover:text-destructive"
+              data-testid="viewer-archive"
               onClick={() => void handleArchive()}
               disabled={busy}
             >
               {t("sources.archive")}
-            </button>
+            </Button>
           ) : null}
         </div>
       </header>
 
-      {error ? (
-        <p className="form-error" role="alert">
-          {error}
-        </p>
-      ) : null}
+      {error ? <ErrorState message={error} testId="viewer-action-error" /> : null}
 
       {source.sensitivity !== "course" ? (
-        <article
-          className="panel note sensitivity-warning"
+        <Card
+          className="border-warning/50 bg-warning-soft/60 p-4"
           data-testid="viewer-sensitivity-warning"
         >
-          <h2>{t("sensitivity.localTitle")}</h2>
-          <p className="muted">{t("sensitivity.localOnlyWarning")}</p>
-        </article>
+          <div className="flex items-start gap-3">
+            <ShieldAlert
+              className="mt-0.5 size-5 shrink-0 text-warning"
+              aria-hidden="true"
+            />
+            <div className="space-y-1">
+              <h2 className="m-0 text-sm font-semibold text-warning">
+                {t("sensitivity.localTitle")}
+              </h2>
+              <p className="m-0 text-sm leading-relaxed text-warning">
+                {t("sensitivity.localOnlyWarning")}
+              </p>
+            </div>
+          </div>
+        </Card>
       ) : null}
 
       {job ? (
-        <article className="panel">
-          <div className="job-heading">
-            <h2>{t("viewer.ingestionJob")}</h2>
-            <span
-              className={`badge ${
-                job.status === "succeeded"
-                  ? "ok"
-                  : job.status === "dead" || job.status === "failed"
-                    ? "down"
-                    : "pending"
-              }`}
-            >
+        <Card className="grid gap-3 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="m-0 text-sm font-semibold text-foreground">
+              {t("viewer.ingestionJob")}
+            </h2>
+            <Badge variant={jobBadgeVariant(job.status)}>
               {jobStatusLabel(t, job.status)} ·{" "}
               {formatNumber(job.progress, i18n.language)}%
-            </span>
+            </Badge>
           </div>
-          <div className="job-progress" aria-hidden="true">
-            <span style={{ width: `${job.progress}%` }} />
+          <div
+            className="h-2 w-full overflow-hidden rounded-full bg-muted"
+            aria-hidden="true"
+          >
+            <span
+              className="block h-full rounded-full bg-primary transition-[width]"
+              style={{ width: `${job.progress}%` }}
+            />
           </div>
-          <p className="muted job-caption">
+          <p className="m-0 text-xs text-muted-foreground">
             {t("viewer.attempt", {
               attempts: formatNumber(job.attempts, i18n.language),
               max: formatNumber(job.max_attempts, i18n.language),
@@ -364,56 +435,76 @@ export function SourceViewerPage() {
           {job.last_error ? (
             <TechnicalDetails>{job.last_error}</TechnicalDetails>
           ) : null}
-        </article>
+        </Card>
       ) : null}
 
-      <div className="source-viewer">
-        <aside className="panel page-list" aria-label={t("viewer.pageAria")}>
-          <h2>{t("viewer.pages")}</h2>
-          {pages.length === 0 ? (
-            <p className="muted">{t("viewer.noPagesExtracted")}</p>
-          ) : null}
-          <ol>
-            {pages.map((page) => (
-              <li key={page.id}>
-                <button
-                  type="button"
-                  className={
-                    page.page_number === selectedPage?.page_number
-                      ? "page-link active"
-                      : "page-link"
-                  }
-                  onClick={() => selectPage(page.page_number)}
-                >
-                  <span>
-                    {t("viewer.pageButton", {
-                      number: formatNumber(page.page_number, i18n.language),
-                    })}
-                  </span>
-                  <span className="badge neutral">
-                    {engineLabel(t, page.engine)}
-                  </span>
-                  <span
-                    className={`badge ${
-                      page.quality_status === "pass" ? "ok" : "down"
-                    }`}
-                  >
-                    {page.quality_status === "pass"
-                      ? t("viewer.qualityOk")
-                      : t("viewer.qualityFailed")}
-                  </span>
-                </button>
-              </li>
-            ))}
-          </ol>
+      <div className="grid gap-4 lg:grid-cols-[minmax(11rem,15rem)_minmax(0,1fr)] lg:items-start">
+        <aside aria-label={t("viewer.pageAria")}>
+          <Card className="grid gap-3 p-4">
+            <h2 className="m-0 text-sm font-semibold text-foreground">
+              {t("viewer.pages")}
+            </h2>
+            {pages.length === 0 ? (
+              <p className="m-0 text-sm text-muted-foreground">
+                {t("viewer.noPagesExtracted")}
+              </p>
+            ) : null}
+            <ol className="m-0 grid max-h-[70vh] list-none gap-1.5 overflow-auto p-0">
+              {pages.map((page) => {
+                const active = page.page_number === selectedPage?.page_number;
+                return (
+                  <li key={page.id}>
+                    <Button
+                      type="button"
+                      variant={active ? "secondary" : "ghost"}
+                      size="sm"
+                      className={cn(
+                        "page-link h-auto w-full justify-between gap-2 border text-left",
+                        active
+                          ? "active border-primary bg-accent text-accent-foreground hover:bg-accent"
+                          : "border-transparent",
+                      )}
+                      data-testid={`viewer-page-${page.page_number}`}
+                      onClick={() => selectPage(page.page_number)}
+                    >
+                      <span>
+                        {t("viewer.pageButton", {
+                          number: formatNumber(
+                            page.page_number,
+                            i18n.language,
+                          ),
+                        })}
+                      </span>
+                      <span className="flex shrink-0 items-center gap-1">
+                        <Badge variant="muted">
+                          {engineLabel(t, page.engine)}
+                        </Badge>
+                        <Badge
+                          variant={
+                            page.quality_status === "pass"
+                              ? "success"
+                              : "destructive"
+                          }
+                        >
+                          {page.quality_status === "pass"
+                            ? t("viewer.qualityOk")
+                            : t("viewer.qualityFailed")}
+                        </Badge>
+                      </span>
+                    </Button>
+                  </li>
+                );
+              })}
+            </ol>
+          </Card>
         </aside>
 
-        <div className="viewer-main">
+        <div className="grid min-w-0 gap-4">
           {selectedPage ? (
             <>
-              <article className="panel">
-                <div className="viewer-heading">
-                  <h2>
+              <Card className="grid gap-3 p-4">
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <h2 className="m-0 text-lg font-semibold text-foreground">
                     {t("viewer.pageButton", {
                       number: formatNumber(
                         selectedPage.page_number,
@@ -421,7 +512,7 @@ export function SourceViewerPage() {
                       ),
                     })}
                   </h2>
-                  <span className="muted">
+                  <span className="text-xs text-muted-foreground">
                     {engineLabel(t, selectedPage.engine)} ·{" "}
                     {t("viewer.quality", {
                       percent: formatNumber(
@@ -434,14 +525,19 @@ export function SourceViewerPage() {
                       : ""}
                   </span>
                 </div>
-                <p className="muted viewer-hint">{t("viewer.reconstructedHint")}</p>
+                <p className="m-0 text-xs leading-relaxed text-muted-foreground">
+                  {t("viewer.reconstructedHint")}
+                </p>
                 <div
-                  className="page-preview"
+                  className="relative w-full overflow-hidden rounded-lg border border-border bg-card"
                   style={{
                     aspectRatio:
                       selectedPage.width && selectedPage.height
                         ? `${selectedPage.width} / ${selectedPage.height}`
                         : "1 / 1.414",
+                    backgroundImage:
+                      "linear-gradient(color-mix(in srgb, var(--foreground) 4%, transparent) 1px, transparent 1px), linear-gradient(90deg, color-mix(in srgb, var(--foreground) 4%, transparent) 1px, transparent 1px)",
+                    backgroundSize: "2rem 2rem",
                   }}
                 >
                   {selectedPage.blocks.map((block, index) =>
@@ -449,7 +545,14 @@ export function SourceViewerPage() {
                       <button
                         type="button"
                         key={`${block.kind}-${index}`}
-                        className={`page-block ${block.kind}`}
+                        className={cn(
+                          "absolute cursor-pointer border border-dashed p-0 transition-colors hover:bg-accent/70",
+                          block.kind === "table"
+                            ? "border-warning/60 bg-warning-soft/60"
+                            : block.kind === "formula"
+                              ? "border-primary/50 bg-accent/70"
+                              : "border-primary/35 bg-primary/10",
+                        )}
                         style={{
                           left: `${block.bbox[0] * 100}%`,
                           top: `${block.bbox[1] * 100}%`,
@@ -463,7 +566,7 @@ export function SourceViewerPage() {
                   )}
                   {highlight ? (
                     <span
-                      className="bbox-highlight"
+                      className="pointer-events-none absolute border-2 border-warning bg-highlight/60 shadow-[0_0_0_2px_color-mix(in_srgb,var(--highlight)_45%,transparent)]"
                       style={{
                         left: `${highlight[0] * 100}%`,
                         top: `${highlight[1] * 100}%`,
@@ -475,94 +578,129 @@ export function SourceViewerPage() {
                   ) : null}
                 </div>
                 {quote ? (
-                  <blockquote className="quote" data-testid="source-quote">
+                  <blockquote
+                    className="m-0 rounded-r-lg border-l-4 border-warning bg-warning-soft px-4 py-3 text-sm leading-relaxed text-foreground"
+                    data-testid="source-quote"
+                  >
                     {t("viewer.quoteOpen")}
                     <span data-testid="source-quote-text">{quote}</span>
                     {t("viewer.quoteClose")}
                     {quoteBlock === null && !bbox ? (
-                      <span className="muted">
+                      <span className="text-muted-foreground">
                         {t("viewer.quoteNotLocated")}
                       </span>
                     ) : null}
                   </blockquote>
                 ) : null}
-              </article>
+              </Card>
 
-              <article className="panel">
-                <h2>{t("viewer.extractedText")}</h2>
-                <pre className="extracted">
-                  {selectedPage.markdown || selectedPage.text || t("viewer.emptyPage")}
+              <Card className="grid gap-3 p-4">
+                <h2 className="m-0 text-sm font-semibold text-foreground">
+                  {t("viewer.extractedText")}
+                </h2>
+                <pre className="extracted m-0 max-h-[36rem] overflow-auto whitespace-pre-wrap break-words rounded-lg border border-border bg-muted/40 p-4 font-mono text-xs leading-relaxed text-foreground">
+                  {selectedPage.markdown ||
+                    selectedPage.text ||
+                    t("viewer.emptyPage")}
                 </pre>
-              </article>
+              </Card>
 
-              <article className="panel">
-                <h2>{t("viewer.blocks")}</h2>
-                <ul className="block-list">
+              <Card className="grid gap-3 p-4">
+                <h2 className="m-0 text-sm font-semibold text-foreground">
+                  {t("viewer.blocks")}
+                </h2>
+                <ul className="block-list m-0 grid list-none gap-1.5 p-0">
                   {selectedPage.blocks.length === 0 ? (
-                    <li className="muted">{t("viewer.noBlocks")}</li>
+                    <li className="text-sm text-muted-foreground">
+                      {t("viewer.noBlocks")}
+                    </li>
                   ) : null}
                   {selectedPage.blocks.map((block, index) => (
                     <li key={`${block.kind}-${index}`}>
-                      <button
+                      <Button
                         type="button"
-                        className="block-link"
+                        variant="outline"
+                        size="sm"
+                        className="block-link h-auto w-full items-start justify-start gap-2 whitespace-normal border-border bg-card p-2 text-left text-xs font-normal text-foreground hover:bg-accent"
                         onClick={() => selectBlock(block)}
                         disabled={block.bbox === null}
                       >
-                        <span
-                          className={`badge ${
+                        <Badge
+                          variant={
                             block.kind === "table"
-                              ? "pending"
+                              ? "warning"
                               : block.kind === "formula"
-                                ? "neutral"
-                                : "ok"
-                          }`}
+                                ? "secondary"
+                                : "success"
+                          }
+                          className="shrink-0"
                         >
                           {blockKindLabel(t, block.kind)}
+                        </Badge>
+                        <span className="min-w-0 break-words">
+                          {block.text.slice(0, 300)}
                         </span>
-                        <span>{block.text.slice(0, 300)}</span>
-                      </button>
+                      </Button>
                     </li>
                   ))}
                 </ul>
-              </article>
+              </Card>
             </>
           ) : (
-            <article className="panel note">
-              <p className="muted">
+            <Card className="p-6">
+              <p
+                className="m-0 text-sm text-muted-foreground"
+                data-testid="viewer-no-pages"
+              >
                 {inFlight ? t("viewer.ingesting") : t("viewer.noPages")}
               </p>
-            </article>
+            </Card>
           )}
         </div>
       </div>
 
-      <article className="panel">
-        <h2>{t("viewer.replaceTitle")}</h2>
-        <p className="muted">{t("viewer.replaceBody")}</p>
+      <Card className="grid gap-3 p-4">
+        <div className="space-y-1">
+          <h2 className="m-0 text-sm font-semibold text-foreground">
+            {t("viewer.replaceTitle")}
+          </h2>
+          <p className="m-0 text-sm text-muted-foreground">
+            {t("viewer.replaceBody")}
+          </p>
+        </div>
         <form
-          className="version-form"
+          className="flex flex-wrap items-center gap-3"
           onSubmit={(event) => void handleVersionUpload(event)}
         >
-          <input
+          <Label htmlFor="viewer-version-file" className="sr-only">
+            {t("sources.file")}
+          </Label>
+          <Input
+            id="viewer-version-file"
             type="file"
+            data-testid="viewer-version-file"
             accept=".pdf,.docx,.pptx,.png,.jpg,.jpeg,.webp,.tif,.tiff,.bmp"
+            className="h-auto max-w-md cursor-pointer border-border bg-card p-1.5 text-xs file:mr-3 file:cursor-pointer file:rounded-md file:border-0 file:bg-secondary file:px-2.5 file:py-1.5 file:text-xs file:font-semibold file:text-secondary-foreground hover:file:bg-accent"
             onChange={(event) => setVersionFile(event.target.files?.[0] ?? null)}
           />
-          <button
+          <Button
             type="submit"
-            className="primary"
+            size="sm"
+            data-testid="viewer-create-version"
             disabled={busy || versionFile === null}
           >
+            <Upload aria-hidden="true" />
             {t("viewer.createVersion")}
-          </button>
+          </Button>
           {versionError ? (
-            <p className="form-error" role="alert">
-              {versionError}
-            </p>
+            <ErrorState
+              message={versionError}
+              testId="viewer-version-error"
+              className="basis-full"
+            />
           ) : null}
         </form>
-      </article>
+      </Card>
     </section>
   );
 }

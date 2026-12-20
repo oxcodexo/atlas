@@ -28,6 +28,15 @@ export const SENSITIVITIES: SourceSensitivity[] = [
   "restricted",
 ];
 
+export const SOURCE_STATUSES: SourceStatus[] = [
+  "queued",
+  "processing",
+  "ready",
+  "failed",
+  "superseded",
+  "archived",
+];
+
 export const SOURCE_STATUS_CLASS: Record<SourceStatus, string> = {
   queued: "pending",
   processing: "pending",
@@ -101,3 +110,41 @@ export function blockKindLabel(t: TFunction, kind: string): string {
   return hasTranslation(key) ? t(key) : kind;
 }
 
+export type SourceBadgeVariant =
+  | "default"
+  | "secondary"
+  | "outline"
+  | "muted"
+  | "destructive"
+  | "success"
+  | "warning";
+
+export function sourceStatusBadgeVariant(
+  status: SourceStatus,
+): SourceBadgeVariant {
+  switch (status) {
+    case "ready":
+      return "success";
+    case "failed":
+      return "destructive";
+    case "queued":
+    case "processing":
+      return "warning";
+    case "archived":
+    case "superseded":
+      return "muted";
+  }
+}
+
+export function sensitivityBadgeVariant(
+  sensitivity: SourceSensitivity,
+): SourceBadgeVariant {
+  switch (sensitivity) {
+    case "course":
+      return "secondary";
+    case "personal":
+      return "warning";
+    case "restricted":
+      return "destructive";
+  }
+}

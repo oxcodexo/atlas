@@ -330,6 +330,8 @@ test("batch import detects metadata, applies overrides, tracks per-file progress
   );
 
   await page.goto("/sources");
+  await page.getByTestId("add-sources-button").click();
+  await expect(page.getByTestId("add-sources-dialog")).toBeVisible();
 
   await page.getByTestId("batch-files-input").setInputFiles([
     {
@@ -474,6 +476,7 @@ test("batch import detects metadata, applies overrides, tracks per-file progress
 
   // Reloading the page recovers the durable batch and its per-file states.
   await page.reload();
+  await page.getByTestId("add-sources-button").click();
   await expect(page.getByTestId(`batch-${batchId}`)).toBeVisible();
   await expect(page.getByTestId("batch-item-state-item-2")).toHaveText(
     "Converting",
@@ -691,6 +694,8 @@ test("batch duplicate hashes offer per-file skip and add-as-new-version choices 
   );
 
   await page.goto("/sources");
+  await page.getByTestId("add-sources-button").click();
+  await expect(page.getByTestId("add-sources-dialog")).toBeVisible();
 
   const duplicateOneRow = page.getByTestId("batch-item-duplicate-item-1");
   await expect(duplicateOneRow).toContainText("Mon examen");
@@ -737,6 +742,7 @@ test("batch duplicate hashes offer per-file skip and add-as-new-version choices 
   await expect(page.getByTestId("batch-duplicate-version-item-3")).toBeVisible();
 
   await page.reload();
+  await page.getByTestId("add-sources-button").click();
   await expect(page.getByTestId(`batch-${batchId}`)).toBeVisible();
   await expect(page.getByTestId("batch-item-state-item-1")).toHaveText(
     "Skipped",
@@ -780,6 +786,7 @@ test("batch duplicate hashes offer per-file skip and add-as-new-version choices 
   ]);
 
   await page.reload();
+  await page.getByTestId("add-sources-button").click();
   await expect(page.getByTestId(`batch-${batchId}`)).toBeVisible();
   await expect(page.getByTestId("batch-item-state-item-3")).toHaveText(
     "Queued",

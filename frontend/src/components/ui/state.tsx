@@ -6,14 +6,17 @@ import { cn } from "../../lib/utils";
 export function LoadingState({
   label,
   className,
+  testId,
 }: {
   label: string;
   className?: string;
+  testId?: string;
 }) {
   return (
     <div
       role="status"
       aria-live="polite"
+      data-testid={testId}
       className={cn(
         "flex items-center justify-center gap-2 rounded-lg border border-border bg-card px-4 py-8 text-sm text-muted-foreground",
         className,
@@ -28,13 +31,16 @@ export function LoadingState({
 export function ErrorState({
   message,
   className,
+  testId,
 }: {
   message: string;
   className?: string;
+  testId?: string;
 }) {
   return (
     <div
       role="alert"
+      data-testid={testId}
       className={cn(
         "flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive-soft px-3 py-2 text-sm text-destructive",
         className,
@@ -52,15 +58,18 @@ export function EmptyState({
   icon: Icon = Inbox,
   action,
   className,
+  testId,
 }: {
   title: string;
   description?: string;
   icon?: LucideIcon;
   action?: ReactNode;
   className?: string;
+  testId?: string;
 }) {
   return (
     <div
+      data-testid={testId}
       className={cn(
         "flex flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-border bg-card px-6 py-10 text-center",
         className,
