@@ -8,7 +8,7 @@
 
 - [x] Active sources are grouped by tutor in fixed order (ADA, EULER, TURING, CODD, SHANNON, BERNERS); each non-empty section starts expanded with a count; empty tutors are hidden unless selected in the tutor filter; collapse state persists per browser.
 - [x] The toolbar search filters by source title and filename; tutor, kind, format, status, and sensitivity filters plus the query are stored in the URL and reproduced on reload or copied link.
-- [x] The **Add sources** dialog supports drag-and-drop and mixed PDF, DOCX, PPTX, and image selection for one or many files using the existing batch API; pre-upload table, default and per-file course/sensitivity overrides, auto-detected title/kind, per-file progress, isolated retries, per-file duplicate Skip/Add as new version, and the completion "Ask ATLAS about these sources" `?draft=` link all work.
+- [x] The **Add sources** dialog supports drag-and-drop and mixed PDF, DOCX, PPTX, and image selection for one or many files using the existing batch API; pre-upload table, default and per-file course/sensitivity overrides, auto-detected title/kind, per-file progress, isolated retries, and per-file duplicate Skip/Add as new version all work.
 - [x] The legacy single-file upload form is removed from the UI; the backend single-file upload contract remains available.
 - [x] Source cards and the source viewer use the new components and preserve citation anchors, page navigation, evidence, replace/new-version, reingest, local-only warnings, badges, and existing actions.
 - [x] Loading, empty, filtered-empty, and error states are restyled consistently; stable test IDs exist for new interactions; English/French parity holds; updated source, batch, citation, and format Playwright and API tests pass.
@@ -24,3 +24,10 @@ Verification:
 - `cd frontend && npx playwright test` — 26 passed (includes new `e2e/sources-organization.spec.ts` coverage for tutor order/counts/empty hiding, collapse persistence, URL-backed filters/search and copied links, drag-and-drop mixed files, mobile full-screen dialog, and cleared staging on close; updated batch, citation, format, and sensitivity specs).
 - `uv run pytest tests/test_sources.py tests/test_source_batches.py -q` — 18 passed (backend single-file and batch APIs unchanged and compatible).
 - Code review (Standards + Spec) fixes: removed impossible `superseded` status filter and dead status-class export, scoped batch loading/polling to an open dialog and cleared staged files/errors on close, derived badge variant type from `BadgeProps`, deduplicated batch updates and toolbar filter markup, and clarified the status filter label as active statuses.
+
+
+## Comments
+
+Follow-up: removed the completion "Ask ATLAS about these sources" `?draft=` link from the dialog at the user's request in `f77083b`. The backend `draft_prompt` field remains for API compatibility but is no longer rendered in the UI.
+
+Verification: `npm --prefix frontend run build` (locale parity, 720 keys; TypeScript; Vite build) and `cd frontend && npx playwright test` (26 passed, including updated batch spec asserting no completion link).
