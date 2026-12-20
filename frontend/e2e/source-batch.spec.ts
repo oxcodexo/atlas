@@ -485,18 +485,11 @@ test("batch import detects metadata, applies overrides, tracks per-file progress
   );
   await expect(page.getByTestId("batch-item-retry-item-3")).toHaveCount(0);
 
-  await expect(
-    page.getByTestId(`batch-ask-atlas-${batchId}`),
-  ).toHaveCount(0);
-  await expect(page.getByTestId("batch-summary-batch-e2e")).toContainText(
-    "4 of 5 ready · 1 failed",
-  );
-  await expect(page.getByTestId("batch-status-batch-e2e")).toHaveText(
-    "Completed",
-  );
-  await expect(
-    page.getByRole("link", { name: "Ask ATLAS about these sources" }),
-  ).toHaveCount(0);
+  // Completed batch summaries are removed from the dialog once no file needs
+  // attention, so the finished batch card disappears instead of lingering as history.
+  await expect(page.getByTestId(`batch-${batchId}`)).toHaveCount(0);
+  await expect(page.getByTestId("source-batches")).toHaveCount(0);
+  await expect(page.getByText("4 of 5 ready · 1 failed")).toHaveCount(0);
   expect(page.url()).toMatch(/\/sources$/);
 });
 

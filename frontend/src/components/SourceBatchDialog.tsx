@@ -69,6 +69,10 @@ function stagedKey(file: File): string {
   return `${file.name}:${file.size}:${file.lastModified}:${stagedSequence}`;
 }
 
+function batchNeedsAttention(batch: SourceBatch): boolean {
+  return !batch.completed || batch.items.some((item) => item.retryable);
+}
+
 function batchStateBadgeVariant(state: SourceBatchState): SourceBadgeVariant {
   switch (state) {
     case "ready":
@@ -122,7 +126,7 @@ export function SourceBatchDialog({
   const loadBatches = useCallback(async () => {
     try {
       const body = await listSourceBatches();
-      setBatches(body.items);
+      setBatches(body.items.filter(batchNeedsAttention));
       setLoadError(null);
     } catch (caught) {
       setLoadError(translateApiError(caught, t, "sources.batchLoadFailed"));
@@ -142,7 +146,9 @@ export function SourceBatchDialog({
 
   function replaceBatch(updated: SourceBatch) {
     setBatches((current) =>
-      current.map((batch) => (batch.id === updated.id ? updated : batch)),
+      current
+        .map((batch) => (batch.id === updated.id ? updated : batch))
+        .filter(batchNeedsAttention),
     );
   }
 
@@ -254,10 +260,11 @@ export function SourceBatchDialog({
         })),
       });
       setStaged([]);
-      setBatches((current) => [
-        created,
-        ...current.filter((batch) => batch.id !== created.id),
-      ]);
+      setBatches((current) =>
+        batchNeedsAttention(created)
+          ? [created, ...current.filter((batch) => batch.id !== created.id)]
+          : current.filter((batch) => batch.id !== created.id),
+      );
       await onSourcesChanged();
     } catch (caught) {
       setUploadError(
