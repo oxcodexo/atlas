@@ -98,7 +98,6 @@
   "sources.batchRetrying": "Retrying…",
   "sources.batchCardTitle": "Import batch",
   "sources.batchSummary": "{{ready}} of {{total}} ready · {{failed}} failed",
-  "sources.batchAskAtlas": "Ask ATLAS about these sources",
   "sources.batchItemProgress": "{{progress}}% · {{stage}}",
   "sources.batchDuplicateExisting": "Already imported as “{{title}}” ({{course}}, version {{version}}).",
   "sources.batchDuplicateSkip": "Skip",

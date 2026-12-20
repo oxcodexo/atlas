@@ -18,7 +18,6 @@ import {
   type SourceSensitivity,
 } from "../api";
 import { SUPPORTED_ACCEPT, detectKind, detectTitle } from "../batchImport";
-import { studySessionUrl } from "../controlUi";
 import { translateApiError, translateCode } from "../errors";
 import { formatNumber } from "../format";
 import { hasTranslation } from "../i18n";
@@ -657,9 +656,6 @@ function BatchCard({
   ) => void;
 }) {
   const { t, i18n } = useTranslation();
-  const draftUrl = batch.draft_prompt
-    ? studySessionUrl(window.location, batch.draft_prompt)
-    : null;
 
   return (
     <Card className="p-4" data-testid={`batch-${batch.id}`}>
@@ -701,21 +697,6 @@ function BatchCard({
           />
         ))}
       </div>
-
-      {batch.completed && draftUrl ? (
-        <div className="mt-4">
-          <Button asChild size="sm">
-            <a
-              href={draftUrl}
-              target="_blank"
-              rel="noreferrer"
-              data-testid={`batch-ask-atlas-${batch.id}`}
-            >
-              {t("sources.batchAskAtlas")}
-            </a>
-          </Button>
-        </div>
-      ) : null}
     </Card>
   );
 }

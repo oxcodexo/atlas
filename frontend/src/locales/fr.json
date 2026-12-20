@@ -98,7 +98,6 @@
   "sources.batchRetrying": "Nouvel essai…",
   "sources.batchCardTitle": "Lot d'import",
   "sources.batchSummary": "{{ready}} sur {{total}} prêts · {{failed}} en échec",
-  "sources.batchAskAtlas": "Demander à ATLAS à propos de ces sources",
   "sources.batchItemProgress": "{{progress}} % · {{stage}}",
   "sources.batchDuplicateExisting": "Déjà importé sous « {{title}} » ({{course}}, version {{version}}).",
   "sources.batchDuplicateSkip": "Ignorer",

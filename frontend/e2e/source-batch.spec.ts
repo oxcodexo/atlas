@@ -144,16 +144,11 @@ function errorBody(code: string) {
   };
 }
 
-test("batch import detects metadata, applies overrides, tracks per-file progress, retries, survives reload, and links a prefilled ATLAS draft", async ({
+test("batch import detects metadata, applies overrides, tracks per-file progress, retries, and survives reload", async ({
   page,
 }) => {
   await signIn(page);
   await useEnglish(page);
-
-  const requests: string[] = [];
-  page.on("request", (request) => {
-    requests.push(request.url());
-  });
 
   const initialItems: SourceBatchItem[] = [
     makeItem(
@@ -230,8 +225,6 @@ test("batch import detects metadata, applies overrides, tracks per-file progress
       size_bytes: null,
     },
   ];
-  const draftPrompt =
-    "Help me study the sources I just imported: TD Ada (EULER); Turing notes (EULER); Ada scan (EULER).";
   const completedItems: SourceBatchItem[] = initialItems.map((item) =>
     item.id === "item-5"
       ? item
@@ -258,7 +251,8 @@ test("batch import detects metadata, applies overrides, tracks per-file progress
   const completedBatch = makeBatch(completedItems, {
     completed: true,
     status: "completed",
-    draftPrompt,
+    draftPrompt:
+      "Help me study the sources I just imported: TD Ada (EULER).",
   });
 
   let batchState: SourceBatch | null = null;
@@ -491,30 +485,19 @@ test("batch import detects metadata, applies overrides, tracks per-file progress
   );
   await expect(page.getByTestId("batch-item-retry-item-3")).toHaveCount(0);
 
-  const askAtlas = page.getByTestId(`batch-ask-atlas-${batchId}`);
-  await expect(askAtlas).toBeVisible();
+  await expect(
+    page.getByTestId(`batch-ask-atlas-${batchId}`),
+  ).toHaveCount(0);
   await expect(page.getByTestId("batch-summary-batch-e2e")).toContainText(
     "4 of 5 ready · 1 failed",
   );
   await expect(page.getByTestId("batch-status-batch-e2e")).toHaveText(
     "Completed",
   );
-  await expect(askAtlas).toHaveText("Ask ATLAS about these sources");
-  await expect(askAtlas).toHaveAttribute("target", "_blank");
-  await expect(askAtlas).toHaveAttribute("rel", "noreferrer");
-  const href = await askAtlas.getAttribute("href");
-  expect(href).not.toBeNull();
-  const deepLink = new URL(href ?? "");
-  expect(deepLink.origin).toBe("http://127.0.0.1:18789");
-  expect(deepLink.pathname).toBe("/chat/atlas");
-  expect(deepLink.searchParams.get("draft")).toBe(draftPrompt);
-  expect(deepLink.searchParams.get("draft")).not.toContain("Mon examen");
+  await expect(
+    page.getByRole("link", { name: "Ask ATLAS about these sources" }),
+  ).toHaveCount(0);
   expect(page.url()).toMatch(/\/sources$/);
-  expect(
-    requests.some((url) =>
-      /\/api\/chat|\/api\/wiki\/draft|127\.0\.0\.1:18789/.test(url),
-    ),
-  ).toBe(false);
 });
 
 test("batch duplicate hashes offer per-file skip and add-as-new-version choices that persist", async ({
