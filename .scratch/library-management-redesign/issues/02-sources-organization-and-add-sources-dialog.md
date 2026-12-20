@@ -28,6 +28,6 @@ Verification:
 
 ## Comments
 
-Follow-up: removed the completion "Ask ATLAS about these sources" `?draft=` link from the dialog at the user's request in `f77083b`. The backend `draft_prompt` field remains for API compatibility but is no longer rendered in the UI.
+Follow-up: removed the completion "Ask ATLAS about these sources" `?draft=` link from the dialog at the user's request in `f77083b`, and hid completed batch cards (`Import batch` / ready-failed summary / `Completed`) from the dialog in `53b2af9`. Batches still in progress, pending duplicates, or with retryable failed items remain visible so retries stay available. The backend `draft_prompt` field remains for API compatibility but is no longer rendered in the UI.
 
-Verification: `npm --prefix frontend run build` (locale parity, 720 keys; TypeScript; Vite build) and `cd frontend && npx playwright test` (26 passed, including updated batch spec asserting no completion link).
+Verification: `npm --prefix frontend run build` (locale parity, 720 keys; TypeScript; Vite build) and `cd frontend && npx playwright test` (26 passed, including updated batch spec asserting the completed batch card and completion link do not render).
