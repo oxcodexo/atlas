@@ -267,10 +267,17 @@ class ReviewService:
         base_content_hash: str | None = None
         if kind == "wiki_page":
             page = await self._find_page(target_id)
-            if page.status in ("deprecated", "withdrawn"):
+            if page.status == "withdrawn":
+                raise ReviewError(
+                    "review.page_withdrawn",
+                    "A withdrawn page cannot enter review.",
+                    status_code=409,
+                    details={"page_id": page.id},
+                )
+            if page.status == "deprecated":
                 raise ReviewError(
                     "review.page_deprecated",
-                    "A deprecated or withdrawn page cannot enter review.",
+                    "A deprecated page cannot enter review.",
                     status_code=409,
                     details={"page_id": page.id},
                 )

@@ -3,6 +3,7 @@ from __future__ import annotations
 import uuid
 
 import httpx
+import yaml
 
 from atlas.db import Database
 from atlas.models import Source, SourcePage
@@ -585,3 +586,51 @@ async def test_requesting_changes_requires_a_reason_and_keeps_the_page_untouched
     unchanged = (await client.get(f"/api/wiki/pages/{page['id']}")).json()["page"]
     assert unchanged["status"] == "draft"
     assert unchanged["body"] == "An unfinished explanation."
+
+
+async def test_review_rejects_withdrawn_and_deprecated_pages_with_distinct_codes(
+    client: httpx.AsyncClient, login, settings
+) -> None:
+    headers = await authenticate(client, login)
+
+    async def note_with_status(title: str, status: str) -> dict:
+        page = (
+            await create_note(
+                client,
+                headers,
+                title=title,
+                body="Page body.",
+            )
+        ).json()["page"]
+        path = settings.wiki_dir / page["path"]
+        frontmatter, body = read_frontmatter(path)
+        frontmatter["status"] = status
+        path.write_text(
+            "---\n"
+            + yaml.safe_dump(frontmatter, sort_keys=False, allow_unicode=True)
+            + "---\n\n"
+            + body
+            + "\n",
+            encoding="utf-8",
+        )
+        return page
+
+    withdrawn = await note_with_status("Withdrawn review target", "withdrawn")
+    refused_withdrawn = await submit_review(
+        client,
+        headers,
+        kind="wiki_page",
+        target_id=withdrawn["id"],
+    )
+    assert refused_withdrawn.status_code == 409
+    assert refused_withdrawn.json()["error"]["code"] == "review.page_withdrawn"
+
+    deprecated = await note_with_status("Deprecated review target", "deprecated")
+    refused_deprecated = await submit_review(
+        client,
+        headers,
+        kind="wiki_page",
+        target_id=deprecated["id"],
+    )
+    assert refused_deprecated.status_code == 409
+    assert refused_deprecated.json()["error"]["code"] == "review.page_deprecated"

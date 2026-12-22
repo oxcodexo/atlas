@@ -107,7 +107,7 @@ async def _load_pages(session: AsyncSession, source_id: uuid.UUID) -> list[Sourc
 async def _find_by_hash(session: AsyncSession, sha256: str) -> Source | None:
     return await session.scalar(
         select(Source)
-        .where(Source.sha256 == sha256)
+        .where(Source.sha256 == sha256, Source.trashed_at.is_(None))
         .order_by(Source.version.desc(), Source.created_at.desc())
         .limit(1)
     )
@@ -1102,10 +1102,8 @@ async def reingest_source(
 def _source_audit_details(
     source: Source,
     versions: list[Source],
-    *,
-    requeued: list[Source] | None = None,
 ) -> dict[str, Any]:
-    details: dict[str, Any] = {
+    return {
         "source_id": str(source.id),
         "document_id": str(source.document_id),
         "versions": [
@@ -1119,12 +1117,9 @@ def _source_audit_details(
             for version in versions
         ],
     }
-    if requeued is not None:
-        details["requeued_source_ids"] = [str(version.id) for version in requeued]
-    return details
 
 
-async def _republish_source_page(
+async def _republish_wiki_source_page(
     request: Request,
     db: AsyncSession,
     document_id: uuid.UUID,
@@ -1296,7 +1291,7 @@ async def restore_source(
 
         page_id: str | None = None
         try:
-            page_id = await _republish_source_page(
+            page_id = await _republish_wiki_source_page(
                 request,
                 db,
                 source.document_id,

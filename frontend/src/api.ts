@@ -748,7 +748,7 @@ export type WikiPageType =
   | "report"
   | "note";
 export type WikiOrigin = "official" | "external" | "student" | "ai" | "mixed";
-export type WikiStatus = "draft" | "approved" | "deprecated";
+export type WikiStatus = "draft" | "approved" | "deprecated" | "withdrawn";
 
 export interface WikiEvidence {
   source_id: string;

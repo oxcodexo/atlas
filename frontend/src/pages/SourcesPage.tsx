@@ -170,32 +170,40 @@ export function SourcesPage() {
       sources.some((source) => isSourceInFlight(source.status)),
   );
 
-  function setTab(nextView: "active" | "trash") {
-    const next = new URLSearchParams(searchParams);
-    if (nextView === "trash") {
-      next.set("tab", "trash");
-    } else {
-      next.delete("tab");
-    }
+  function updateSearchParams(mutate: (params: URLSearchParams) => void) {
+    // Read the live URL instead of the render-time search params: a tab or
+    // filter change can arrive before the previous navigation re-renders.
+    const next = new URLSearchParams(window.location.search);
+    mutate(next);
     setSearchParams(next, { replace: true });
+  }
+
+  function setTab(nextView: "active" | "trash") {
+    updateSearchParams((next) => {
+      if (nextView === "trash") {
+        next.set("tab", "trash");
+      } else {
+        next.delete("tab");
+      }
+    });
   }
 
   function setFilter(key: (typeof SOURCE_FILTER_KEYS)[number], value: string) {
-    const next = new URLSearchParams(searchParams);
-    if (!value || value === "all") {
-      next.delete(key);
-    } else {
-      next.set(key, value);
-    }
-    setSearchParams(next, { replace: true });
+    updateSearchParams((next) => {
+      if (!value || value === "all") {
+        next.delete(key);
+      } else {
+        next.set(key, value);
+      }
+    });
   }
 
   function clearFilters() {
-    const next = new URLSearchParams(searchParams);
-    for (const key of SOURCE_FILTER_KEYS) {
-      next.delete(key);
-    }
-    setSearchParams(next, { replace: true });
+    updateSearchParams((next) => {
+      for (const key of SOURCE_FILTER_KEYS) {
+        next.delete(key);
+      }
+    });
   }
 
   function toggleTutor(course: SourceCourse) {

@@ -629,6 +629,52 @@ async def test_withdrawn_pages_are_hidden_from_browse_search_lint_and_locked(
     assert all(finding["page_id"] != page_id for finding in lint.json()["findings"])
 
 
+async def test_lint_accepts_links_to_withdrawn_pages_without_reporting_them(
+    client: httpx.AsyncClient, login, settings
+) -> None:
+    headers = await authenticate(client, login)
+    target = (
+        await create_note(
+            client,
+            headers,
+            title="Withdrawn link target",
+            body="Withdrawn target body.",
+            course="ada",
+        )
+    ).json()["page"]
+    path = settings.wiki_dir / target["path"]
+    frontmatter, body = read_frontmatter(path)
+    frontmatter["status"] = "withdrawn"
+    path.write_text(
+        "---\n"
+        + yaml.safe_dump(frontmatter, sort_keys=False, allow_unicode=True)
+        + "---\n\n"
+        + body
+        + "\n",
+        encoding="utf-8",
+    )
+
+    linker = (
+        await create_note(
+            client,
+            headers,
+            title="Linker note",
+            body=f"See [[{target['id']}]] for background.",
+            course="ada",
+        )
+    ).json()["page"]
+    lint = await client.get("/api/wiki/lint")
+    assert lint.status_code == 200
+    findings = lint.json()["findings"]
+    assert not any(
+        finding["page_id"] == linker["id"]
+        and finding["code"] == "wiki.lint.broken_link"
+        and finding["details"].get("target") == target["id"]
+        for finding in findings
+    )
+    assert all(finding["page_id"] != target["id"] for finding in findings)
+
+
 def _write_page(
     wiki_dir: Path,
     *,

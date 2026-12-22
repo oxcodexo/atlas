@@ -112,10 +112,13 @@ async def test_trash_migration_groups_archived_documents_and_infers_safe_states(
     doc_a = uuid.uuid4()
     doc_b = uuid.uuid4()
     doc_c = uuid.uuid4()
+    doc_d = uuid.uuid4()
     a1, a2 = uuid.uuid4(), uuid.uuid4()
     b1 = uuid.uuid4()
     c1 = uuid.uuid4()
+    d1 = uuid.uuid4()
     page_a1 = uuid.uuid4()
+    page_d1 = uuid.uuid4()
     old_a_job, running_a_job = uuid.uuid4(), uuid.uuid4()
     b_job = uuid.uuid4()
     c_job = uuid.uuid4()
@@ -140,20 +143,26 @@ async def test_trash_migration_groups_archived_documents_and_infers_safe_states(
                     "'archived', 'files/legacy.docx', NULL, '2026-12-03T00:00:00+00:00'), "
                     "(:c1, :doc_c, 'turing', 'exam', 'course', 'Active doc', "
                     "'active.pdf', 'application/pdf', :sha256_c1, 13, 1, 'ready', "
-                    "'files/active.pdf', NULL, '2026-12-04T00:00:00+00:00')"
+                    "'files/active.pdf', NULL, '2026-12-04T00:00:00+00:00'), "
+                    "(:d1, :doc_d, 'ada', 'slides', 'course', 'Archived latest doc', "
+                    "'latest.pdf', 'application/pdf', :sha256_d1, 14, 1, 'archived', "
+                    "'files/latest.pdf', NULL, '2026-12-06T00:00:00+00:00')"
                 ),
                 {
                     "a1": a1,
                     "a2": a2,
                     "b1": b1,
                     "c1": c1,
+                    "d1": d1,
                     "doc_a": doc_a,
                     "doc_b": doc_b,
                     "doc_c": doc_c,
+                    "doc_d": doc_d,
                     "sha256_a1": "a" * 64,
                     "sha256_a2": "b" * 64,
                     "sha256_b1": "c" * 64,
                     "sha256_c1": "d" * 64,
+                    "sha256_d1": "e" * 64,
                     "trashed_at": a_trashed_at,
                 },
             )
@@ -162,9 +171,16 @@ async def test_trash_migration_groups_archived_documents_and_infers_safe_states(
                     "INSERT INTO source_pages (id, source_id, page_number, engine, "
                     "markdown, text, quality_score, quality_status, blocks) VALUES "
                     "(:id, :source_id, 1, 'docling', 'Archived page', 'Archived page', "
-                    "0.9, 'pass', '[]'::jsonb)"
+                    "0.9, 'pass', '[]'::jsonb), "
+                    "(:d_id, :d_source_id, 1, 'docling', 'Latest archived page', "
+                    "'Latest archived page', 0.9, 'pass', '[]'::jsonb)"
                 ),
-                {"id": page_a1, "source_id": a1},
+                {
+                    "id": page_a1,
+                    "source_id": a1,
+                    "d_id": page_d1,
+                    "d_source_id": d1,
+                },
             )
             await connection.execute(
                 text(
@@ -233,14 +249,18 @@ async def test_trash_migration_groups_archived_documents_and_infers_safe_states(
     assert sources[a2]["trashed_at"] is not None
     assert str(sources[a1]["trashed_at"]) == str(sources[a2]["trashed_at"])
     assert str(sources[a1]["trashed_at"]).startswith("2026-12-10")
-    # Archived versions recover as ready when pages exist and queued otherwise,
-    # while the non-archived version keeps its own lifecycle state.
-    assert sources[a1]["status"] == "ready"
+    # Archived versions recover as superseded when a newer version exists, as
+    # ready when the latest version has pages, and queued otherwise; the
+    # non-archived version keeps its own lifecycle state.
+    assert sources[a1]["status"] == "superseded"
     assert sources[a2]["status"] == "ready"
     assert sources[b1]["trashed_at"] is not None
     assert sources[b1]["status"] == "queued"
     assert sources[c1]["trashed_at"] is None
     assert sources[c1]["status"] == "ready"
+    assert sources[d1]["trashed_at"] is not None
+    assert str(sources[d1]["trashed_at"]).startswith("2026-12-06")
+    assert sources[d1]["status"] == "ready"
     assert "archived_at" not in columns
     assert jobs[old_a_job]["status"] == "cancelled"
     assert jobs[old_a_job]["stage"] == "cancelled"
@@ -283,6 +303,8 @@ async def test_trash_migration_groups_archived_documents_and_infers_safe_states(
     assert downgraded[a2]["archived_at"] is not None
     assert downgraded[b1]["status"] == "archived"
     assert downgraded[c1]["archived_at"] is None
+    assert downgraded[d1]["status"] == "archived"
+    assert downgraded[d1]["archived_at"] is not None
 
     restore = _alembic(postgres_url, "upgrade", "head")
     assert restore.returncode == 0, restore.stderr

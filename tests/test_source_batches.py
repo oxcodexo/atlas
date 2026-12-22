@@ -278,6 +278,27 @@ async def test_batch_import_isolates_empty_unsupported_oversized_and_invalid_row
     assert malformed.json()["error"]["code"] == "source.invalid_metadata"
 
 
+async def test_batch_import_reimports_bytes_of_trashed_sources(
+    client: httpx.AsyncClient, login
+) -> None:
+    headers = await authenticate(client, login)
+    original = (await upload_source(client, headers, title="Trashed original")).json()
+    trashed = await client.post(f"/api/sources/{original['id']}/trash", headers=headers)
+    assert trashed.status_code == 200, trashed.text
+
+    response = await upload_batch(
+        client,
+        headers,
+        [("ada_sample.pdf", fixture_bytes("ada_sample.pdf"))],
+    )
+    assert response.status_code == 201, response.text
+    item = response.json()["items"][0]
+    assert item["state"] == "queued"
+    assert item["duplicate"] is None
+    assert item["source_id"] is not None
+    assert item["source_id"] != original["id"]
+
+
 async def test_batch_import_resolves_duplicate_hashes_per_file(
     client: httpx.AsyncClient,
     login,

@@ -116,7 +116,7 @@ class WikiPageLocked(WikiError):
     def __init__(self, page_id: str, status: str) -> None:
         super().__init__(
             "wiki.page_locked",
-            "Approved and deprecated pages cannot be edited directly.",
+            "Approved, deprecated, and withdrawn pages cannot be edited directly.",
             status_code=409,
             details={"page_id": page_id, "status": status},
         )
@@ -955,8 +955,8 @@ updated_at: 2026-12-07T10:00:00Z
   lint; unknown keys are preserved.
 - Internal links use `[[page-id]]`. Relative Markdown links to `.md` files also
   open the target page in the app.
-- Approved and deprecated pages are read-only in the normal editor. Changes to
-  approved pages arrive through the review queue.
+- Approved, deprecated, and withdrawn pages are read-only in the normal editor.
+  Changes to approved pages arrive through the review queue.
 """
 
     def _write_log(self, pending: dict[str, str] | None = None) -> str:
@@ -1010,8 +1010,8 @@ updated_at: 2026-12-07T10:00:00Z
         moment = now or utcnow()
         pages, invalid = self.read_all()
         active_pages = [page for page in pages if page.status != "withdrawn"]
-        page_by_id = {page.id: page for page in active_pages}
-        page_by_path = {page.path: page for page in active_pages}
+        page_by_id = {page.id: page for page in pages}
+        page_by_path = {page.path: page for page in pages}
         findings: list[dict[str, Any]] = []
 
         for item in invalid:

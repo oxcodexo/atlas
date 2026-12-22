@@ -99,6 +99,30 @@ async def test_upload_records_the_hash_and_detects_duplicates(
     assert [item["id"] for item in listing.json()["items"]] == [source_id]
 
 
+async def test_upload_ignores_trashed_sources_for_duplicate_detection(
+    client: httpx.AsyncClient, login
+) -> None:
+    headers = await authenticate(client, login)
+    original = (await upload_source(client, headers, title="Trashed original")).json()
+
+    trashed = await client.post(f"/api/sources/{original['id']}/trash", headers=headers)
+    assert trashed.status_code == 200, trashed.text
+
+    replacement = await upload_source(client, headers, title="Reimported file")
+    assert replacement.status_code == 201, replacement.text
+    body = replacement.json()
+    assert body["id"] != original["id"]
+    assert body["document_id"] != original["document_id"]
+    assert body["version"] == 1
+    assert body["trashed_at"] is None
+    assert body["status"] == "queued"
+
+    listing = await client.get("/api/sources")
+    assert [item["id"] for item in listing.json()["items"]] == [body["id"]]
+    trash_listing = await client.get("/api/sources", params={"view": "trash"})
+    assert [item["id"] for item in trash_listing.json()["items"]] == [original["id"]]
+
+
 async def test_upload_rejects_bad_files_and_metadata(client: httpx.AsyncClient, login) -> None:
     headers = await authenticate(client, login)
 

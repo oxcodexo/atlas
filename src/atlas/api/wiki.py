@@ -20,7 +20,7 @@ from atlas.scopes import Course
 from atlas.wiki import WikiPageRecord, WikiService, page_dict
 
 PageType = Literal["concept", "source", "synthesis", "report", "note"]
-WikiStatus = Literal["draft", "approved", "deprecated"]
+WikiStatus = Literal["draft", "approved", "deprecated", "withdrawn"]
 
 logger = logging.getLogger("atlas.api.wiki")
 

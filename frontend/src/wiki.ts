@@ -27,7 +27,12 @@ export const WIKI_ORIGINS: WikiOrigin[] = [
   "mixed",
 ];
 
-export const WIKI_STATUSES: WikiStatus[] = ["draft", "approved", "deprecated"];
+export const WIKI_STATUSES: WikiStatus[] = [
+  "draft",
+  "approved",
+  "deprecated",
+  "withdrawn",
+];
 
 export function splitList(value: string): string[] {
   return value
@@ -40,6 +45,7 @@ export const WIKI_STATUS_CLASS: Record<WikiStatus, string> = {
   draft: "pending",
   approved: "ok",
   deprecated: "neutral",
+  withdrawn: "down",
 };
 
 export const WIKI_ORIGIN_CLASS: Record<WikiOrigin, string> = {

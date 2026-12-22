@@ -45,14 +45,21 @@ def upgrade() -> None:
             """
         )
     )
-    # Archived rows lost their previous lifecycle status. A version with
-    # extracted pages can safely return as ready; anything else requires a
-    # fresh ingestion pass when it is restored.
+    # Archived rows lost their previous lifecycle status. A version that has a
+    # newer version in the same document recovers as superseded; the latest
+    # archived version with extracted pages can safely return as ready, and
+    # anything else requires a fresh ingestion pass when it is restored.
     bind.execute(
         sa.text(
             """
             UPDATE sources AS source
             SET status = CASE
+                WHEN EXISTS (
+                    SELECT 1
+                    FROM sources AS newer
+                    WHERE newer.document_id = source.document_id
+                      AND newer.version > source.version
+                ) THEN 'superseded'
                 WHEN EXISTS (
                     SELECT 1 FROM source_pages AS page WHERE page.source_id = source.id
                 ) THEN 'ready'

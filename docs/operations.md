@@ -461,7 +461,7 @@ wiki/
   frontmatter, broken internal links, missing evidence on knowledge pages,
   broken or uncited source-page evidence, orphan pages, and drafts older than
   `ATLAS_WIKI_STALE_DRAFT_DAYS`.
-- Approved and deprecated pages are read-only. Direct editor writes return
+- Approved, deprecated, and withdrawn pages are read-only. Direct editor writes return
   `wiki.page_locked`; the review proposal path arrives with the review queue.
 - `POST /api/wiki/reindex` rebuilds the PostgreSQL index from the Markdown files.
   Startup also reconciles the index, and sync removes rows whose files vanished.
