@@ -65,8 +65,8 @@ class IngestionService:
         source = await self._load_source(source_id)
         if source is None:
             raise IngestionError("The source attached to this job could not be found.")
-        if source.status == "archived":
-            await self._set_job(job.id, 100, "archived")
+        if source.trashed_at is not None:
+            await self._set_job(job.id, 100, "cancelled")
             return
 
         await self._mark_processing(source_id)
@@ -103,14 +103,14 @@ class IngestionService:
     async def _mark_processing(self, source_id: uuid.UUID) -> None:
         async with self.db.session() as session:
             source = await session.get(Source, source_id)
-            if source is not None and source.status != "archived":
+            if source is not None and source.trashed_at is None:
                 source.status = "processing"
                 await session.commit()
 
     async def _mark_failed(self, source_id: uuid.UUID) -> None:
         async with self.db.session() as session:
             source = await session.get(Source, source_id)
-            if source is not None and source.status != "archived":
+            if source is not None and source.trashed_at is None:
                 source.status = "failed"
                 await session.commit()
 
@@ -187,6 +187,8 @@ class IngestionService:
             stored = await session.get(Source, source.id)
             if stored is None:
                 raise IngestionError("The source disappeared during ingestion.")
+            if stored.trashed_at is not None:
+                return
             await session.execute(delete(Chunk).where(Chunk.source_id == source.id))
             await session.execute(delete(SourcePage).where(SourcePage.source_id == source.id))
             stored_pages: list[tuple[SourcePage, ConvertedPage]] = []
@@ -230,14 +232,15 @@ class IngestionService:
                         )
                     )
             stored.page_count = len(document.pages)
-            if stored.status not in {"archived", "superseded"}:
+            if stored.status != "superseded":
                 stored.status = "ready"
                 await session.execute(
                     update(Source)
                     .where(
                         Source.document_id == stored.document_id,
                         Source.version < stored.version,
-                        Source.status != "archived",
+                        Source.trashed_at.is_(None),
+                        Source.status != "superseded",
                     )
                     .values(status="superseded", updated_at=utcnow())
                 )
@@ -249,7 +252,11 @@ class IngestionService:
         try:
             async with self.db.session() as session:
                 source = await session.get(Source, source_id)
-                if source is None or not may_leave_machine(source.sensitivity):
+                if (
+                    source is None
+                    or source.trashed_at is not None
+                    or not may_leave_machine(source.sensitivity)
+                ):
                     return
                 try:
                     await self.embedding.index_source(session, source_id)
@@ -275,7 +282,11 @@ class IngestionService:
         try:
             async with self.db.session() as session:
                 source = await session.get(Source, source_id)
-                if source is None or not may_leave_machine(source.sensitivity):
+                if (
+                    source is None
+                    or source.trashed_at is not None
+                    or not may_leave_machine(source.sensitivity)
+                ):
                     return
                 page = await self.wiki.publish_source(session, source_id)
                 if page is not None and self.embedding is not None:
@@ -296,7 +307,7 @@ class IngestionService:
     async def _set_job(self, job_id: uuid.UUID, progress: int, stage: str) -> None:
         async with self.db.session() as session:
             job = await session.get(Job, job_id)
-            if job is None:
+            if job is None or job.status == "cancelled":
                 return
             job.progress = max(0, min(100, progress))
             job.stage = stage

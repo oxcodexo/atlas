@@ -337,7 +337,8 @@ pedagogical kind: `slides`, `td` (tutorial/exercises), `exam`, `external`, or
 and filtering. Format is never an upload field and is not stored in the
 database. The Sources page shows
 both as separate badges and lets you filter by either; those filters combine
-with **Show archived sources**.
+with the **Active** and **Trash** tabs. Trash lists trashed documents as one
+entry per document with its metadata, version information, and **Restore**.
 
 The file is hashed with SHA-256 and stored immutably in the shared `sources`
 volume. Single-file uploads reject the same bytes as a duplicate; batch imports
@@ -349,7 +350,15 @@ Markdown, text, tables, formulas, page numbers, and normalized bounding boxes.
 The job card shows progress, the current stage, attempts, and the error message;
 **Reingest** retries from the stored file without a new upload. Replacing a
 source with different bytes creates the next version and keeps the previous
-version readable for old citations. Archiving hides a source from the list.
+version readable for old citations. **Move to Trash** acts on the whole document
+and all versions, cancels queued or running ingestion, hides it from active
+Sources, search, Wiki, embeddings, and MCP, and withdraws its generated wiki
+source page while preserving the Markdown and Git history. Existing citation
+links still open a read-only **In Trash** viewer with **Restore**; restoring
+returns each version to its prior lifecycle state, requeues incomplete
+ingestion, republishes the wiki page with the same identity, and restores active
+visibility and indexes. Trash and Restore are audited and visible through
+System.
 
 Open **Settings → Ingestion** to change formula enrichment, the LlamaParse
 fallback flag, and the quality threshold without editing `.env` or restarting
@@ -573,13 +582,14 @@ and citation deep links, and logout.
 - `GET /api/settings` — allowlisted ingestion settings with effective, code default, reset value, source, and constraints.
 - `PUT /api/settings/ingestion` — save all three ingestion values atomically (CSRF required).
 - `DELETE /api/settings/ingestion` — remove the database overrides and restore environment or code values (CSRF required).
-- `GET /api/sources` — latest source version per document, including the derived `format`; `include_archived=true` also shows archived sources.
+- `GET /api/sources` — latest source version per document, including the derived `format`; `view=trash` lists trashed documents instead of active ones.
 - `POST /api/sources` — multipart upload with `file`, `title`, `course`, `kind`, and `sensitivity`.
 - `GET /api/sources/{id}` — source metadata, job state, and pages.
 - `GET /api/sources/{id}/pages` and `GET /api/sources/{id}/pages/{n}` — page text, Markdown, blocks, and bounding boxes.
 - `POST /api/sources/{id}/versions` — upload a replacement file as a new version.
 - `POST /api/sources/{id}/reingest` — queue a fresh ingestion job from the stored file.
-- `POST /api/sources/{id}/archive` — hide the source from new searches.
+- `POST /api/sources/{id}/trash` — move the document and all versions to Trash, cancelling queued or running ingestion and withdrawing its generated wiki source page (CSRF required).
+- `POST /api/sources/{id}/restore` — restore the document, return versions to their prior states, requeue incomplete ingestion, and republish the wiki source page (CSRF required).
 - `GET /api/sources/batches` and `GET /api/sources/batches/{id}` — recent durable batch imports and per-file states, progress, errors, and duplicate metadata.
 - `POST /api/sources/batches` — multipart batch upload with files, defaults, and per-file `items` metadata.
 - `POST /api/sources/batches/{id}/items/{item_id}/retry` — retry a failed batch file from its stored upload.

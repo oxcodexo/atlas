@@ -237,7 +237,7 @@ async def test_search_filters_compose_by_course_kind_and_format(
     assert await sources(course="turing") == set()
 
 
-async def test_search_excludes_archived_and_superseded_sources_but_keeps_citations(
+async def test_search_excludes_trashed_and_superseded_sources_but_keeps_citations(
     client: httpx.AsyncClient, login, settings, database: Database
 ) -> None:
     headers = await authenticate(client, login)
@@ -246,7 +246,7 @@ async def test_search_excludes_archived_and_superseded_sources_but_keeps_citatio
         headers,
         settings,
         database,
-        title="Archive me",
+        title="Trash me",
         text="La récursivité est expliquée ici.",
     )
 
@@ -283,16 +283,19 @@ async def test_search_excludes_archived_and_superseded_sources_but_keeps_citatio
     assert (await client.get(f"/api/sources/{created['id']}")).status_code == 200
     assert (await client.get(f"/api/sources/{created['id']}/pages/1")).status_code == 200
 
-    archived = await client.post(f"/api/sources/{replacement_id}/archive", headers=headers)
-    assert archived.status_code == 200
+    trashed = await client.post(f"/api/sources/{replacement_id}/trash", headers=headers)
+    assert trashed.status_code == 200, trashed.text
+    assert trashed.json()["trashed_at"] is not None
 
     found = await client.get("/api/search/sources", params={"q": "récursivité"})
     assert found.status_code == 200
     assert found.json()["items"] == []
 
-    # Archiving hides the source from search but not from old citations.
+    # Trash hides the source from search but not from old citations.
     for source_id in (created["id"], replacement_id):
-        assert (await client.get(f"/api/sources/{source_id}")).status_code == 200
+        detail = await client.get(f"/api/sources/{source_id}")
+        assert detail.status_code == 200
+        assert detail.json()["trashed_at"] is not None
         assert (await client.get(f"/api/sources/{source_id}/pages/1")).status_code == 200
 
 

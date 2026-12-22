@@ -368,8 +368,15 @@ media type, version, and per-page extraction state.
   ready, so citations keep resolving during conversion.
 - Retry and re-ingest create a new queued job that points at the already stored
   file. No re-upload is needed.
-- Archiving sets `archived_at` and hides the source from `GET /api/sources`,
-  while `GET /api/sources/{id}` and page endpoints still resolve old citations.
+- Moving a document to Trash sets `trashed_at` across all versions, cancels
+  queued or running ingestion jobs, and hides the document from active
+  `GET /api/sources` results, source search and retrieval, embeddings, Wiki
+  browse/search, and MCP source and assessment reads. `GET /api/sources/{id}` and
+  page endpoints still resolve old citations for a read-only **In Trash** viewer.
+  Restore clears the shared state, returns each version to its prior lifecycle
+  state, requeues incomplete or failed ingestion, republishes the generated wiki
+  source page, and restores active visibility and indexes. Trash and Restore
+  write audit rows visible through System.
 - Personal and restricted sources are converted locally only. LlamaParse is
   called only for failed pages of `course` sources, and only when
   `LLAMA_CLOUD_API_KEY` is set in `.env` and the runtime fallback flag is
@@ -385,9 +392,14 @@ media type, version, and per-page extraction state.
   `origin: external`, all other kinds use `origin: official`. Each extracted
   page contributes evidence with the source version id, page number, quote, and
   bounding box.
-- Startup backfills a source page for any ready course source that predates the
-  wiki. A wiki or Git failure does not mark the converted source failed; it
-  stays searchable and is retried by the next backfill.
+- Trashing a course document withdraws its generated wiki source page from Wiki
+  browse, search, embeddings, and lint while preserving its Markdown, page
+  identity, evidence, and Git history. Restore republishes the page with the same
+  identity and path. Startup backfill skips trashed sources and startup
+  reconciliation withdraws pages left behind by migrated Trash rows.
+- Startup backfills a source page for any ready non-trashed course source that
+  predates the wiki. A wiki or Git failure does not mark the converted source
+  failed; it stays searchable and is retried by the next backfill.
 - Re-ingesting the same version does not rewrite the page. A new document
   version reuses the same wiki page id and Git history, moves its evidence to
   the new version, and leaves citations held by other pages readable against
@@ -401,8 +413,9 @@ Each source has two independent presentation labels:
   `md`, `image`, or `other`. Unknown media types fall back to `other`. The
   mapping is applied during serialization, so there is no stored format column
   and no migration. The Sources page shows both labels as badges and filters by
-  either; the filters compose with the archived toggle. Source search reuses the same
-  mapping.
+  either; the filters compose with the Active and Trash tabs. The Trash tab lists
+  trashed documents with metadata, version information, and Restore. Source search
+  reuses the same mapping.
 
 Changing the media type therefore changes the displayed format, while changing
 the document type changes only the pedagogical badge. Neither affects the stored

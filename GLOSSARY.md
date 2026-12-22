@@ -63,7 +63,22 @@ codes. Each scope has its own MCP bearer token and write rules.
 **Source** — An immutable uploaded artifact (slides, TD, exam, external
 reference, or student note) with course, pedagogical kind, sensitivity, media
 type, SHA-256 content hash, derived format, and version. A changed file creates a
-new version; old versions remain readable for citations.
+new version; old versions remain readable for citations. A document and all its
+versions share one reversible **Trash** state.
+
+**Trash** — The document-level, reversible removal state for a source. Moving a
+document to Trash cancels queued or running ingestion for all versions and hides
+it from active Source listings, source search and retrieval, Wiki
+browse/search/embeddings, and MCP source and assessment reads. Its generated
+wiki source page is `withdrawn` while its Markdown and Git history stay intact.
+Source detail and page endpoints still resolve so existing citations open a
+read-only **In Trash** viewer. There is no permanent delete in the current
+lifecycle.
+
+**Restore** — The action that clears a document's shared Trash state, returns each
+version to its prior lifecycle state, requeues incomplete or failed ingestion,
+republishes the generated wiki source page with the same identity, and restores
+active visibility and indexes. Trash and Restore are audited.
 
 **Source batch** — One durable multi-file import request grouping per-file
 **batch items** under a default course and sensitivity. It survives reloads and
@@ -74,7 +89,7 @@ ATLAS Study session without sending a chat message.
 **Batch item** — One file row in a source batch: filename, editable title, kind,
 course, and sensitivity, content hash, validation or ingestion error, duplicate
 metadata, and an optional linked **Source** and ingest job. Its `state` is
-`queued`, `converting`, `ready`, `failed`, `superseded`, `archived`, `duplicate`,
+`queued`, `converting`, `ready`, `failed`, `superseded`, `trashed`, `duplicate`,
 or `skipped` (source `processing` maps to `converting`); invalid rows stay
 failed on the row without failing the batch, and content-hash duplicates stay
 `duplicate` until resolved per file as **Skip** or **Add as new version**.
@@ -119,7 +134,9 @@ is rebuildable from committed Markdown.
 **AI-generated** — Whether page text was written by a model. Independent of
 origin and status.
 
-**Status** — Review state: `draft`, `approved`, or `deprecated`.
+**Status** — Review state: `draft`, `approved`, `deprecated`, or `withdrawn`
+(reserved for generated source pages whose source document is in Trash and hidden
+from Wiki browse, search, embeddings, and lint until restored).
 
 **Provenance** — The combination of origin, AI-generated flag, status, evidence,
 and review history shown on every knowledge artifact.

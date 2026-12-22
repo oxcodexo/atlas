@@ -287,6 +287,7 @@ def fts_chunk_statement(
         .join(Source, Source.id == Chunk.source_id)
         .where(
             Source.status == "ready",
+            Source.trashed_at.is_(None),
             or_(french_match, english_match),
         )
     )
@@ -335,7 +336,10 @@ def fts_wiki_statement(
         english_match.label("english_match"),
         french_rank.label("french_rank"),
         english_rank.label("english_rank"),
-    ).where(or_(french_match, english_match))
+    ).where(
+        WikiPage.status != "withdrawn",
+        or_(french_match, english_match),
+    )
     if course is not None:
         statement = statement.where(WikiPage.course == course)
     return statement.order_by(
@@ -363,6 +367,7 @@ def vector_chunk_statement(
         .where(
             ChunkEmbedding.model == model,
             Source.status == "ready",
+            Source.trashed_at.is_(None),
             Source.sensitivity == COURSE_SENSITIVITY,
             distance <= max_distance,
         )

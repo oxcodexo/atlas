@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import uuid
+from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx
@@ -389,6 +390,176 @@ async def test_a_new_version_relinks_the_source_page_and_keeps_old_evidence_read
     assert item["source"]["status"] == "superseded"
     assert item["citation_anchor"] == (f"/sources/{first['id']}?page=1&bbox=0.1,0.2,0.7,0.3")
     assert (await client.get(f"/api/sources/{first['id']}/pages/1")).status_code == 200
+
+
+async def test_trash_withdraws_generated_wiki_page_and_restore_republishes_same_identity(
+    client: httpx.AsyncClient, login, settings, database: Database
+) -> None:
+    headers = await authenticate(client, login)
+    created = (await upload_source(client, headers, title="ADA structures")).json()
+    await run_worker(settings, database, ingest())
+
+    pages = await list_source_pages(client, headers)
+    assert len(pages) == 1
+    page = pages[0]
+    page_path = settings.wiki_dir / page["path"]
+    assert page_path.is_file()
+    detail = (await client.get(f"/api/wiki/pages/{page['id']}")).json()["page"]
+    original_body = detail["body"]
+    original_history = (await client.get(f"/api/wiki/pages/{page['id']}/history")).json()["items"]
+    assert original_history
+    first_commit = original_history[-1]["commit"]
+
+    trashed = await client.post(f"/api/sources/{created['id']}/trash", headers=headers)
+    assert trashed.status_code == 200, trashed.text
+    assert trashed.json()["trashed_at"] is not None
+
+    # Existing citation URLs still resolve while the document is in Trash.
+    assert (await client.get(f"/api/sources/{created['id']}")).status_code == 200
+    assert (await client.get(f"/api/sources/{created['id']}/pages/1")).status_code == 200
+
+    assert await list_source_pages(client, headers) == []
+    hidden_page = await client.get(f"/api/wiki/pages/{page['id']}")
+    assert hidden_page.status_code == 404
+    assert hidden_page.json()["error"]["code"] == "wiki.page_not_found"
+    searched = await client.get("/api/wiki/pages", params={"q": "structures", "course": "ada"})
+    assert searched.status_code == 200
+    assert all(item["id"] != page["id"] for item in searched.json()["items"])
+    lint = (await client.get("/api/wiki/lint")).json()
+    assert all(finding["page_id"] != page["id"] for finding in lint["findings"])
+    assert (await client.get(f"/api/wiki/pages/{page['id']}/evidence")).status_code == 404
+
+    # Withdrawal preserves the Markdown, page identity, evidence, and Git history.
+    frontmatter, body = read_page(page_path)
+    assert frontmatter["status"] == "withdrawn"
+    assert body.strip() == original_body.strip()
+    assert frontmatter["id"] == page["id"]
+    history = (await client.get(f"/api/wiki/pages/{page['id']}/history")).json()["items"]
+    assert len(history) == len(original_history) + 1
+    assert history[0]["action"] == "withdraw"
+    assert history[-1]["commit"] == first_commit
+
+    restored = await client.post(f"/api/sources/{created['id']}/restore", headers=headers)
+    assert restored.status_code == 200, restored.text
+    assert restored.json()["trashed_at"] is None
+    republished = await list_source_pages(client, headers)
+    assert len(republished) == 1
+    assert republished[0]["id"] == page["id"]
+    assert republished[0]["path"] == page["path"]
+
+    detail = (await client.get(f"/api/wiki/pages/{page['id']}")).json()["page"]
+    assert detail["status"] == "approved"
+    assert detail["body"] == original_body
+    assert detail["frontmatter"]["source_id"] == created["id"]
+    frontmatter, body = read_page(page_path)
+    assert frontmatter["status"] == "approved"
+    assert body.strip() == original_body.strip()
+    restored_history = (await client.get(f"/api/wiki/pages/{page['id']}/history")).json()["items"]
+    assert restored_history[-1]["commit"] == first_commit
+    assert any(item["action"] == "withdraw" for item in restored_history)
+
+
+async def test_reindex_withdraws_trashed_pages_and_backfill_skips_trashed_sources(
+    client: httpx.AsyncClient, login, settings, database: Database
+) -> None:
+    headers = await authenticate(client, login)
+    created = (await upload_source(client, headers, title="ADA structures")).json()
+    await run_worker(settings, database, ingest())
+    page = (await list_source_pages(client, headers))[0]
+
+    async with database.session() as session:
+        source = await session.get(Source, uuid.UUID(created["id"]))
+        assert source is not None
+        source.trashed_at = datetime.now(UTC)
+        await session.commit()
+
+    assert (await client.post("/api/wiki/reindex", headers=headers)).status_code == 200
+    assert await list_source_pages(client, headers) == []
+    frontmatter, _ = read_page(settings.wiki_dir / page["path"])
+    assert frontmatter["status"] == "withdrawn"
+    assert (await client.get(f"/api/wiki/pages/{page['id']}")).status_code == 404
+
+    second = (
+        await upload_source(
+            client,
+            headers,
+            title="ADA second",
+            data=fixture_bytes("ada_sample.pdf") + b"\n% second\n",
+        )
+    ).json()
+    await run_worker(settings, database, ingest())
+    second_page = (await list_source_pages(client, headers))[0]
+    (settings.wiki_dir / second_page["path"]).unlink()
+    assert (await client.post("/api/wiki/reindex", headers=headers)).status_code == 200
+    assert await list_source_pages(client, headers) == []
+    async with database.session() as session:
+        source = await session.get(Source, uuid.UUID(second["id"]))
+        assert source is not None
+        source.trashed_at = datetime.now(UTC)
+        await session.commit()
+
+    async with database.session() as session:
+        assert await WikiService(settings).backfill_source_pages(session) == 0
+    assert await list_source_pages(client, headers) == []
+    assert not (settings.wiki_dir / second_page["path"]).exists()
+
+
+async def test_trash_succeeds_when_wiki_withdrawal_fails_and_reindex_recovers(
+    client: httpx.AsyncClient, login, settings, database: Database, monkeypatch
+) -> None:
+    headers = await authenticate(client, login)
+    created = (await upload_source(client, headers, title="ADA structures")).json()
+    await run_worker(settings, database, ingest())
+    page = (await list_source_pages(client, headers))[0]
+
+    async def fail(*_args, **_kwargs):
+        raise RuntimeError("git unavailable")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(WikiService, "withdraw_source_page", fail)
+        trashed = await client.post(f"/api/sources/{created['id']}/trash", headers=headers)
+
+    assert trashed.status_code == 200, trashed.text
+    assert trashed.json()["trashed_at"] is not None
+    assert (await client.get("/api/sources")).json()["items"] == []
+
+    assert (await client.post("/api/wiki/reindex", headers=headers)).status_code == 200
+    assert await list_source_pages(client, headers) == []
+    frontmatter, _ = read_page(settings.wiki_dir / page["path"])
+    assert frontmatter["status"] == "withdrawn"
+
+
+async def test_restore_keeps_source_active_when_republish_fails_and_reingest_recovers(
+    client: httpx.AsyncClient, login, settings, database: Database, monkeypatch
+) -> None:
+    headers = await authenticate(client, login)
+    created = (await upload_source(client, headers, title="ADA structures")).json()
+    await run_worker(settings, database, ingest())
+    page = (await list_source_pages(client, headers))[0]
+    trashed = await client.post(f"/api/sources/{created['id']}/trash", headers=headers)
+    assert trashed.status_code == 200
+
+    async def fail(*_args, **_kwargs):
+        raise RuntimeError("git unavailable")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(WikiService, "upsert_source_page", fail)
+        restored = await client.post(f"/api/sources/{created['id']}/restore", headers=headers)
+
+    assert restored.status_code == 200, restored.text
+    assert restored.json()["trashed_at"] is None
+    assert (await client.get("/api/sources")).json()["items"][0]["id"] == created["id"]
+    assert await list_source_pages(client, headers) == []
+    frontmatter, _ = read_page(settings.wiki_dir / page["path"])
+    assert frontmatter["status"] == "withdrawn"
+
+    reingest = await client.post(f"/api/sources/{created['id']}/reingest", headers=headers)
+    assert reingest.status_code == 202
+    await run_worker(settings, database, ingest())
+    republished = await list_source_pages(client, headers)
+    assert len(republished) == 1
+    assert republished[0]["id"] == page["id"]
+    assert republished[0]["path"] == page["path"]
 
 
 async def test_lint_flags_missing_broken_and_uncited_source_page_evidence(

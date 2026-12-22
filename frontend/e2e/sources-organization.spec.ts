@@ -11,7 +11,7 @@ const baseSource = {
   page_count: 2,
   created_at: timestamp,
   updated_at: timestamp,
-  archived_at: null,
+  trashed_at: null,
   job: null,
 };
 
@@ -75,10 +75,10 @@ const turingExam = {
   status: "queued",
 };
 
-const archivedShannon = {
+const trashedShannon = {
   ...baseSource,
-  id: "org-archived",
-  document_id: "org-archived-doc",
+  id: "org-trashed",
+  document_id: "org-trashed-doc",
   course: "shannon",
   kind: "exam",
   sensitivity: "course",
@@ -86,8 +86,24 @@ const archivedShannon = {
   filename: "archive.pdf",
   format: "pdf",
   sha256: "e".repeat(64),
-  status: "archived",
-  archived_at: "2026-12-18T10:00:00Z",
+  version: 2,
+  status: "ready",
+  trashed_at: "2026-12-18T10:00:00Z",
+};
+
+const lifecycleSource = {
+  ...baseSource,
+  id: "lifecycle-source",
+  document_id: "lifecycle-document",
+  course: "ada",
+  kind: "slides",
+  sensitivity: "course",
+  title: "Document de cycle de vie",
+  filename: "lifecycle.pdf",
+  format: "pdf",
+  sha256: "f".repeat(64),
+  version: 2,
+  status: "ready",
 };
 
 async function signIn(page: Page) {
@@ -109,17 +125,17 @@ async function useEnglish(page: Page) {
 
 async function mockSources(page: Page) {
   const active = [adaSlides, adaNotes, eulerTd, turingExam];
+  const trash = [trashedShannon];
   await page.route(/\/api\/sources(\?.*)?$/, async (route) => {
     if (route.request().method() !== "GET") {
       await route.continue();
       return;
     }
     const url = new URL(route.request().url());
-    const includeArchived =
-      url.searchParams.get("include_archived") === "true";
+    const view = url.searchParams.get("view");
     await route.fulfill({
       json: {
-        items: includeArchived ? [...active, archivedShannon] : active,
+        items: view === "trash" ? trash : active,
       },
     });
   });
@@ -254,12 +270,157 @@ test("Sources group by tutor, persist collapse state, filter from the URL, and r
 
   await page.getByTestId("sources-clear-filters").click();
   expect(new URL(page.url()).search).toBe("");
-  await page.getByTestId("sources-status-filter").selectOption("archived");
-  await expect(page).toHaveURL(/status=archived/);
-  await expect(page.getByTestId("source-org-archived")).toBeVisible();
+  await page.getByTestId("sources-tab-trash").click();
+  await expect(page).toHaveURL(/tab=trash/);
+  await expect(page.getByTestId("sources-tab-trash")).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  const trashedCard = page.getByTestId("source-org-trashed");
+  await expect(trashedCard).toBeVisible();
+  await expect(page.getByTestId("source-trashed-org-trashed")).toHaveText(
+    "In Trash",
+  );
+  await expect(trashedCard).toContainText("Ancien examen");
+  await expect(trashedCard).toContainText("v2");
+  await expect(trashedCard).toContainText("Ready");
+  await expect(trashedCard).toContainText("archive.pdf");
+  await expect(
+    page.getByRole("heading", { name: "Trashed documents" }),
+  ).toBeVisible();
   await expect(page.getByTestId("source-org-ada-slides")).toHaveCount(0);
   await page.reload();
-  await expect(page.getByTestId("source-org-archived")).toBeVisible();
+  await expect(page.getByTestId("source-org-trashed")).toBeVisible();
+  await expect(page.getByTestId("sources-tab-trash")).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await page.getByTestId("sources-tab-active").click();
+  await expect(page).not.toHaveURL(/tab=trash/);
+  await expect(page.getByTestId("source-org-ada-slides")).toBeVisible();
+  await expect(page.getByTestId("source-org-trashed")).toHaveCount(0);
+});
+
+test("a source moves to Trash from its card or viewer, appears in Trash, and restores", async ({
+  page,
+}) => {
+  await signIn(page);
+  await useEnglish(page);
+
+  let trashed = false;
+  const trashTimestamp = "2026-12-20T12:00:00Z";
+  const currentSource = () => ({
+    ...lifecycleSource,
+    trashed_at: trashed ? trashTimestamp : null,
+  });
+  page.on("dialog", (dialog) => {
+    void dialog.accept();
+  });
+
+  await page.route(/\/api\/sources(\?.*)?$/, async (route) => {
+    if (route.request().method() !== "GET") {
+      await route.continue();
+      return;
+    }
+    const url = new URL(route.request().url());
+    const view = url.searchParams.get("view");
+    const items =
+      view === "trash"
+        ? trashed
+          ? [currentSource()]
+          : []
+        : trashed
+          ? []
+          : [currentSource()];
+    await route.fulfill({ json: { items } });
+  });
+  await page.route(/\/api\/sources\/lifecycle-source$/, async (route) => {
+    if (route.request().method() === "GET") {
+      await route.fulfill({
+        json: {
+          ...currentSource(),
+          pages: [
+            {
+              id: "lifecycle-page-1",
+              page_number: 1,
+              engine: "docling",
+              markdown: "# Cycle de vie\n\nContenu lisible.",
+              text: "Cycle de vie\nContenu lisible.",
+              quality_score: 0.95,
+              quality_status: "pass",
+              language: "fr",
+              width: 595,
+              height: 842,
+              blocks: [],
+              created_at: timestamp,
+              updated_at: timestamp,
+            },
+          ],
+        },
+      });
+      return;
+    }
+    await route.continue();
+  });
+  await page.route(/\/api\/sources\/lifecycle-source\/trash$/, async (route) => {
+    if (route.request().method() === "POST") {
+      trashed = true;
+      await route.fulfill({ json: currentSource() });
+      return;
+    }
+    await route.continue();
+  });
+  await page.route(/\/api\/sources\/lifecycle-source\/restore$/, async (route) => {
+    if (route.request().method() === "POST") {
+      trashed = false;
+      await route.fulfill({ json: currentSource() });
+      return;
+    }
+    await route.continue();
+  });
+
+  await page.goto("/sources");
+  await expect(page.getByTestId("source-lifecycle-source")).toBeVisible();
+  await page.getByTestId("source-trash-lifecycle-source").click();
+  await expect(page.getByTestId("sources-empty")).toBeVisible();
+  await expect(page.getByTestId("source-lifecycle-source")).toHaveCount(0);
+
+  await page.getByTestId("sources-tab-trash").click();
+  await expect(page).toHaveURL(/tab=trash/);
+  const trashedCard = page.getByTestId("source-lifecycle-source");
+  await expect(trashedCard).toBeVisible();
+  await expect(trashedCard).toContainText("Document de cycle de vie");
+  await expect(trashedCard).toContainText("v2");
+  await expect(trashedCard).toContainText("Ready");
+  await expect(trashedCard).toContainText("In Trash");
+  await expect(trashedCard).toContainText("lifecycle.pdf");
+  await trashedCard.getByTestId("source-restore-lifecycle-source").click();
+  await expect(page.getByTestId("sources-trash-empty")).toBeVisible();
+
+  await page.getByTestId("sources-tab-active").click();
+  await expect(page.getByTestId("source-lifecycle-source")).toBeVisible();
+
+  await page.goto("/sources/lifecycle-source");
+  await expect(page.getByRole("heading", { name: lifecycleSource.title })).toBeVisible();
+  await page.getByTestId("viewer-trash").click();
+  await expect(page.getByTestId("viewer-trash-state")).toBeVisible();
+  await expect(page.getByTestId("viewer-trash-state")).toContainText("In Trash");
+  await expect(page.getByTestId("viewer-trashed-badge")).toHaveText("In Trash");
+  await expect(page.getByTestId("viewer-restore")).toBeVisible();
+  await expect(page.getByTestId("viewer-trash")).toHaveCount(0);
+  await expect(page.getByTestId("viewer-reingest")).toHaveCount(0);
+  await expect(page.getByTestId("viewer-version-file")).toHaveCount(0);
+  await expect(page.getByTestId("viewer-create-version")).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Page 1" })).toBeVisible();
+  await expect(page.locator("pre.extracted")).toContainText(
+    "Contenu lisible.",
+  );
+
+  await page.getByTestId("viewer-restore").click();
+  await expect(page.getByTestId("viewer-trash-state")).toHaveCount(0);
+  await expect(page.getByTestId("viewer-trash")).toBeVisible();
+  await expect(page.getByTestId("viewer-reingest")).toBeVisible();
+  await expect(page.getByTestId("viewer-version-file")).toBeVisible();
 });
 
 test("Add sources dialog stages drag-and-dropped mixed files and fills mobile screens", async ({

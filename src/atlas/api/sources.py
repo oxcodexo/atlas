@@ -1,34 +1,42 @@
-"""Source upload, versioning, page access, and archive endpoints."""
+"""Source upload, versioning, page access, and Trash lifecycle endpoints."""
 
 from __future__ import annotations
 
 import json
+import logging
 import uuid
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile
 from pydantic import BaseModel
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
+from atlas.api.common import actor_name
 from atlas.api.deps import get_current_session, get_db, require_session_csrf
 from atlas.batch_import import detect_kind, detect_title
 from atlas.config import Settings
 from atlas.errors import ApiError
 from atlas.models import (
+    AuditLog,
     AuthSession,
+    Chunk,
+    ChunkEmbedding,
     Job,
     Source,
     SourceBatch,
     SourceBatchItem,
     SourcePage,
+    WikiPage,
+    WikiPageEmbedding,
     utcnow,
 )
 from atlas.scopes import COURSE_CODES, SOURCE_KINDS, Course, SourceKind
-from atlas.sensitivity import SENSITIVITY_VALUES, Sensitivity
+from atlas.sensitivity import SENSITIVITY_VALUES, Sensitivity, may_leave_machine
 from atlas.serialization import batch_dict, page_dict, source_dict
 from atlas.storage import (
     SUPPORTED_MEDIA_TYPES,
@@ -40,6 +48,9 @@ from atlas.storage import (
     media_type_for,
     safe_filename,
 )
+from atlas.wiki import WikiService
+
+logger = logging.getLogger("atlas.api.sources")
 
 router = APIRouter(prefix="/api/sources", tags=["sources"])
 
@@ -108,6 +119,28 @@ def _duplicate(source: Source) -> ApiError:
         "This file has already been imported.",
         status_code=409,
         details={"existing_source_id": str(source.id)},
+    )
+
+
+def _source_trashed_error(source: Source) -> ApiError:
+    return ApiError(
+        "source.trashed",
+        "This source is in Trash. Restore it before making changes.",
+        status_code=409,
+        details={"source_id": str(source.id), "document_id": str(source.document_id)},
+    )
+
+
+def _ensure_not_trashed(source: Source) -> None:
+    if source.trashed_at is not None:
+        raise _source_trashed_error(source)
+
+
+async def _load_document_versions(session: AsyncSession, document_id: uuid.UUID) -> list[Source]:
+    return list(
+        await session.scalars(
+            select(Source).where(Source.document_id == document_id).order_by(Source.version)
+        )
     )
 
 
@@ -504,7 +537,7 @@ def _new_source(
     )
 
 
-def _queue_ingestion(source: Source, settings: Settings) -> Job:
+def _new_ingest_job(source: Source, settings: Settings) -> Job:
     job = Job(
         id=uuid.uuid4(),
         kind="source.ingest",
@@ -515,8 +548,43 @@ def _queue_ingestion(source: Source, settings: Settings) -> Job:
         stage="queued",
     )
     source.ingest_job_id = job.id
+    return job
+
+
+def _queue_ingestion(source: Source, settings: Settings) -> Job:
+    job = _new_ingest_job(source, settings)
     source.status = "queued"
     return job
+
+
+async def _cancel_ingest_jobs(
+    session: AsyncSession,
+    sources: list[Source],
+    now: datetime,
+) -> None:
+    job_ids = [source.ingest_job_id for source in sources if source.ingest_job_id is not None]
+    source_ids = [str(source.id) for source in sources]
+    matches = []
+    if job_ids:
+        matches.append(Job.id.in_(job_ids))
+    if source_ids:
+        matches.append(Job.payload["source_id"].astext.in_(source_ids))
+    if not matches:
+        return
+    await session.execute(
+        update(Job)
+        .where(
+            Job.kind == "source.ingest",
+            Job.status.in_(("queued", "running")),
+            or_(*matches),
+        )
+        .values(
+            status="cancelled",
+            stage="cancelled",
+            finished_at=now,
+            updated_at=now,
+        )
+    )
 
 
 @router.post("", status_code=201)
@@ -554,7 +622,7 @@ async def upload_source(
 async def list_sources(
     db: Annotated[AsyncSession, Depends(get_db)],
     session: Annotated[AuthSession, Depends(get_current_session)],
-    include_archived: bool = Query(default=False),
+    view: Literal["active", "trash"] = Query(default="active"),
 ) -> dict[str, Any]:
     newer = aliased(Source)
     latest_version = (
@@ -564,9 +632,12 @@ async def list_sources(
         .scalar_subquery()
     )
     statement = select(Source).where(Source.version == latest_version)
-    if not include_archived:
-        statement = statement.where(Source.status != "archived")
-    statement = statement.order_by(Source.created_at.desc())
+    if view == "trash":
+        statement = statement.where(Source.trashed_at.is_not(None)).order_by(
+            Source.trashed_at.desc(), Source.created_at.desc()
+        )
+    else:
+        statement = statement.where(Source.trashed_at.is_(None)).order_by(Source.created_at.desc())
     sources = list(await db.scalars(statement))
 
     jobs: dict[uuid.UUID, Job] = {}
@@ -748,6 +819,7 @@ async def retry_source_batch_item(
             details={"item_id": str(item.id), "reason": item.error_code},
         )
     source = await _load_source(db, item.source_id)
+    _ensure_not_trashed(source)
     if source.status != "failed":
         raise ApiError(
             "source.batch_item_not_retryable",
@@ -876,6 +948,7 @@ async def decide_source_batch_duplicate(
                 "existing_source_id": str(item.duplicate_source_id),
             },
         )
+    _ensure_not_trashed(existing_source)
     if (
         item.storage_path is None
         or item.media_type is None
@@ -975,6 +1048,7 @@ async def upload_version(
 ) -> dict[str, Any]:
     settings: Settings = request.app.state.settings
     base = await _load_source(db, source_id)
+    _ensure_not_trashed(base)
     storage = _storage(request)
     upload = await _receive_upload(file, db, storage, settings)
 
@@ -1006,13 +1080,7 @@ async def reingest_source(
 ) -> dict[str, Any]:
     settings: Settings = request.app.state.settings
     source = await _load_source(db, source_id)
-    if source.status == "archived":
-        raise ApiError(
-            "source.archived",
-            "An archived source cannot be reingested.",
-            status_code=409,
-            details={"source_id": str(source_id)},
-        )
+    _ensure_not_trashed(source)
 
     if source.ingest_job_id is not None:
         await db.execute(
@@ -1031,17 +1099,221 @@ async def reingest_source(
     return source_dict(source, job=job)
 
 
-@router.post("/{source_id}/archive")
-async def archive_source(
+def _source_audit_details(
+    source: Source,
+    versions: list[Source],
+    *,
+    requeued: list[Source] | None = None,
+) -> dict[str, Any]:
+    details: dict[str, Any] = {
+        "source_id": str(source.id),
+        "document_id": str(source.document_id),
+        "versions": [
+            {
+                "source_id": str(version.id),
+                "version": version.version,
+                "status": version.status,
+                "title": version.title,
+                "filename": version.filename,
+            }
+            for version in versions
+        ],
+    }
+    if requeued is not None:
+        details["requeued_source_ids"] = [str(version.id) for version in requeued]
+    return details
+
+
+async def _republish_source_page(
+    request: Request,
+    db: AsyncSession,
+    document_id: uuid.UUID,
+    *,
+    actor: str,
+) -> str | None:
+    wiki: WikiService = request.app.state.wiki
+    versions = await _load_document_versions(db, document_id)
+    for source in sorted(versions, key=lambda version: version.version, reverse=True):
+        if source.status != "ready" or not may_leave_machine(source.sensitivity):
+            continue
+        pages = await _load_pages(db, source.id)
+        if not pages:
+            continue
+        page, _, _ = await wiki.upsert_source_page(
+            db,
+            source=source,
+            pages=pages,
+            actor=actor,
+        )
+        return page.id
+    return None
+
+
+async def _index_restored_sources(
+    request: Request,
+    db: AsyncSession,
+    versions: list[Source],
+) -> None:
+    embedding = request.app.state.embedding
+    for source in versions:
+        if source.status != "ready" or not may_leave_machine(source.sensitivity):
+            continue
+        try:
+            await embedding.index_source(db, source.id)
+        except Exception:
+            logger.exception(
+                "restored source embedding failed",
+                extra={"source_id": str(source.id)},
+            )
+            await embedding.queue_missing_after_failure(db)
+
+
+async def _index_restored_page(request: Request, db: AsyncSession, page_id: str) -> None:
+    embedding = request.app.state.embedding
+    try:
+        await embedding.index_page(db, page_id)
+    except Exception:
+        logger.exception(
+            "restored wiki page embedding failed",
+            extra={"page_id": page_id},
+        )
+        await embedding.queue_missing_after_failure(db)
+
+
+@router.post("/{source_id}/trash")
+async def trash_source(
     source_id: uuid.UUID,
+    request: Request,
     session: Annotated[AuthSession, Depends(require_session_csrf)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> dict[str, Any]:
+    actor = await actor_name(db, session)
     source = await _load_source(db, source_id)
-    if source.status != "archived":
-        source.status = "archived"
-        source.archived_at = utcnow()
+    versions = await _load_document_versions(db, source.document_id)
+
+    if source.trashed_at is None:
+        now = utcnow()
+        for version in versions:
+            if version.trashed_at is None:
+                version.trashed_at = now
+        await _cancel_ingest_jobs(db, versions, now)
+        db.add(
+            AuditLog(
+                actor=actor,
+                action="source.trash",
+                target_type="source",
+                target_id=str(source.id),
+                details=_source_audit_details(source, versions),
+            )
+        )
         await db.commit()
-        await db.refresh(source)
+
+    # Withdrawal and embedding cleanup stay idempotent so a repeat call or a
+    # retry after a partial failure still converges on hidden material.
+    page = None
+    try:
+        page, _ = await request.app.state.wiki.withdraw_source_page(
+            db,
+            source,
+            actor=actor,
+        )
+    except Exception:
+        logger.exception(
+            "withdrawing wiki source page failed",
+            extra={"source_id": str(source.id), "document_id": str(source.document_id)},
+        )
+        await db.rollback()
+        source = await _load_source(db, source_id)
+        versions = await _load_document_versions(db, source.document_id)
+
+    version_ids = [version.id for version in versions]
+    await db.execute(
+        delete(ChunkEmbedding).where(
+            ChunkEmbedding.chunk_id.in_(select(Chunk.id).where(Chunk.source_id.in_(version_ids)))
+        )
+    )
+    wiki_page_id = (
+        page.id
+        if page is not None
+        else await db.scalar(
+            select(WikiPage.id)
+            .where(
+                WikiPage.type == "source",
+                WikiPage.frontmatter["source_document_id"].astext == str(source.document_id),
+            )
+            .limit(1)
+        )
+    )
+    if wiki_page_id is not None:
+        await db.execute(delete(WikiPageEmbedding).where(WikiPageEmbedding.page_id == wiki_page_id))
+    await db.commit()
+
+    job = await _load_job(db, source)
+    return source_dict(source, job=job)
+
+
+@router.post("/{source_id}/restore")
+async def restore_source(
+    source_id: uuid.UUID,
+    request: Request,
+    session: Annotated[AuthSession, Depends(require_session_csrf)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> dict[str, Any]:
+    actor = await actor_name(db, session)
+    settings: Settings = request.app.state.settings
+    source = await _load_source(db, source_id)
+    versions = await _load_document_versions(db, source.document_id)
+
+    if any(version.trashed_at is not None for version in versions):
+        # Snapshot the prior lifecycle states before requeueing anything so
+        # the audit row records what Restore recovered.
+        details = _source_audit_details(source, versions)
+        requeued: list[Source] = []
+        for version in versions:
+            version.trashed_at = None
+            if version.status in ("queued", "processing"):
+                queued_job = _queue_ingestion(version, settings)
+                db.add(queued_job)
+                requeued.append(version)
+            elif version.status == "failed":
+                # Preserve the failed state visible in the library while giving
+                # the recovered source a fresh ingestion attempt.
+                retry_job = _new_ingest_job(version, settings)
+                db.add(retry_job)
+                requeued.append(version)
+        details["requeued_source_ids"] = [str(version.id) for version in requeued]
+
+        db.add(
+            AuditLog(
+                actor=actor,
+                action="source.restore",
+                target_type="source",
+                target_id=str(source.id),
+                details=details,
+            )
+        )
+        await db.commit()
+
+        page_id: str | None = None
+        try:
+            page_id = await _republish_source_page(
+                request,
+                db,
+                source.document_id,
+                actor=actor,
+            )
+        except Exception:
+            logger.exception(
+                "republishing wiki source page failed",
+                extra={"source_id": str(source.id), "document_id": str(source.document_id)},
+            )
+            await db.rollback()
+            source = await _load_source(db, source_id)
+            versions = await _load_document_versions(db, source.document_id)
+
+        await _index_restored_sources(request, db, versions)
+        if page_id is not None:
+            await _index_restored_page(request, db, page_id)
+
     job = await _load_job(db, source)
     return source_dict(source, job=job)

@@ -60,7 +60,7 @@ COLLECTIONS = {
     "note": "notes",
 }
 ORIGINS = ("official", "external", "student", "ai", "mixed")
-STATUSES = ("draft", "approved", "deprecated")
+STATUSES = ("draft", "approved", "deprecated", "withdrawn")
 EVIDENCE_TYPES = ("concept", "source", "synthesis", "report")
 OFFICIAL_SOURCE_KINDS = ("slides", "td", "exam", "external")
 PAGE_ID_RE = re.compile(
@@ -306,7 +306,7 @@ def validate_frontmatter(data: dict[str, Any]) -> list[str]:
     if not isinstance(data.get("ai_generated"), bool):
         errors.append("ai_generated must be a boolean")
     if data.get("status") not in STATUSES:
-        errors.append("status must be draft, approved, or deprecated")
+        errors.append("status must be draft, approved, deprecated, or withdrawn")
 
     reviewed_by = data.get("reviewed_by")
     if reviewed_by is not None and not isinstance(reviewed_by, str):
@@ -837,8 +837,9 @@ class WikiRepository:
         pending: dict[str, str] | None = None,
     ) -> None:
         self.root.mkdir(parents=True, exist_ok=True)
+        active_pages = [page for page in pages if page.status != "withdrawn"]
         by_course: dict[str, list[WikiPageRecord]] = {course: [] for course in COURSE_CODES}
-        for page in pages:
+        for page in active_pages:
             by_course.setdefault(page.course, []).append(page)
 
         atomic_write(self.root / "index.md", self._root_index(by_course))
@@ -945,7 +946,8 @@ updated_at: 2026-12-07T10:00:00Z
 - `type` is one of `concept`, `source`, `synthesis`, `report`, `note`.
 - `origin` is `official`, `external`, `student`, `ai`, or `mixed`.
 - `ai_generated` records who wrote the text and is independent of `origin`.
-- `status` is `draft`, `approved`, or `deprecated`.
+- `status` is `draft`, `approved`, `deprecated`, or `withdrawn` (reserved for
+  generated source pages whose source is in Trash).
 - `sources` carries evidence: source, page, quote, and normalised bounding box.
 - `prerequisites` is an optional list of concept ids shown on the progress
   views. Mastery is not propagated along these edges.
@@ -1007,8 +1009,9 @@ updated_at: 2026-12-07T10:00:00Z
     def lint(self, *, now: datetime | None = None) -> dict[str, Any]:
         moment = now or utcnow()
         pages, invalid = self.read_all()
-        page_by_id = {page.id: page for page in pages}
-        page_by_path = {page.path: page for page in pages}
+        active_pages = [page for page in pages if page.status != "withdrawn"]
+        page_by_id = {page.id: page for page in active_pages}
+        page_by_path = {page.path: page for page in active_pages}
         findings: list[dict[str, Any]] = []
 
         for item in invalid:
@@ -1024,7 +1027,7 @@ updated_at: 2026-12-07T10:00:00Z
             )
 
         incoming: set[str] = set()
-        for page in pages:
+        for page in active_pages:
             for link in extract_links(page):
                 target = str(link["target"])
                 target_id: str | None = None
@@ -1062,7 +1065,7 @@ updated_at: 2026-12-07T10:00:00Z
                 if target_id is not None:
                     incoming.add(target_id)
 
-        for page in pages:
+        for page in active_pages:
             if page.type in EVIDENCE_TYPES and not page.sources:
                 findings.append(
                     {
@@ -1472,6 +1475,87 @@ class WikiService:
             )
             return candidate, report, commit
 
+    async def _withdraw_page(
+        self,
+        session: AsyncSession,
+        page: WikiPageRecord,
+        *,
+        actor: str,
+    ) -> WikiPageRecord:
+        frontmatter = dict(page.frontmatter)
+        frontmatter["status"] = "withdrawn"
+        frontmatter["updated_at"] = isoformat(utcnow())
+        withdrawn = replace(page, status="withdrawn", frontmatter=frontmatter)
+        await self._persist(
+            session,
+            withdrawn,
+            actor=actor,
+            action="withdraw",
+        )
+        return withdrawn
+
+    async def withdraw_source_page(
+        self,
+        session: AsyncSession,
+        source: Source,
+        *,
+        actor: str = "atlas",
+    ) -> tuple[WikiPageRecord | None, str | None]:
+        """Withdraw the generated wiki page for a source document while trashed.
+
+        The Markdown file, page identity, evidence, and Git history stay intact;
+        only the status changes so browse, search, embeddings, and backfill skip
+        the page until Restore republishes it.
+        """
+
+        async with self._lock:
+            all_pages, _ = self.repository.read_all()
+            document_id = str(source.document_id)
+            existing = next(
+                (
+                    candidate
+                    for candidate in all_pages
+                    if candidate.type == "source"
+                    and candidate.frontmatter.get("source_document_id") == document_id
+                ),
+                None,
+            )
+            if existing is None or existing.status == "withdrawn":
+                return existing, None
+            withdrawn = await self._withdraw_page(session, existing, actor=actor)
+            return withdrawn, None
+
+    async def withdraw_trashed_source_pages(
+        self,
+        session: AsyncSession,
+        *,
+        actor: str = "system",
+    ) -> list[WikiPageRecord]:
+        """Withdraw generated pages for trashed documents, including migrated ones."""
+
+        trashed_documents = {
+            str(value)
+            for value in await session.scalars(
+                select(Source.document_id).where(Source.trashed_at.is_not(None)).distinct()
+            )
+        }
+        if not trashed_documents:
+            return []
+        withdrawn: list[WikiPageRecord] = []
+        async with self._lock:
+            pages, _ = self.repository.read_all()
+            for page in pages:
+                if page.type != "source":
+                    continue
+                document_id = str(page.frontmatter.get("source_document_id") or "")
+                if document_id not in trashed_documents:
+                    continue
+                if page.status == "withdrawn":
+                    withdrawn.append(page)
+                    continue
+                withdrawn.append(await self._withdraw_page(session, page, actor=actor))
+        return withdrawn
+
     async def publish_source(
         self,
         session: AsyncSession,
@@ -1482,7 +1566,12 @@ class WikiService:
         """Publish the current version of one course source, if it is eligible."""
 
         source = await session.get(Source, source_id)
-        if source is None or source.status != "ready" or not may_leave_machine(source.sensitivity):
+        if (
+            source is None
+            or source.trashed_at is not None
+            or source.status != "ready"
+            or not may_leave_machine(source.sensitivity)
+        ):
             return None
         latest_version = await session.scalar(
             select(func.max(Source.version)).where(Source.document_id == source.document_id)
@@ -1512,7 +1601,11 @@ class WikiService:
         source_ids = list(
             await session.scalars(
                 select(Source.id)
-                .where(Source.status == "ready", Source.sensitivity == COURSE_SENSITIVITY)
+                .where(
+                    Source.status == "ready",
+                    Source.trashed_at.is_(None),
+                    Source.sensitivity == COURSE_SENSITIVITY,
+                )
                 .order_by(Source.created_at, Source.id)
             )
         )
@@ -1648,7 +1741,7 @@ class WikiService:
 
         async with self._lock:
             page = self.repository.find(page_id)
-            if page.status == "deprecated":
+            if page.status in ("deprecated", "withdrawn"):
                 raise WikiPageLocked(page.id, page.status)
             if page.status == "approved" and not proposal:
                 raise WikiConflict(
@@ -1713,7 +1806,7 @@ class WikiService:
                     f"The page is already {status}.",
                     details={"page_id": page.id, "status": status},
                 )
-            if page.status == "deprecated":
+            if page.status in ("deprecated", "withdrawn"):
                 raise WikiPageLocked(page.id, page.status)
             if status == "approved" and page.status != "draft":
                 raise WikiPageLocked(page.id, page.status)
@@ -1782,7 +1875,7 @@ class WikiService:
         async with self._lock:
             pages, _ = self.repository.read_all()
             page = next((candidate for candidate in pages if candidate.id == page_id), None)
-            if page is None:
+            if page is None or page.status == "withdrawn":
                 raise WikiNotFound(page_id)
             return page, page_link_map(page, pages)
 
@@ -1831,6 +1924,8 @@ class WikiService:
     ) -> None:
         resolver = EvidenceResolver(session, public_base_url=self.public_base_url)
         for page in pages:
+            if page.status == "withdrawn":
+                continue
             records = _evidence_records(page)
             if records:
                 resolved = await resolver.resolve_many(records)
@@ -1888,7 +1983,7 @@ class WikiService:
     ) -> list[dict[str, Any]]:
         term = q.strip()
         score_label: Any = None
-        statement = select(WikiPageRow)
+        statement = select(WikiPageRow).where(WikiPageRow.status != "withdrawn")
         if term:
             french_query = func.websearch_to_tsquery("french", term)
             english_query = func.websearch_to_tsquery("english", term)
@@ -1906,7 +2001,8 @@ class WikiService:
                 lexical + title_boost + body_boost + _status_boost() + _origin_boost()
             ).label("score")
             statement = select(WikiPageRow, score_label).where(
-                or_(french_match, english_match, title_match, body_match)
+                WikiPageRow.status != "withdrawn",
+                or_(french_match, english_match, title_match, body_match),
             )
             statement = statement.order_by(
                 _status_rank().desc(),

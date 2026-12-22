@@ -85,7 +85,7 @@ function batchStateBadgeVariant(state: SourceBatchState): SourceBadgeVariant {
       return "warning";
     case "skipped":
     case "superseded":
-    case "archived":
+    case "trashed":
       return "muted";
   }
 }

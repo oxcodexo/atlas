@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import uuid
+from datetime import UTC, datetime
 
 from sqlalchemy import select
 
@@ -473,6 +474,102 @@ async def test_approved_wiki_pages_are_embedded_and_drafts_are_not(
     assert rows[0].model == settings.embedding_model
     assert rows[0].dimension == 3
     assert rows[0].embedding == [0.0, 1.0, 0.0]
+
+
+async def test_trash_purges_embeddings_and_restore_reindexes_source_and_wiki_page(
+    client, login, settings, database: Database, fake_upstream: FakeUpstream
+) -> None:
+    fake_upstream.embedding_fn = keyword_embedding
+    headers = await authenticate(client, login)
+    created = await ingest(
+        client,
+        headers,
+        settings,
+        database,
+        fake_upstream,
+        title="Récursivité",
+        text="La récursivité est une technique fondamentale.",
+    )
+
+    async with database.session() as session:
+        chunk_ids = set(
+            await session.scalars(
+                select(Chunk.id).where(Chunk.source_id == uuid.UUID(created["id"]))
+            )
+        )
+        chunk_rows = list(
+            await session.scalars(
+                select(ChunkEmbedding).where(ChunkEmbedding.chunk_id.in_(chunk_ids))
+            )
+        )
+        page_rows = list(await session.scalars(select(WikiPageEmbedding)))
+    assert chunk_rows
+    assert len(page_rows) == 1
+    page_id = page_rows[0].page_id
+
+    search = await client.get("/api/search", params={"q": "récursivité"})
+    assert search.status_code == 200, search.text
+    assert {item["result_type"] for item in search.json()["items"]} == {"source", "wiki"}
+
+    trashed = await client.post(f"/api/sources/{created['id']}/trash", headers=headers)
+    assert trashed.status_code == 200, trashed.text
+    async with database.session() as session:
+        assert list(await session.scalars(select(ChunkEmbedding))) == []
+        assert list(await session.scalars(select(WikiPageEmbedding))) == []
+
+    hidden_search = await client.get("/api/search", params={"q": "récursivité"})
+    assert hidden_search.status_code == 200
+    assert hidden_search.json()["items"] == []
+
+    restored = await client.post(f"/api/sources/{created['id']}/restore", headers=headers)
+    assert restored.status_code == 200, restored.text
+    async with database.session() as session:
+        restored_chunks = list(await session.scalars(select(ChunkEmbedding)))
+        restored_pages = list(await session.scalars(select(WikiPageEmbedding)))
+    assert restored_chunks
+    assert {row.model for row in restored_chunks} == {settings.embedding_model}
+    assert len(restored_pages) == 1
+    assert restored_pages[0].page_id == page_id
+    assert restored_pages[0].embedding == [1.0, 0.0, 0.0]
+
+    restored_search = await client.get("/api/search", params={"q": "récursivité"})
+    assert restored_search.status_code == 200
+    assert {item["result_type"] for item in restored_search.json()["items"]} == {
+        "source",
+        "wiki",
+    }
+
+
+async def test_wiki_reindex_purges_migrated_trash_embeddings(
+    client, login, settings, database: Database, fake_upstream: FakeUpstream
+) -> None:
+    fake_upstream.embedding_fn = keyword_embedding
+    headers = await authenticate(client, login)
+    created = await ingest(
+        client,
+        headers,
+        settings,
+        database,
+        fake_upstream,
+        title="Récursivité",
+        text="La récursivité est une technique fondamentale.",
+    )
+
+    async with database.session() as session:
+        source = await session.get(Source, uuid.UUID(created["id"]))
+        assert source is not None
+        source.trashed_at = datetime.now(UTC)
+        await session.commit()
+
+    async with database.session() as session:
+        assert list(await session.scalars(select(ChunkEmbedding)))
+        assert list(await session.scalars(select(WikiPageEmbedding)))
+
+    reindex = await client.post("/api/wiki/reindex", headers=headers)
+    assert reindex.status_code == 200, reindex.text
+    async with database.session() as session:
+        assert list(await session.scalars(select(ChunkEmbedding))) == []
+        assert list(await session.scalars(select(WikiPageEmbedding))) == []
 
 
 async def test_embedding_usage_is_recorded_when_the_router_reports_it(

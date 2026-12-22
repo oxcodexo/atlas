@@ -30,6 +30,7 @@ def visible_wiki_clause() -> Any:
     """SQL pre-filter for sensitive source links and evidence."""
 
     return and_(
+        WikiPageRow.status != "withdrawn",
         ~func.coalesce(func.lower(WikiPageRow.frontmatter["sensitivity"].astext), "").in_(
             SENSITIVE
         ),
@@ -96,6 +97,8 @@ def page_visible(
     sensitive_ids: set[str],
     sensitive_pages: set[str],
 ) -> bool:
+    if page.status == "withdrawn":
+        return False
     return page.id not in sensitive_pages and page_frontmatter_visible(page, sensitive_ids)
 
 

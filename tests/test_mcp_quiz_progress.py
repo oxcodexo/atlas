@@ -4,13 +4,22 @@ from __future__ import annotations
 
 import json
 import uuid
+from datetime import UTC, datetime
 from typing import Any, cast
 
 import pytest
 from sqlalchemy import select
 
 from atlas.db import Database
-from atlas.models import AuditLog, ConceptMastery, Quiz, QuizAttempt, QuizProgress, User
+from atlas.models import (
+    AuditLog,
+    ConceptMastery,
+    Quiz,
+    QuizAttempt,
+    QuizProgress,
+    Source,
+    User,
+)
 from atlas.review import ReviewService
 from atlas.scopes import COURSE_CODES
 from tests.test_drafting import publish_source
@@ -1444,3 +1453,70 @@ async def test_progress_and_mastery_filter_sensitive_concepts_and_audit_blocked_
         "sensitivity": "personal",
         "concept_id": hidden_personal,
     }
+
+
+async def test_trashed_source_citations_are_stripped_from_quiz_and_attempt_reads(
+    app: Any,
+    database: Database,
+    fake_upstream: Any,
+) -> None:
+    source, _ = await publish_source(app, database)
+    fake_upstream.quiz_content = quiz_body(concepts=["ada.concept.recursion"])
+    ada_token = await issue_token(database, "ada")
+    atlas_token = await issue_token(database, "atlas")
+
+    async with mcp_session(app, "ada", ada_token) as ada:
+        generated = await generate_quiz(ada, concepts=["ada.concept.recursion"])
+        quiz = generated["quiz"]
+        quiz_id = quiz["id"]
+        item = quiz["items"][0]
+        assert item["citations"][0]["source_id"] == str(source.id)
+        graded = await call_tool(
+            ada,
+            "quiz_grade",
+            {
+                "quiz_id": quiz_id,
+                "answers": [{"item_id": item["id"], "choice_id": "A"}],
+                "duration_seconds": 5,
+            },
+        )
+        attempt = graded["attempt"]
+        assert attempt["answers"][0]["citations"][0]["source_id"] == str(source.id)
+
+    async with mcp_session(app, "atlas", atlas_token) as atlas:
+        saved = await call_tool(
+            atlas,
+            "quiz_progress_save",
+            {
+                "quiz_id": quiz_id,
+                "current_item_id": item["id"],
+                "answers": [{"item_id": item["id"], "choice_id": "A"}],
+            },
+        )
+        assert saved["quiz"]["items"][0]["citations"]
+
+    async with database.session() as db:
+        source_row = await db.get(Source, source.id)
+        assert source_row is not None
+        source_row.trashed_at = datetime.now(UTC)
+        await db.commit()
+
+    async with mcp_session(app, "ada", ada_token) as ada:
+        fetched = await call_tool(ada, "quiz_get", {"quiz_id": quiz_id})
+        assert fetched["quiz"]["items"][0]["citations"] == []
+        assert str(source.id) not in json.dumps(fetched)
+
+        attempt_detail = await call_tool(ada, "quiz_attempts", {"attempt_id": attempt["id"]})
+        assert attempt_detail["attempt"]["answers"][0]["citations"] == []
+        assert str(source.id) not in json.dumps(attempt_detail)
+
+        resumed = await call_tool(ada, "quiz_progress_get", {"quiz_id": quiz_id})
+        assert resumed["quiz"]["items"][0]["citations"] == []
+        assert str(source.id) not in json.dumps(resumed)
+
+        entries = await call_tool(ada, "quiz_progress_get", {})
+        assert entries["in_progress"][0]["quiz"]["items"][0]["citations"] == []
+        assert str(source.id) not in json.dumps(entries)
+
+        progress = await call_tool(ada, "progress_get", {})
+        assert str(source.id) not in json.dumps(progress)

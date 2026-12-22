@@ -267,10 +267,10 @@ class ReviewService:
         base_content_hash: str | None = None
         if kind == "wiki_page":
             page = await self._find_page(target_id)
-            if page.status == "deprecated":
+            if page.status in ("deprecated", "withdrawn"):
                 raise ReviewError(
                     "review.page_deprecated",
-                    "A deprecated page cannot enter review.",
+                    "A deprecated or withdrawn page cannot enter review.",
                     status_code=409,
                     details={"page_id": page.id},
                 )
@@ -513,7 +513,7 @@ class ReviewService:
                 "The page is already approved.",
                 details={"page_id": page.id, "status": "approved"},
             )
-        if page.status == "deprecated":
+        if page.status in ("deprecated", "withdrawn"):
             raise WikiPageLocked(page.id, page.status)
 
         pending = await session.scalar(

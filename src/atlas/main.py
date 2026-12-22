@@ -63,6 +63,16 @@ def create_app(
                         "database schema is not ready; run `alembic upgrade head`"
                     ) from exc
                 try:
+                    await app.state.wiki.withdraw_trashed_source_pages(session)
+                except Exception:
+                    logger.exception("source trash withdrawal reconciliation failed")
+                    await session.rollback()
+                try:
+                    await app.state.embedding.purge_hidden_embeddings(session)
+                except Exception:
+                    logger.exception("source trash embedding reconciliation failed")
+                    await session.rollback()
+                try:
                     await app.state.wiki.backfill_source_pages(session)
                 except Exception:
                     logger.exception("source page backfill failed")

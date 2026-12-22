@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 import uuid
+from datetime import UTC, datetime
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
@@ -52,7 +53,7 @@ async def test_migrations_are_idempotent_and_record_the_revision(postgres_url: s
     finally:
         await engine.dispose()
 
-    assert revision == "0018_batch_duplicate_versions"
+    assert revision == "0019_source_trash_lifecycle"
     assert vector == "vector"
     assert {
         "users",
@@ -99,7 +100,192 @@ async def test_a_fresh_database_can_run_the_whole_migration_chain(postgres_url: 
             revision = await connection.scalar(text("SELECT version_num FROM alembic_version"))
     finally:
         await engine.dispose()
-    assert revision == "0018_batch_duplicate_versions"
+    assert revision == "0019_source_trash_lifecycle"
+
+
+async def test_trash_migration_groups_archived_documents_and_infers_safe_states(
+    postgres_url: str,
+) -> None:
+    down = _alembic(postgres_url, "downgrade", "0018_batch_duplicate_versions")
+    assert down.returncode == 0, down.stderr
+
+    doc_a = uuid.uuid4()
+    doc_b = uuid.uuid4()
+    doc_c = uuid.uuid4()
+    a1, a2 = uuid.uuid4(), uuid.uuid4()
+    b1 = uuid.uuid4()
+    c1 = uuid.uuid4()
+    page_a1 = uuid.uuid4()
+    old_a_job, running_a_job = uuid.uuid4(), uuid.uuid4()
+    b_job = uuid.uuid4()
+    c_job = uuid.uuid4()
+    a_trashed_at = datetime(2026, 12, 10, 12, tzinfo=UTC)
+
+    engine = create_async_engine(postgres_url)
+    try:
+        async with engine.begin() as connection:
+            await connection.execute(
+                text(
+                    "INSERT INTO sources (id, document_id, course, kind, sensitivity, "
+                    "title, filename, media_type, sha256, size_bytes, version, status, "
+                    "storage_path, archived_at, created_at) VALUES "
+                    "(:a1, :doc_a, 'ada', 'slides', 'course', 'Archived doc', "
+                    "'doc.pdf', 'application/pdf', :sha256_a1, 10, 1, 'archived', "
+                    "'files/doc.pdf', :trashed_at, '2026-12-01T00:00:00+00:00'), "
+                    "(:a2, :doc_a, 'ada', 'slides', 'course', 'Archived doc', "
+                    "'doc.pdf', 'application/pdf', :sha256_a2, 11, 2, 'ready', "
+                    "'files/doc.pdf', NULL, '2026-12-05T00:00:00+00:00'), "
+                    "(:b1, :doc_b, 'euler', 'td', 'course', 'Legacy doc', "
+                    "'legacy.docx', 'application/octet-stream', :sha256_b1, 12, 1, "
+                    "'archived', 'files/legacy.docx', NULL, '2026-12-03T00:00:00+00:00'), "
+                    "(:c1, :doc_c, 'turing', 'exam', 'course', 'Active doc', "
+                    "'active.pdf', 'application/pdf', :sha256_c1, 13, 1, 'ready', "
+                    "'files/active.pdf', NULL, '2026-12-04T00:00:00+00:00')"
+                ),
+                {
+                    "a1": a1,
+                    "a2": a2,
+                    "b1": b1,
+                    "c1": c1,
+                    "doc_a": doc_a,
+                    "doc_b": doc_b,
+                    "doc_c": doc_c,
+                    "sha256_a1": "a" * 64,
+                    "sha256_a2": "b" * 64,
+                    "sha256_b1": "c" * 64,
+                    "sha256_c1": "d" * 64,
+                    "trashed_at": a_trashed_at,
+                },
+            )
+            await connection.execute(
+                text(
+                    "INSERT INTO source_pages (id, source_id, page_number, engine, "
+                    "markdown, text, quality_score, quality_status, blocks) VALUES "
+                    "(:id, :source_id, 1, 'docling', 'Archived page', 'Archived page', "
+                    "0.9, 'pass', '[]'::jsonb)"
+                ),
+                {"id": page_a1, "source_id": a1},
+            )
+            await connection.execute(
+                text(
+                    "INSERT INTO jobs (id, kind, payload, status, stage) VALUES "
+                    "(:old_a_job, 'source.ingest', CAST(:old_a_payload AS jsonb), "
+                    "'running', 'converting'), "
+                    "(:running_a_job, 'source.ingest', CAST(:running_a_payload AS jsonb), "
+                    "'queued', 'queued'), "
+                    "(:b_job, 'source.ingest', CAST(:b_payload AS jsonb), 'queued', 'queued'), "
+                    "(:c_job, 'source.ingest', CAST(:c_payload AS jsonb), 'queued', 'queued')"
+                ),
+                {
+                    "old_a_job": old_a_job,
+                    "running_a_job": running_a_job,
+                    "b_job": b_job,
+                    "c_job": c_job,
+                    "old_a_payload": json.dumps({"source_id": str(a1)}),
+                    "running_a_payload": json.dumps({"source_id": str(a2)}),
+                    "b_payload": json.dumps({"source_id": str(b1)}),
+                    "c_payload": json.dumps({"source_id": str(c1)}),
+                },
+            )
+    finally:
+        await engine.dispose()
+
+    up = _alembic(postgres_url, "upgrade", "head")
+    assert up.returncode == 0, up.stderr
+
+    engine = create_async_engine(postgres_url)
+    try:
+        async with engine.connect() as connection:
+            sources = {
+                row["id"]: row
+                for row in (
+                    await connection.execute(
+                        text("SELECT id, status, trashed_at FROM sources ORDER BY version")
+                    )
+                )
+                .mappings()
+                .all()
+            }
+            jobs = {
+                row["id"]: row
+                for row in (
+                    await connection.execute(
+                        text("SELECT id, status, stage, finished_at FROM jobs")
+                    )
+                )
+                .mappings()
+                .all()
+            }
+            columns = set(
+                (
+                    await connection.execute(
+                        text(
+                            "SELECT column_name FROM information_schema.columns "
+                            "WHERE table_name = 'sources'"
+                        )
+                    )
+                ).scalars()
+            )
+    finally:
+        await engine.dispose()
+
+    assert sources[a1]["trashed_at"] is not None
+    assert sources[a2]["trashed_at"] is not None
+    assert str(sources[a1]["trashed_at"]) == str(sources[a2]["trashed_at"])
+    assert str(sources[a1]["trashed_at"]).startswith("2026-12-10")
+    # Archived versions recover as ready when pages exist and queued otherwise,
+    # while the non-archived version keeps its own lifecycle state.
+    assert sources[a1]["status"] == "ready"
+    assert sources[a2]["status"] == "ready"
+    assert sources[b1]["trashed_at"] is not None
+    assert sources[b1]["status"] == "queued"
+    assert sources[c1]["trashed_at"] is None
+    assert sources[c1]["status"] == "ready"
+    assert "archived_at" not in columns
+    assert jobs[old_a_job]["status"] == "cancelled"
+    assert jobs[old_a_job]["stage"] == "cancelled"
+    assert jobs[old_a_job]["finished_at"] is not None
+    assert jobs[running_a_job]["status"] == "cancelled"
+    assert jobs[b_job]["status"] == "cancelled"
+    assert jobs[c_job]["status"] == "queued"
+
+    # Downgrading restores the archived column for trashed rows so the
+    # migration is reversible for rollback.
+    rollback = _alembic(postgres_url, "downgrade", "0018_batch_duplicate_versions")
+    assert rollback.returncode == 0, rollback.stderr
+    engine = create_async_engine(postgres_url)
+    try:
+        async with engine.connect() as connection:
+            downgraded = {
+                row["id"]: row
+                for row in (
+                    await connection.execute(text("SELECT id, status, archived_at FROM sources"))
+                )
+                .mappings()
+                .all()
+            }
+            columns = set(
+                (
+                    await connection.execute(
+                        text(
+                            "SELECT column_name FROM information_schema.columns "
+                            "WHERE table_name = 'sources'"
+                        )
+                    )
+                ).scalars()
+            )
+    finally:
+        await engine.dispose()
+    assert "trashed_at" not in columns
+    assert downgraded[a1]["status"] == "archived"
+    assert downgraded[a2]["status"] == "archived"
+    assert downgraded[a1]["archived_at"] is not None
+    assert downgraded[a2]["archived_at"] is not None
+    assert downgraded[b1]["status"] == "archived"
+    assert downgraded[c1]["archived_at"] is None
+
+    restore = _alembic(postgres_url, "upgrade", "head")
+    assert restore.returncode == 0, restore.stderr
 
 
 async def test_chunk_migration_backfills_existing_source_pages(postgres_url: str) -> None:

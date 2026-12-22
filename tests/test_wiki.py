@@ -569,6 +569,66 @@ async def test_frontmatter_ownership_cannot_be_spoofed_through_the_api(
     assert page["status"] == "draft"
 
 
+async def test_withdrawn_pages_are_hidden_from_browse_search_lint_and_locked(
+    client: httpx.AsyncClient, login, settings
+) -> None:
+    headers = await authenticate(client, login)
+    created = (
+        await create_note(
+            client,
+            headers,
+            title="Withdrawn note",
+            body="Recursion withdrawn content.",
+            course="ada",
+        )
+    ).json()["page"]
+    page_id = created["id"]
+    path = settings.wiki_dir / created["path"]
+    frontmatter, body = read_frontmatter(path)
+    frontmatter["status"] = "withdrawn"
+    path.write_text(
+        "---\n"
+        + yaml.safe_dump(frontmatter, sort_keys=False, allow_unicode=True)
+        + "---\n\n"
+        + body
+        + "\n",
+        encoding="utf-8",
+    )
+    assert (await client.post("/api/wiki/reindex", headers=headers)).status_code == 200
+
+    searched = await client.get("/api/wiki/pages", params={"q": "recursion", "course": "ada"})
+    assert searched.status_code == 200
+    assert all(item["id"] != page_id for item in searched.json()["items"])
+    listed = await client.get("/api/wiki/pages", params={"course": "ada"})
+    assert all(item["id"] != page_id for item in listed.json()["items"])
+
+    hidden = await client.get(f"/api/wiki/pages/{page_id}")
+    assert hidden.status_code == 404
+    assert hidden.json()["error"]["code"] == "wiki.page_not_found"
+    assert (await client.get(f"/api/wiki/pages/{page_id}/evidence")).status_code == 404
+    history = await client.get(f"/api/wiki/pages/{page_id}/history")
+    assert history.status_code == 200
+    assert history.json()["items"]
+
+    update = await client.put(
+        f"/api/wiki/pages/{page_id}",
+        json={"body": "Changed."},
+        headers=headers,
+    )
+    assert update.status_code == 409
+    assert update.json()["error"]["code"] == "wiki.page_locked"
+    approve = await client.post(f"/api/wiki/pages/{page_id}/approve", headers=headers)
+    assert approve.status_code == 409
+    assert approve.json()["error"]["code"] == "wiki.page_locked"
+    deprecate = await client.post(f"/api/wiki/pages/{page_id}/deprecate", headers=headers)
+    assert deprecate.status_code == 409
+    assert deprecate.json()["error"]["code"] == "wiki.page_locked"
+
+    lint = await client.get("/api/wiki/lint")
+    assert lint.status_code == 200
+    assert all(finding["page_id"] != page_id for finding in lint.json()["findings"])
+
+
 def _write_page(
     wiki_dir: Path,
     *,

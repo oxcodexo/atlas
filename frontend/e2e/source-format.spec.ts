@@ -19,7 +19,7 @@ const pdfSource = {
   page_count: 2,
   created_at: "2026-12-05T10:00:00Z",
   updated_at: "2026-12-05T10:00:00Z",
-  archived_at: null,
+  trashed_at: null,
   job: null,
 };
 
@@ -48,19 +48,20 @@ const mdSource = {
   sha256: "d".repeat(64),
 };
 
-const archivedSource = {
+const trashedSource = {
   ...pdfSource,
-  id: "format-archived-source",
-  document_id: "format-archived-document",
+  id: "format-trashed-source",
+  document_id: "format-trashed-document",
   kind: "exam",
-  title: "Examen archivé",
+  title: "Examen dans la corbeille",
   filename: "exam.pdf",
-  status: "archived",
-  archived_at: "2026-12-06T10:00:00Z",
+  status: "failed",
+  version: 2,
+  trashed_at: "2026-12-06T10:00:00Z",
   sha256: "c".repeat(64),
 };
 
-test("source kind and format are separate badges and their filters compose with archives", async ({
+test("source kind and format are separate badges and their filters compose with Trash", async ({
   page,
 }) => {
   await page.goto("/login");
@@ -79,13 +80,13 @@ test("source kind and format are separate badges and their filters compose with 
   await page.route(/\/api\/sources(\?.*)?$/, async (route) => {
     if (route.request().method() === "GET") {
       const url = new URL(route.request().url());
-      const includeArchived =
-        url.searchParams.get("include_archived") === "true";
+      const view = url.searchParams.get("view");
       await route.fulfill({
         json: {
-          items: includeArchived
-            ? [pdfSource, docxSource, mdSource, archivedSource]
-            : [pdfSource, docxSource, mdSource],
+          items:
+            view === "trash"
+              ? [trashedSource]
+              : [pdfSource, docxSource, mdSource],
         },
       });
       return;
@@ -107,7 +108,7 @@ test("source kind and format are separate badges and their filters compose with 
   const pdfCard = page.getByTestId(`source-${pdfSource.id}`);
   const docxCard = page.getByTestId(`source-${docxSource.id}`);
   const mdCard = page.getByTestId(`source-${mdSource.id}`);
-  const archivedCard = page.getByTestId(`source-${archivedSource.id}`);
+  const trashedCard = page.getByTestId(`source-${trashedSource.id}`);
   await expect(pdfCard).toBeVisible();
   await expect(pdfCard.getByTestId(`source-kind-${pdfSource.id}`)).toHaveText(
     "Tutorial / exercises",
@@ -142,8 +143,13 @@ test("source kind and format are separate badges and their filters compose with 
   await filter.selectOption("pdf");
 
   const statusFilter = page.getByTestId("sources-status-filter");
-  await statusFilter.selectOption("archived");
-  await expect(archivedCard).toBeVisible();
+  await expect(trashedCard).toHaveCount(0);
+
+  await page.getByTestId("sources-tab-trash").click();
+  await expect(page).toHaveURL(/tab=trash/);
+  await expect(trashedCard).toBeVisible();
+  await expect(trashedCard).toContainText("Examen dans la corbeille");
+  await expect(trashedCard).toContainText("v2");
   await expect(pdfCard).toHaveCount(0);
   await expect(docxCard).toHaveCount(0);
 
@@ -154,14 +160,20 @@ test("source kind and format are separate badges and their filters compose with 
   await filter.selectOption("image");
   await expect(page.getByTestId("sources-empty-filtered")).toBeVisible();
   await filter.selectOption("pdf");
-  await expect(archivedCard).toBeVisible();
-
+  await statusFilter.selectOption("failed");
+  await expect(trashedCard).toBeVisible();
+  await expect(pdfCard).toHaveCount(0);
+  await statusFilter.selectOption("ready");
+  await expect(page.getByTestId("sources-empty-filtered")).toBeVisible();
   await statusFilter.selectOption("all");
+
+  await page.getByTestId("sources-tab-active").click();
+  await expect(page).not.toHaveURL(/tab=trash/);
   await filter.selectOption("all");
   await expect(pdfCard).toBeVisible();
   await expect(docxCard).toBeVisible();
   await expect(mdCard).toBeVisible();
-  await expect(archivedCard).toHaveCount(0);
+  await expect(trashedCard).toHaveCount(0);
 
   await page.getByRole("link", { name: "Settings" }).click();
   await page.getByRole("radio", { name: "French" }).click();

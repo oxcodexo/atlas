@@ -209,7 +209,7 @@ def login(study_url: str, username: str, password: str) -> tuple[httpx.Client, s
 
 
 def fetch_catalog(client: httpx.Client) -> SourceCatalog:
-    response = client.get("/api/sources", params={"include_archived": "true"})
+    response = client.get("/api/sources")
     response.raise_for_status()
     records: list[SourceRecord] = []
     for item in response.json()["items"]:

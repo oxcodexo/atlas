@@ -177,7 +177,7 @@ class Worker:
         else:
             async with self.db.session() as session:
                 stored = await session.get(Job, job.id)
-                if stored is not None:
+                if stored is not None and stored.status == "running":
                     stored.status = "succeeded"
                     stored.finished_at = _now()
                     stored.last_error = None
@@ -194,7 +194,7 @@ class Worker:
     async def _record_failure(self, job: Job, exc: Exception) -> None:
         async with self.db.session() as session:
             stored = await session.get(Job, job.id)
-            if stored is None:
+            if stored is None or stored.status != "running":
                 return
             stored.last_error = f"{type(exc).__name__}: {exc}"
             stored.finished_at = _now()

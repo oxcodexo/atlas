@@ -168,7 +168,7 @@ def set_language(client: httpx.Client, csrf: str, language: str) -> None:
 
 
 def source_by_title(client: httpx.Client, title: str) -> dict[str, Any] | None:
-    response = client.get("/api/sources", params={"include_archived": "true"})
+    response = client.get("/api/sources")
     response.raise_for_status()
     for item in response.json()["items"]:
         if item["title"] == title:
@@ -234,7 +234,7 @@ def ensure_fixture(
             existing_id = error.get("details", {}).get("existing_source_id")
             fail(
                 f"{fixture.name} is already imported as source {existing_id}. "
-                f"Archive that source and retry, or set {title!r} manually."
+                f"Restore that source and retry, or set {title!r} manually."
             )
         response.raise_for_status()
         existing = cast(dict[str, Any], response.json())
@@ -242,11 +242,6 @@ def ensure_fixture(
     else:
         ok(f"reusing {title} ({sensitivity}) as {existing['id']}")
 
-    if existing["status"] == "archived":
-        fail(
-            f"{title} is archived. Archive handling is manual: upload a new "
-            f"fixture or remove the archived source before running the smoke test."
-        )
     if existing["status"] == "ready":
         return existing
     return wait_for_source(client, csrf, existing["id"], timeout=timeout)

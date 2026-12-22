@@ -275,7 +275,9 @@ async def reindex_wiki(
 ) -> dict[str, str]:
     service = _wiki(request)
     await service.sync(db)
+    await service.withdraw_trashed_source_pages(db)
     embedding = _embedding(request)
+    await embedding.purge_hidden_embeddings(db)
     pages = await embedding.eligible_wiki_pages(db)
     try:
         await embedding.sync_wiki_pages(

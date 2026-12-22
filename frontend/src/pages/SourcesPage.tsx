@@ -2,12 +2,20 @@ import type { ReactNode } from "react";
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useSearchParams } from "react-router-dom";
-import { ChevronRight, Plus, RefreshCw, Search } from "lucide-react";
+import {
+  ChevronRight,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  Trash2,
+} from "lucide-react";
 
 import {
-  archiveSource,
   listSources,
   reingestSource,
+  restoreSource,
+  trashSource,
   type Source,
   type SourceCourse,
 } from "../api";
@@ -20,7 +28,7 @@ import { Input } from "../components/ui/input";
 import { NativeSelect } from "../components/ui/native-select";
 import { EmptyState, ErrorState, LoadingState } from "../components/ui/state";
 import { translateApiError } from "../errors";
-import { formatBytes, formatNumber } from "../format";
+import { formatBytes, formatDate, formatNumber } from "../format";
 import { cn } from "../lib/utils";
 import {
   COURSE_CODES,
@@ -136,11 +144,11 @@ export function SourcesPage() {
     searchParams.get("sensitivity"),
     SENSITIVITIES,
   );
-  const includeArchived = statusFilter === "archived";
+  const view = searchParams.get("tab") === "trash" ? "trash" : "active";
 
   const load = useCallback(async () => {
     try {
-      const body = await listSources(includeArchived);
+      const body = await listSources(view);
       setSources(body.items);
       setError(null);
     } catch (caught) {
@@ -148,16 +156,29 @@ export function SourcesPage() {
     } finally {
       setLoading(false);
     }
-  }, [includeArchived, t]);
+  }, [t, view]);
 
   useEffect(() => {
+    setLoading(true);
     void load();
   }, [load]);
 
   usePolling(
-    () => void load(),
-    sources.some((source) => isSourceInFlight(source.status)),
+    () =>
+      void load(),
+    view === "active" &&
+      sources.some((source) => isSourceInFlight(source.status)),
   );
+
+  function setTab(nextView: "active" | "trash") {
+    const next = new URLSearchParams(searchParams);
+    if (nextView === "trash") {
+      next.set("tab", "trash");
+    } else {
+      next.delete("tab");
+    }
+    setSearchParams(next, { replace: true });
+  }
 
   function setFilter(key: (typeof SOURCE_FILTER_KEYS)[number], value: string) {
     const next = new URLSearchParams(searchParams);
@@ -256,16 +277,28 @@ export function SourcesPage() {
     }
   }
 
-  async function handleArchive(source: Source) {
-    if (!window.confirm(t("sources.archiveConfirm", { title: source.title }))) {
+  async function handleTrash(source: Source) {
+    if (!window.confirm(t("sources.trashConfirm", { title: source.title }))) {
       return;
     }
     setBusyId(source.id);
     try {
-      await archiveSource(source.id);
+      await trashSource(source.id);
       await load();
     } catch (caught) {
-      setError(translateApiError(caught, t, "sources.archiveFailed"));
+      setError(translateApiError(caught, t, "sources.trashFailed"));
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleRestore(source: Source) {
+    setBusyId(source.id);
+    try {
+      await restoreSource(source.id);
+      await load();
+    } catch (caught) {
+      setError(translateApiError(caught, t, "sources.restoreFailed"));
     } finally {
       setBusyId(null);
     }
@@ -301,6 +334,36 @@ export function SourcesPage() {
         onOpenChange={setBatchOpen}
         onSourcesChanged={load}
       />
+
+      <div
+        role="tablist"
+        aria-label={t("sources.title")}
+        className="flex gap-1 rounded-lg border border-border bg-muted/40 p-1"
+      >
+        <Button
+          type="button"
+          role="tab"
+          size="sm"
+          variant={view === "active" ? "secondary" : "ghost"}
+          aria-selected={view === "active"}
+          data-testid="sources-tab-active"
+          onClick={() => setTab("active")}
+        >
+          {t("sources.tabActive")}
+        </Button>
+        <Button
+          type="button"
+          role="tab"
+          size="sm"
+          variant={view === "trash" ? "secondary" : "ghost"}
+          aria-selected={view === "trash"}
+          data-testid="sources-tab-trash"
+          onClick={() => setTab("trash")}
+        >
+          <Trash2 aria-hidden="true" />
+          {t("sources.tabTrash")}
+        </Button>
+      </div>
 
       <Card className="grid gap-4 p-4">
         <div className="relative">
@@ -414,9 +477,15 @@ export function SourcesPage() {
 
       {!loading && sources.length === 0 && !error ? (
         <EmptyState
-          title={t("sources.emptyTitle")}
-          description={t("sources.empty")}
-          testId="sources-empty"
+          title={
+            view === "trash"
+              ? t("sources.emptyTrashTitle")
+              : t("sources.emptyTitle")
+          }
+          description={
+            view === "trash" ? t("sources.emptyTrash") : t("sources.empty")
+          }
+          testId={view === "trash" ? "sources-trash-empty" : "sources-empty"}
         />
       ) : null}
 
@@ -441,7 +510,7 @@ export function SourcesPage() {
         />
       ) : null}
 
-      {!loading && groups.length > 0 ? (
+      {!loading && view === "active" && groups.length > 0 ? (
         <div className="grid gap-3">
           <h2 className="m-0 text-base font-semibold text-foreground">
             {t("sources.listTitle")}
@@ -503,7 +572,7 @@ export function SourcesPage() {
                             source={source}
                             busy={busyId === source.id}
                             onReingest={() => void handleReingest(source)}
-                            onArchive={() => void handleArchive(source)}
+                            onTrash={() => void handleTrash(source)}
                           />
                         ))
                       ) : (
@@ -519,6 +588,24 @@ export function SourcesPage() {
           </div>
         </div>
       ) : null}
+
+      {!loading && view === "trash" && visibleSources.length > 0 ? (
+        <div className="grid gap-3">
+          <h2 className="m-0 text-base font-semibold text-foreground">
+            {t("sources.trashListTitle")}
+          </h2>
+          <div className="grid gap-3" data-testid="sources-trash-list">
+            {visibleSources.map((source) => (
+              <TrashCard
+                key={source.id}
+                source={source}
+                busy={busyId === source.id}
+                onRestore={() => void handleRestore(source)}
+              />
+            ))}
+          </div>
+        </div>
+      ) : null}
     </section>
   );
 }
@@ -527,12 +614,12 @@ function SourceCard({
   source,
   busy,
   onReingest,
-  onArchive,
+  onTrash,
 }: {
   source: Source;
   busy: boolean;
   onReingest: () => void;
-  onArchive: () => void;
+  onTrash: () => void;
 }) {
   const { t, i18n } = useTranslation();
   const job = source.job;
@@ -616,19 +703,18 @@ function SourceCard({
             <RefreshCw aria-hidden="true" />
             {busy ? "…" : t("sources.reingest")}
           </Button>
-          {source.status !== "archived" ? (
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              className="text-destructive hover:text-destructive"
-              data-testid={`source-archive-${source.id}`}
-              onClick={onArchive}
-              disabled={busy}
-            >
-              {t("sources.archive")}
-            </Button>
-          ) : null}
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="text-destructive hover:text-destructive"
+            data-testid={`source-trash-${source.id}`}
+            onClick={onTrash}
+            disabled={busy}
+          >
+            <Trash2 aria-hidden="true" />
+            {t("sources.moveToTrash")}
+          </Button>
         </div>
       </div>
 
@@ -658,6 +744,107 @@ function SourceCard({
           ) : null}
         </div>
       ) : null}
+    </Card>
+  );
+}
+
+function TrashCard({
+  source,
+  busy,
+  onRestore,
+}: {
+  source: Source;
+  busy: boolean;
+  onRestore: () => void;
+}) {
+  const { t, i18n } = useTranslation();
+
+  return (
+    <Card
+      className="p-4 shadow-none sm:p-5"
+      data-testid={`source-${source.id}`}
+    >
+      <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+        <div className="min-w-0 space-y-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Link
+              to={`/sources/${source.id}`}
+              className="break-words text-base font-semibold text-foreground underline-offset-4 transition-colors hover:text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+            >
+              {source.title}
+            </Link>
+            <Badge variant="muted" data-testid={`source-trashed-${source.id}`}>
+              {t("sources.trashBadge")}
+            </Badge>
+            <Badge
+              variant="outline"
+              data-testid={`source-kind-${source.id}`}
+            >
+              {kindLabel(t, source.kind)}
+            </Badge>
+            <Badge
+              variant="outline"
+              data-testid={`source-format-${source.id}`}
+            >
+              {formatLabel(t, source.format)}
+            </Badge>
+            <Badge
+              variant={sensitivityBadgeVariant(source.sensitivity)}
+              data-testid={`source-sensitivity-${source.id}`}
+            >
+              {sensitivityLabel(t, source.sensitivity)}
+            </Badge>
+            <Badge variant={sourceStatusBadgeVariant(source.status)}>
+              {statusLabel(t, source.status)}
+            </Badge>
+            <Badge variant="muted">
+              v{formatNumber(source.version, i18n.language)}
+            </Badge>
+          </div>
+          <p className="m-0 text-xs leading-relaxed text-muted-foreground">
+            {courseDescription(t, source.course)}
+            {" · "}
+            {formatBytes(source.size_bytes, i18n.language, t)}
+            {source.page_count !== null
+              ? ` · ${t("sources.pageCount", {
+                  count: source.page_count,
+                  formatted: formatNumber(source.page_count, i18n.language),
+                })}`
+              : ""}
+            {source.trashed_at
+              ? ` · ${t("sources.trashedAt", {
+                  date: formatDate(source.trashed_at, i18n.language),
+                })}`
+              : ""}
+          </p>
+          <p className="m-0 text-xs text-muted-foreground">
+            <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
+              {source.filename}
+            </code>{" "}
+            · SHA-256{" "}
+            <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
+              {source.sha256.slice(0, 12)}…
+            </code>
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5 lg:justify-end">
+          <Button asChild variant="outline" size="sm">
+            <Link to={`/sources/${source.id}`}>{t("sources.open")}</Link>
+          </Button>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            data-testid={`source-restore-${source.id}`}
+            onClick={onRestore}
+            disabled={busy}
+          >
+            <RotateCcw aria-hidden="true" />
+            {t("sources.restore")}
+          </Button>
+        </div>
+      </div>
     </Card>
   );
 }

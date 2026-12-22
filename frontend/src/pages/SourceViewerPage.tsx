@@ -5,15 +5,18 @@ import {
   ArrowLeft,
   Copy,
   RefreshCw,
+  RotateCcw,
   ShieldAlert,
+  Trash2,
   Upload,
 } from "lucide-react";
 
 import { SUPPORTED_ACCEPT } from "../batchImport";
 import {
-  archiveSource,
   getSource,
   reingestSource,
+  restoreSource,
+  trashSource,
   uploadSourceVersion,
   type Source,
   type SourceBlock,
@@ -139,7 +142,9 @@ export function SourceViewerPage() {
 
   usePolling(
     () => void load(),
-    source !== null && isSourceInFlight(source.status),
+    source !== null &&
+      source.trashed_at === null &&
+      isSourceInFlight(source.status),
   );
 
   const pages = useMemo(() => source?.pages ?? [], [source]);
@@ -192,19 +197,34 @@ export function SourceViewerPage() {
     }
   }
 
-  async function handleArchive() {
+  async function handleTrash() {
     if (
       source === null ||
-      !window.confirm(t("sources.archiveConfirm", { title: source.title }))
+      !window.confirm(t("sources.trashConfirm", { title: source.title }))
     ) {
       return;
     }
     setBusy(true);
     try {
-      await archiveSource(source.id);
+      await trashSource(source.id);
       await load();
     } catch (caught) {
-      setError(translateApiError(caught, t, "sources.archiveFailed"));
+      setError(translateApiError(caught, t, "sources.trashFailed"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleRestore() {
+    if (source === null) {
+      return;
+    }
+    setBusy(true);
+    try {
+      await restoreSource(source.id);
+      await load();
+    } catch (caught) {
+      setError(translateApiError(caught, t, "sources.restoreFailed"));
     } finally {
       setBusy(false);
     }
@@ -284,7 +304,8 @@ export function SourceViewerPage() {
   }
 
   const job = source.job;
-  const inFlight = isSourceInFlight(source.status);
+  const trashed = source.trashed_at !== null;
+  const inFlight = !trashed && isSourceInFlight(source.status);
 
   return (
     <section className="grid gap-5">
@@ -336,6 +357,11 @@ export function SourceViewerPage() {
             <Badge variant={sourceStatusBadgeVariant(source.status)}>
               {statusLabel(t, source.status)}
             </Badge>
+            {trashed ? (
+              <Badge variant="muted" data-testid="viewer-trashed-badge">
+                {t("sources.trashBadge")}
+              </Badge>
+            ) : null}
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2 lg:justify-end">
@@ -350,34 +376,65 @@ export function SourceViewerPage() {
             <Copy aria-hidden="true" />
             {copied ? t("viewer.copied") : t("viewer.copyCitation")}
           </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            data-testid="viewer-reingest"
-            onClick={() => void handleReingest()}
-            disabled={busy || inFlight}
-          >
-            <RefreshCw aria-hidden="true" />
-            {t("sources.reingest")}
-          </Button>
-          {source.status !== "archived" ? (
+          {trashed ? (
             <Button
               type="button"
-              variant="ghost"
+              variant="secondary"
               size="sm"
-              className="text-destructive hover:text-destructive"
-              data-testid="viewer-archive"
-              onClick={() => void handleArchive()}
+              data-testid="viewer-restore"
+              onClick={() => void handleRestore()}
               disabled={busy}
             >
-              {t("sources.archive")}
+              <RotateCcw aria-hidden="true" />
+              {t("sources.restore")}
             </Button>
-          ) : null}
+          ) : (
+            <>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                data-testid="viewer-reingest"
+                onClick={() => void handleReingest()}
+                disabled={busy || inFlight}
+              >
+                <RefreshCw aria-hidden="true" />
+                {t("sources.reingest")}
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="text-destructive hover:text-destructive"
+                data-testid="viewer-trash"
+                onClick={() => void handleTrash()}
+                disabled={busy}
+              >
+                <Trash2 aria-hidden="true" />
+                {t("sources.moveToTrash")}
+              </Button>
+            </>
+          )}
         </div>
       </header>
 
       {error ? <ErrorState message={error} testId="viewer-action-error" /> : null}
+
+      {trashed ? (
+        <Card
+          className="border-warning/50 bg-warning-soft/60 p-4"
+          data-testid="viewer-trash-state"
+        >
+          <div className="space-y-1">
+            <h2 className="m-0 text-sm font-semibold text-foreground">
+              {t("viewer.inTrashTitle")}
+            </h2>
+            <p className="m-0 text-sm leading-relaxed text-muted-foreground">
+              {t("viewer.inTrashBody")}
+            </p>
+          </div>
+        </Card>
+      ) : null}
 
       {source.sensitivity !== "course" ? (
         <Card
@@ -401,7 +458,7 @@ export function SourceViewerPage() {
         </Card>
       ) : null}
 
-      {job ? (
+      {job && !trashed ? (
         <Card className="grid gap-3 p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="m-0 text-sm font-semibold text-foreground">
@@ -660,6 +717,7 @@ export function SourceViewerPage() {
         </div>
       </div>
 
+      {!trashed ? (
       <Card className="grid gap-3 p-4">
         <div className="space-y-1">
           <h2 className="m-0 text-sm font-semibold text-foreground">
@@ -702,6 +760,7 @@ export function SourceViewerPage() {
           ) : null}
         </form>
       </Card>
+      ) : null}
     </section>
   );
 }

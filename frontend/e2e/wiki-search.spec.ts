@@ -19,7 +19,7 @@ const pdfSource = {
   page_count: 2,
   created_at: "2026-12-05T10:00:00Z",
   updated_at: "2026-12-05T10:00:00Z",
-  archived_at: null,
+  trashed_at: null,
   job: null,
 };
 

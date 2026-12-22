@@ -26,7 +26,7 @@ GOLDEN_SET_PATH = REPO_ROOT / "evals" / "ada" / "golden-set.yaml"
 EULER_GOLDEN_SET_PATH = REPO_ROOT / "evals" / "euler" / "golden-set.yaml"
 SOURCE_ID = "7e27a6ba-8adf-4fc9-a9b6-86966d86484e"
 RESTRICTED_ID = "f23473f4-4991-4811-b0d6-751ca37c40de"
-ARCHIVED_ID = "b6a0d7d8-2f4d-4f1e-9a5a-3f6b7c8d9e0f"
+ARCHIVED_ID = "b6a0d7d8-2f4d-4f1e-9a5a-3f6b7c8d9e0f"  # failed non-ready fixture
 UNKNOWN_ID = "00000000-0000-4000-8000-000000000000"
 
 
@@ -91,10 +91,10 @@ def catalog() -> SourceCatalog:
             ),
             SourceRecord(
                 id=ARCHIVED_ID,
-                title="Archived ADA slides",
+                title="Failed ADA slides",
                 sensitivity="course",
                 page_count=1,
-                status="archived",
+                status="failed",
                 version=1,
             ),
         ]
@@ -459,16 +459,16 @@ def test_validate_references_rejects_non_course_sources() -> None:
     assert checks[0].source_id == RESTRICTED_ID
 
 
-def test_validate_references_rejects_archived_sources() -> None:
+def test_validate_references_rejects_non_ready_sources() -> None:
     golden = parse_golden_set(
         golden_data(
             questions=[
                 question_data(
                     citations=[
                         {
-                            "source_title": "Archived ADA slides",
+                            "source_title": "Failed ADA slides",
                             "page": 1,
-                            "quote": "Archived text.",
+                            "quote": "Failed text.",
                         }
                     ]
                 )
@@ -480,7 +480,7 @@ def test_validate_references_rejects_archived_sources() -> None:
     checks = validate_references(
         golden,
         catalog(),
-        {(ARCHIVED_ID, 1): "Archived text."},
+        {(ARCHIVED_ID, 1): "Failed text."},
     )
 
     assert checks[0].status == "source_not_ready"

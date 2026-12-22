@@ -2534,6 +2534,7 @@ class QuizService:
                     or item.issues
                     or item.page is None
                     or item.source is None
+                    or item.source.trashed_at is not None
                     or not item.quote.strip()
                     or item.source.status != "ready"
                     or not may_leave_machine(item.source.sensitivity)

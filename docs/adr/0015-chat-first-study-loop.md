@@ -1,6 +1,6 @@
 # ADR-0015: Chat-first study loop; study app as library and operations
 
-- Status: Accepted; amended 2026-12-19 by ADR-0016 (built-in dashboard widget sandbox origin; MCP Apps and custom plugin UI remain rejected)
+- Status: Accepted; amended 2026-12-19 by ADR-0016 (built-in dashboard widget sandbox origin; MCP Apps and custom plugin UI remain rejected); amended 2026-12-21 by the library management redesign (Archive is replaced by the reversible Trash/Restore lifecycle)
 - Date: 2026-12-15
 - Amends: ADR-0008 (two-surface UI), ADR-0012 (scoped MCP bundles and write guard), ADR-0013 (assessment read scope guard)
 
@@ -52,8 +52,8 @@ chat in React, or depend on custom Control UI plugin UI in v1.
   **Wiki pages** and **Source passages**. Keep URL state, server `<mark>`
   snippets, and citation links into the source viewer.
 - Wiki pages, editing, manual "Draft concepts", approve/deprecate/revert,
-  source viewer, replace/archive, citation anchors, Settings, audit, and
-  backups stay.
+  source viewer, replace/trash and restore, citation anchors, Settings, audit,
+  and backups stay.
 
 ### Sources and batch import
 
@@ -67,6 +67,14 @@ chat in React, or depend on custom Control UI plugin UI in v1.
   the batch. Allow retry of failed files.
 - Detect duplicate content hashes and ask per file: **Skip** or **Add as new
   version**.
+- **Archive is replaced by Trash.** Moving a document to Trash is reversible,
+  applies to all its versions, cancels queued or running ingestion, and hides it
+  from active Sources, search, Wiki, embeddings, and MCP. The generated wiki
+  source page is withdrawn while preserving its Markdown and Git history, and
+  existing citations remain readable in a read-only In Trash viewer. Restore
+  recovers each version's prior lifecycle state, requeues incomplete ingestion,
+  and republishes the wiki page with the same identity. Trash and Restore are
+  audited.
 - After a batch completes, show **"Ask ATLAS about these sources"** with a
   `?draft=` deep link to the ATLAS session. Do not push an unsolicited chat
   message.

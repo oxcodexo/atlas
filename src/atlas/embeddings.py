@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 import httpx
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -37,6 +37,7 @@ from atlas.models import (
 )
 from atlas.sensitivity import (
     COURSE_SENSITIVITY,
+    SENSITIVE,
     audit_blocked,
     blocked_details,
     frontmatter_sensitivity,
@@ -508,7 +509,7 @@ class EmbeddingService:
         model: str | None = None,
     ) -> int:
         source = await session.get(Source, source_id)
-        if source is None or source.status != "ready":
+        if source is None or source.trashed_at is not None or source.status != "ready":
             return 0
         if not may_leave_machine(source.sensitivity):
             await audit_blocked(
@@ -586,6 +587,7 @@ class EmbeddingService:
                 .where(
                     Source.sensitivity == COURSE_SENSITIVITY,
                     Source.status == "ready",
+                    Source.trashed_at.is_(None),
                 )
                 .order_by(Chunk.id)
             )
@@ -600,6 +602,34 @@ class EmbeddingService:
         return [
             page for page in pages if not is_sensitive(frontmatter_sensitivity(page.frontmatter))
         ]
+
+    async def purge_hidden_embeddings(self, session: AsyncSession) -> None:
+        """Remove vectors that no longer belong to active, eligible content."""
+
+        await session.execute(
+            delete(ChunkEmbedding).where(
+                ChunkEmbedding.chunk_id.in_(
+                    select(Chunk.id)
+                    .join(Source, Source.id == Chunk.source_id)
+                    .where(Source.trashed_at.is_not(None))
+                )
+            )
+        )
+        await session.execute(
+            delete(WikiPageEmbedding).where(
+                WikiPageEmbedding.page_id.in_(
+                    select(WikiPage.id).where(
+                        or_(
+                            WikiPage.status != "approved",
+                            func.coalesce(
+                                func.lower(WikiPage.frontmatter["sensitivity"].astext), ""
+                            ).in_(SENSITIVE),
+                        )
+                    )
+                )
+            )
+        )
+        await session.commit()
 
     async def missing_counts(
         self,
@@ -727,6 +757,7 @@ class EmbeddingService:
         target_model: str,
         mode: ReembedMode = "missing",
     ) -> ReembedReport:
+        await self.purge_hidden_embeddings(session)
         chunks = await self.eligible_chunks(session)
         chunk_count = await self.index_chunks(
             session,

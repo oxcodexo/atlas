@@ -310,8 +310,7 @@ export type SourceStatus =
   | "processing"
   | "ready"
   | "failed"
-  | "superseded"
-  | "archived";
+  | "superseded";
 
 export type SourceCourse =
   | "ada"
@@ -386,7 +385,7 @@ export interface Source {
   page_count: number | null;
   created_at: string | null;
   updated_at: string | null;
-  archived_at: string | null;
+  trashed_at: string | null;
   job: SourceJob | null;
   pages?: SourcePage[];
 }
@@ -409,7 +408,7 @@ export type SourceBatchState =
   | "ready"
   | "failed"
   | "superseded"
-  | "archived"
+  | "trashed"
   | "duplicate"
   | "skipped";
 
@@ -443,7 +442,7 @@ export interface SourceBatchItem {
   format: SourceFormat;
   sha256: string | null;
   size_bytes: number | null;
-  status: SourceStatus | "duplicate" | "skipped";
+  status: SourceStatus | "trashed" | "duplicate" | "skipped";
   state: SourceBatchState;
   progress: number;
   stage: string | null;
@@ -489,8 +488,10 @@ export interface UploadSourceBatchInput {
   items: UploadSourceBatchItemInput[];
 }
 
-export async function listSources(includeArchived = false): Promise<SourceList> {
-  const query = includeArchived ? "?include_archived=true" : "";
+export async function listSources(
+  view: "active" | "trash" = "active",
+): Promise<SourceList> {
+  const query = view === "trash" ? "?view=trash" : "";
   return request<SourceList>(`/api/sources${query}`);
 }
 
@@ -570,8 +571,14 @@ export async function reingestSource(sourceId: string): Promise<Source> {
   });
 }
 
-export async function archiveSource(sourceId: string): Promise<Source> {
-  return request<Source>(`/api/sources/${sourceId}/archive`, {
+export async function trashSource(sourceId: string): Promise<Source> {
+  return request<Source>(`/api/sources/${sourceId}/trash`, {
+    method: "POST",
+  });
+}
+
+export async function restoreSource(sourceId: string): Promise<Source> {
+  return request<Source>(`/api/sources/${sourceId}/restore`, {
     method: "POST",
   });
 }

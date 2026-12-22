@@ -635,6 +635,130 @@ async def test_mcp_source_search_and_page_reads_exclude_sensitive_sources(
         assert row.details["page"] == 1
 
 
+async def test_mcp_hides_trashed_sources_and_withdrawn_pages_and_strips_trashed_citations(
+    app: Any, database: Database
+) -> None:
+    active_source, _active_page = await seed_source(
+        database,
+        course="ada",
+        sensitivity="course",
+        title="Ada active slides",
+        text="Recursion active invariant",
+    )
+    trashed_source, _trashed_page = await seed_source(
+        database,
+        course="ada",
+        sensitivity="course",
+        title="Ada trashed slides",
+        text="Recursion trashed secret",
+    )
+    personal_source, _ = await seed_source(
+        database,
+        course="ada",
+        sensitivity="personal",
+        title="Ada personal slides",
+        text="Recursion personal secret",
+    )
+    async with database.session() as session:
+        source = await session.get(Source, uuid.UUID(trashed_source))
+        assert source is not None
+        source.trashed_at = datetime.now(UTC)
+        await session.commit()
+
+    withdrawn_id = seed_wiki_page(
+        app,
+        course="ada",
+        page_type="concept",
+        slug="withdrawn-recursion",
+        title="Withdrawn recursion",
+        body="Recursion withdrawn walkthrough.",
+        status="withdrawn",
+    )
+    cited_page_id = seed_wiki_page(
+        app,
+        course="ada",
+        page_type="concept",
+        slug="trashed-evidence",
+        title="Trashed evidence recursion",
+        body="Recursion concept citing a trashed source.",
+        sources=[
+            {
+                "source_id": trashed_source,
+                "page": 1,
+                "quote": "Recursion trashed secret",
+                "bbox": [0.1, 0.1, 0.9, 0.2],
+            }
+        ],
+    )
+    visible_id = seed_wiki_page(
+        app,
+        course="ada",
+        page_type="concept",
+        slug="active-recursion",
+        title="Active recursion",
+        body="Recursion active concept.",
+    )
+    await sync_wiki(app, database)
+
+    token = await issue_token(database, "ada")
+    async with mcp_session(app, "ada", token) as session:
+        search = await session.call_tool("source_search", {"query": "recursion"})
+        assert search.is_error is False, error_payload(search)
+        source_ids = {
+            item["source_id"] for item in cast(dict[str, Any], search.structured_content)["items"]
+        }
+        assert active_source in source_ids
+        assert trashed_source not in source_ids
+        assert personal_source not in source_ids
+
+        trashed_page = await session.call_tool(
+            "source_get_page", {"source_id": trashed_source, "page": 1}
+        )
+        trashed_error = error_payload(trashed_page)
+        assert trashed_error["code"] == "mcp.not_found"
+        assert trashed_error["details"] == {"source_id": trashed_source, "page": 1}
+
+        sensitive_page = await session.call_tool(
+            "source_get_page", {"source_id": personal_source, "page": 1}
+        )
+        assert error_payload(sensitive_page)["code"] == "mcp.sensitivity_blocked"
+
+        course_index = await session.call_tool("wiki_index", {"course": "ada"})
+        assert course_index.is_error is False
+        index_payload = cast(dict[str, Any], course_index.structured_content)
+        indexed_ids = {page["id"] for page in index_payload["course"]["pages"]}
+        assert visible_id in indexed_ids
+        assert withdrawn_id not in indexed_ids
+
+        wiki_search = await session.call_tool("wiki_search", {"query": "recursion"})
+        assert wiki_search.is_error is False, error_payload(wiki_search)
+        search_payload = cast(dict[str, Any], wiki_search.structured_content)
+        search_ids = {item["id"] for item in search_payload["items"]}
+        assert visible_id in search_ids
+        assert withdrawn_id not in search_ids
+        cited_item = next(
+            (item for item in search_payload["items"] if item["id"] == cited_page_id), None
+        )
+        if cited_item is not None:
+            assert cited_item["evidence"] == []
+
+        hidden = await session.call_tool("wiki_get", {"page_id": withdrawn_id})
+        assert error_payload(hidden)["code"] == "mcp.not_found"
+
+        cited_detail = await session.call_tool("wiki_get", {"page_id": cited_page_id})
+        assert cited_detail.is_error is False, error_payload(cited_detail)
+        cited_payload = cast(dict[str, Any], cited_detail.structured_content)
+        assert cited_payload["sources"] == []
+        assert cited_payload["frontmatter"]["sources"] == []
+        assert cited_payload["evidence"]["items"] == []
+
+        lint = await session.call_tool("wiki_lint", {})
+        assert lint.is_error is False, error_payload(lint)
+        lint_payload = cast(dict[str, Any], lint.structured_content)
+        lint_ids = {finding["page_id"] for finding in lint_payload["findings"]}
+        assert withdrawn_id not in lint_ids
+
+
 class PrivateCourseData(NamedTuple):
     restricted_source: str
     personal_page: str

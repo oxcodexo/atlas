@@ -41,7 +41,7 @@ export const SOURCE_FILTER_STATUSES: SourceStatus[] = [
   "processing",
   "ready",
   "failed",
-  "archived",
+  "superseded",
 ];
 
 export const SENSITIVITY_CLASS: Record<SourceSensitivity, string> = {
@@ -121,7 +121,6 @@ export function sourceStatusBadgeVariant(
     case "queued":
     case "processing":
       return "warning";
-    case "archived":
     case "superseded":
       return "muted";
   }

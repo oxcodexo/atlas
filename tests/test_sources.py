@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import hashlib
 import uuid
+from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx
+from sqlalchemy import select
 
 from atlas.db import Database
-from atlas.models import Job
+from atlas.models import AuditLog, Job, Source
 from atlas.worker import Worker
 from tests.fakes import FakeConverter
 
@@ -340,7 +342,7 @@ async def test_retry_reuses_the_stored_file_without_reupload(
     assert converter.calls[-1].read_bytes() == fixture_bytes("ada_sample.pdf")
 
 
-async def test_replacement_creates_a_version_and_archive_keeps_old_evidence(
+async def test_replacement_creates_a_version_and_trash_restore_keeps_old_evidence(
     client: httpx.AsyncClient, login, settings, database: Database
 ) -> None:
     from atlas.conversion import ConvertedBlock, ConvertedDocument, ConvertedPage
@@ -404,14 +406,234 @@ async def test_replacement_creates_a_version_and_archive_keeps_old_evidence(
     listed = (await client.get("/api/sources")).json()["items"]
     assert [item["id"] for item in listed] == [second_body["id"]]
 
-    archived = await client.post(f"/api/sources/{second_body['id']}/archive", headers=headers)
-    assert archived.status_code == 200
-    assert archived.json()["status"] == "archived"
+    # Trash acts on the whole document even when addressed through an old version.
+    trashed = await client.post(f"/api/sources/{first['id']}/trash", headers=headers)
+    assert trashed.status_code == 200
+    assert trashed.json()["trashed_at"] is not None
+    assert trashed.json()["status"] == "superseded"
 
     assert (await client.get("/api/sources")).json()["items"] == []
-    hidden = (await client.get("/api/sources", params={"include_archived": True})).json()["items"]
+    hidden = (await client.get("/api/sources", params={"view": "trash"})).json()["items"]
     assert [item["id"] for item in hidden] == [second_body["id"]]
+    assert hidden[0]["trashed_at"] is not None
+    assert hidden[0]["status"] == "ready"
 
-    # Old citations still resolve, even after the whole document is archived.
-    assert (await client.get(f"/api/sources/{first['id']}")).status_code == 200
-    assert (await client.get(f"/api/sources/{first['id']}/pages/1")).status_code == 200
+    # Old citations still resolve, even after the whole document is trashed.
+    for source_id in (first["id"], second_body["id"]):
+        detail = await client.get(f"/api/sources/{source_id}")
+        assert detail.status_code == 200
+        assert detail.json()["trashed_at"] is not None
+        assert (await client.get(f"/api/sources/{source_id}/pages/1")).status_code == 200
+
+    restored = await client.post(f"/api/sources/{second_body['id']}/restore", headers=headers)
+    assert restored.status_code == 200
+    assert restored.json()["trashed_at"] is None
+    assert restored.json()["status"] == "ready"
+
+    restored_old = (await client.get(f"/api/sources/{first['id']}")).json()
+    assert restored_old["trashed_at"] is None
+    assert restored_old["status"] == "superseded"
+
+    listed = (await client.get("/api/sources")).json()["items"]
+    assert [item["id"] for item in listed] == [second_body["id"]]
+    assert (await client.get("/api/sources", params={"view": "trash"})).json()["items"] == []
+    assert (await client.get("/api/sources", params={"view": "active"})).json()["items"] == listed
+
+
+async def test_trash_cancels_active_jobs_and_restore_requeues_per_version_state(
+    client: httpx.AsyncClient, login, database: Database
+) -> None:
+    headers = await authenticate(client, login)
+    queued = (
+        await upload_source(
+            client,
+            headers,
+            title="Queued document",
+            data=fixture_bytes("ada_sample.pdf") + b"\n% queued\n",
+        )
+    ).json()
+    running = (
+        await upload_source(
+            client,
+            headers,
+            title="Running document",
+            data=fixture_bytes("ada_sample.pdf") + b"\n% running\n",
+        )
+    ).json()
+    failed = (
+        await upload_source(
+            client,
+            headers,
+            title="Failed document",
+            data=fixture_bytes("ada_sample.pdf") + b"\n% failed\n",
+        )
+    ).json()
+
+    async with database.session() as session:
+        running_job = await session.get(Job, uuid.UUID(running["job"]["id"]))
+        assert running_job is not None
+        running_job.status = "running"
+        running_job.stage = "converting"
+        running_source = await session.get(Source, uuid.UUID(running["id"]))
+        assert running_source is not None
+        running_source.status = "processing"
+
+        failed_job = await session.get(Job, uuid.UUID(failed["job"]["id"]))
+        assert failed_job is not None
+        failed_job.status = "failed"
+        failed_job.finished_at = datetime.now(UTC)
+        failed_source = await session.get(Source, uuid.UUID(failed["id"]))
+        assert failed_source is not None
+        failed_source.status = "failed"
+        await session.commit()
+
+    trash_queued = await client.post(f"/api/sources/{queued['id']}/trash", headers=headers)
+    assert trash_queued.status_code == 200, trash_queued.text
+    assert trash_queued.json()["trashed_at"] is not None
+    assert trash_queued.json()["status"] == "queued"
+    assert trash_queued.json()["job"]["status"] == "cancelled"
+    assert trash_queued.json()["job"]["stage"] == "cancelled"
+
+    trash_running = await client.post(f"/api/sources/{running['id']}/trash", headers=headers)
+    assert trash_running.status_code == 200, trash_running.text
+    assert trash_running.json()["status"] == "processing"
+    assert trash_running.json()["job"]["status"] == "cancelled"
+
+    trash_failed = await client.post(f"/api/sources/{failed['id']}/trash", headers=headers)
+    assert trash_failed.status_code == 200, trash_failed.text
+    assert trash_failed.json()["status"] == "failed"
+    assert trash_failed.json()["job"]["status"] == "failed"
+
+    assert (await client.get("/api/sources")).json()["items"] == []
+    trashed = (await client.get("/api/sources", params={"view": "trash"})).json()["items"]
+    assert {item["id"] for item in trashed} == {queued["id"], running["id"], failed["id"]}
+
+    # Mutating a trashed document is rejected with a stable conflict error.
+    upload_version = await client.post(
+        f"/api/sources/{queued['id']}/versions",
+        files={
+            "file": (
+                "ada_sample.pdf",
+                fixture_bytes("ada_sample.pdf") + b"\n% new version\n",
+                "application/pdf",
+            )
+        },
+        headers=headers,
+    )
+    assert upload_version.status_code == 409
+    assert upload_version.json()["error"]["code"] == "source.trashed"
+
+    for source in (queued, running, failed):
+        reingest = await client.post(f"/api/sources/{source['id']}/reingest", headers=headers)
+        assert reingest.status_code == 409
+        assert reingest.json()["error"]["code"] == "source.trashed"
+
+    restored_queued = await client.post(f"/api/sources/{queued['id']}/restore", headers=headers)
+    assert restored_queued.status_code == 200, restored_queued.text
+    body = restored_queued.json()
+    assert body["trashed_at"] is None
+    assert body["status"] == "queued"
+    assert body["job"]["id"] != queued["job"]["id"]
+    assert body["job"]["status"] == "queued"
+
+    restored_running = await client.post(f"/api/sources/{running['id']}/restore", headers=headers)
+    assert restored_running.status_code == 200, restored_running.text
+    body = restored_running.json()
+    assert body["trashed_at"] is None
+    assert body["status"] == "queued"
+    assert body["job"]["id"] != running["job"]["id"]
+    assert body["job"]["status"] == "queued"
+
+    restored_failed = await client.post(f"/api/sources/{failed['id']}/restore", headers=headers)
+    assert restored_failed.status_code == 200, restored_failed.text
+    body = restored_failed.json()
+    assert body["trashed_at"] is None
+    assert body["status"] == "failed"
+    assert body["job"]["id"] != failed["job"]["id"]
+    assert body["job"]["status"] == "queued"
+
+    async with database.session() as session:
+        old_queued_job = await session.get(Job, uuid.UUID(queued["job"]["id"]))
+        old_running_job = await session.get(Job, uuid.UUID(running["job"]["id"]))
+        old_failed_job = await session.get(Job, uuid.UUID(failed["job"]["id"]))
+        assert old_queued_job is not None and old_queued_job.status == "cancelled"
+        assert old_running_job is not None and old_running_job.status == "cancelled"
+        assert old_failed_job is not None and old_failed_job.status == "failed"
+
+
+async def test_trash_restore_are_audited_idempotent_and_protected_by_session_and_csrf(
+    app, client: httpx.AsyncClient, login, database: Database
+) -> None:
+    headers = await authenticate(client, login)
+    created = (await upload_source(client, headers, title="Audited document")).json()
+
+    missing_csrf = await client.post(f"/api/sources/{created['id']}/trash")
+    assert missing_csrf.status_code == 403
+    assert missing_csrf.json()["error"]["code"] == "auth.csrf_invalid"
+
+    wrong_csrf = await client.post(
+        f"/api/sources/{created['id']}/trash",
+        headers={"X-CSRF-Token": f"{headers['X-CSRF-Token']}-wrong"},
+    )
+    assert wrong_csrf.status_code == 403
+    assert wrong_csrf.json()["error"]["code"] == "auth.csrf_invalid"
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://testserver",
+    ) as anonymous:
+        anonymous_token = (await anonymous.get("/api/auth/csrf")).json()["csrf_token"]
+        anonymous_headers = {"X-CSRF-Token": anonymous_token}
+        for action in ("trash", "restore"):
+            response = await anonymous.post(
+                f"/api/sources/{created['id']}/{action}",
+                headers=anonymous_headers,
+            )
+            assert response.status_code == 401
+            assert response.json()["error"]["code"] == "auth.unauthenticated"
+
+    trashed = await client.post(f"/api/sources/{created['id']}/trash", headers=headers)
+    assert trashed.status_code == 200, trashed.text
+    repeated = await client.post(f"/api/sources/{created['id']}/trash", headers=headers)
+    assert repeated.status_code == 200
+    assert repeated.json()["trashed_at"] == trashed.json()["trashed_at"]
+
+    trash_audit = await client.get(
+        "/api/system/audit", params={"action": "source.trash"}, headers=headers
+    )
+    assert trash_audit.status_code == 200, trash_audit.text
+    trash_rows = trash_audit.json()["items"]
+    assert len(trash_rows) == 1
+    assert trash_rows[0]["actor"] == "student"
+    assert trash_rows[0]["target_type"] == "source"
+    assert trash_rows[0]["target_id"] == created["id"]
+    assert trash_rows[0]["details"]["document_id"] == created["document_id"]
+    assert trash_rows[0]["details"]["versions"][0]["source_id"] == created["id"]
+    assert trash_rows[0]["details"]["versions"][0]["status"] == "queued"
+    assert "requeued_source_ids" not in trash_rows[0]["details"]
+
+    restored = await client.post(f"/api/sources/{created['id']}/restore", headers=headers)
+    assert restored.status_code == 200, restored.text
+    repeated_restore = await client.post(f"/api/sources/{created['id']}/restore", headers=headers)
+    assert repeated_restore.status_code == 200
+    assert repeated_restore.json()["trashed_at"] is None
+
+    restore_audit = await client.get(
+        "/api/system/audit", params={"action": "source.restore"}, headers=headers
+    )
+    assert restore_audit.status_code == 200, restore_audit.text
+    restore_rows = restore_audit.json()["items"]
+    assert len(restore_rows) == 1
+    assert restore_rows[0]["actor"] == "student"
+    assert restore_rows[0]["target_type"] == "source"
+    assert restore_rows[0]["target_id"] == created["id"]
+    assert restore_rows[0]["details"]["requeued_source_ids"] == [created["id"]]
+    assert restore_rows[0]["details"]["versions"][0]["status"] == "queued"
+
+    async with database.session() as session:
+        rows = list(
+            await session.scalars(
+                select(AuditLog).where(AuditLog.action.in_(("source.trash", "source.restore")))
+            )
+        )
+    assert sorted(row.action for row in rows) == ["source.restore", "source.trash"]

@@ -2,18 +2,22 @@
 
 from __future__ import annotations
 
+import json
+import uuid
+from datetime import UTC, datetime
 from typing import Any, cast
 
 from sqlalchemy import select
 
 from atlas.db import Database
-from atlas.models import AuditLog, ReviewItem
+from atlas.models import AuditLog, ReviewItem, Source
 from atlas.scopes import COURSE_CODES
 from tests.test_mcp import (
     error_payload,
     issue_token,
     mcp_session,
     post_jsonrpc,
+    seed_source,
     seed_wiki_page,
     sync_wiki,
 )
@@ -1010,6 +1014,103 @@ async def test_mcp_write_errors_have_stable_shapes(app: Any, database: Database)
         duplicate_error = error_payload(duplicate)
         assert duplicate_error["code"] == "mcp.conflict"
         assert duplicate_error["details"]["kind"] == "quiz_item"
+
+
+async def test_mcp_proposals_and_review_items_strip_citations_to_trashed_sources(
+    app: Any, database: Database
+) -> None:
+    source_id, _ = await seed_source(
+        database,
+        course="ada",
+        sensitivity="course",
+        title="Ada slides",
+        text="Recursion evidence.",
+    )
+    async with database.session() as session:
+        source = await session.get(Source, uuid.UUID(source_id))
+        assert source is not None
+        source.trashed_at = datetime.now(UTC)
+        await session.commit()
+    sources = [
+        {
+            "source_id": source_id,
+            "page": 1,
+            "quote": "Recursion evidence.",
+            "bbox": [0.1, 0.1, 0.9, 0.2],
+        }
+    ]
+    proposal_page = seed_wiki_page(
+        app,
+        course="ada",
+        page_type="concept",
+        slug="proposal-trashed-evidence",
+        title="Proposal trashed evidence",
+        body="Original body.",
+        status="approved",
+        sources=sources,
+    )
+    submit_page = seed_wiki_page(
+        app,
+        course="ada",
+        page_type="concept",
+        slug="review-trashed-evidence",
+        title="Review trashed evidence",
+        body="Original body.",
+        status="approved",
+        sources=sources,
+    )
+    await sync_wiki(app, database)
+
+    token = await issue_token(database, "ada")
+    async with mcp_session(app, "ada", token) as session:
+        proposed = await call_tool(
+            session,
+            "wiki_propose",
+            {
+                "page_id": proposal_page,
+                "body": "Updated body.",
+                "reason": "Update the explanation.",
+            },
+        )
+        proposed_item = proposed["review_item"]
+        assert source_id not in json.dumps(proposed)
+        assert proposed_item["current"]["sources"] == []
+        assert proposed_item["proposed"]["sources"] == []
+        assert all(source_id not in line["text"] for line in proposed_item["diff"])
+        assert any(
+            line["kind"] == "removed" and line["text"] == "Original body."
+            for line in proposed_item["diff"]
+        )
+        assert any(
+            line["kind"] == "added" and line["text"] == "Updated body."
+            for line in proposed_item["diff"]
+        )
+
+        submitted = await call_tool(
+            session,
+            "review_submit",
+            {
+                "kind": "wiki_page",
+                "target_id": submit_page,
+                "proposal": {"body": "Updated body."},
+                "reason": "Review the update.",
+            },
+        )
+        submitted_item = submitted["review_item"]
+        assert source_id not in json.dumps(submitted)
+        assert submitted_item["current"]["sources"] == []
+        assert submitted_item["proposed"]["sources"] == []
+        assert all(source_id not in line["text"] for line in submitted_item["diff"])
+
+        status = await call_tool(
+            session,
+            "review_status",
+            {"review_item_id": submitted_item["id"]},
+        )
+        assert source_id not in json.dumps(status)
+        assert status["items"][0]["current"]["sources"] == []
+        assert status["items"][0]["proposed"]["sources"] == []
+        assert all(source_id not in line["text"] for line in status["items"][0]["diff"])
 
 
 async def test_mcp_writes_refuse_sensitive_pages(app: Any, database: Database) -> None:

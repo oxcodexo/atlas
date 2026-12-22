@@ -65,7 +65,7 @@ from atlas.retrieval import (
     wiki_payload,
     wiki_signals,
 )
-from atlas.review import ReviewService, _diff_lines
+from atlas.review import ReviewService, _content_text, _diff_lines
 from atlas.sandbox import SandboxClient, SandboxError, SandboxStatus
 from atlas.scopes import COURSE_CODES, MCP_SCOPES, Course, SourceKind
 from atlas.search import reciprocal_rank_fusion
@@ -1241,14 +1241,60 @@ def _success_result(output: BaseModel) -> types.CallToolResult:
     )
 
 
+async def _trashed_source_ids(session: AsyncSession) -> set[str]:
+    rows = await session.scalars(select(Source.id).where(Source.trashed_at.is_not(None)))
+    return {str(value) for value in rows}
+
+
+def _strip_trashed_citations(value: Any, trashed_ids: set[str]) -> Any:
+    if isinstance(value, dict):
+        cleaned: dict[str, Any] = {}
+        for key, item in value.items():
+            if key in ("citations", "sources") and isinstance(item, list):
+                cleaned[key] = [
+                    _strip_trashed_citations(citation, trashed_ids)
+                    for citation in item
+                    if not (
+                        isinstance(citation, dict)
+                        and str(citation.get("source_id") or "") in trashed_ids
+                    )
+                ]
+            else:
+                cleaned[key] = _strip_trashed_citations(item, trashed_ids)
+        return cleaned
+    if isinstance(value, list):
+        return [_strip_trashed_citations(item, trashed_ids) for item in value]
+    return value
+
+
+def _strip_review_citations(value: Any, trashed_ids: set[str]) -> Any:
+    """Strip trashed citations from review items and rebuild their diff text."""
+
+    if isinstance(value, list):
+        return [_strip_review_citations(item, trashed_ids) for item in value]
+    cleaned = _strip_trashed_citations(value, trashed_ids)
+    if not trashed_ids or not isinstance(cleaned, dict):
+        return cleaned
+    current = cleaned.get("current")
+    proposed = cleaned.get("proposed")
+    if isinstance(current, dict) and isinstance(proposed, dict):
+        cleaned["diff"] = _diff_lines(_content_text(current), _content_text(proposed))
+    elif isinstance(proposed, dict):
+        cleaned["diff"] = _diff_lines(
+            "",
+            json.dumps(proposed, ensure_ascii=False, indent=2),
+        )
+    return cleaned
+
+
 async def _mcp_wiki_evidence(
     session: AsyncSession,
     page_id: str,
     settings: Settings,
-    sensitive_ids: set[str],
+    hidden_source_ids: set[str],
 ) -> list[dict[str, Any]]:
     items = await wiki_evidence(session, page_id, settings)
-    return [item for item in items if str(item.get("source_id") or "") not in sensitive_ids]
+    return [item for item in items if str(item.get("source_id") or "") not in hidden_source_ids]
 
 
 def _wiki_search_item(
@@ -1618,6 +1664,7 @@ class MCPTools:
             query_vector, model, degraded = await self._query_vector(session, term)
             sensitive_ids = await sensitive_source_ids(session)
             sensitive_pages = await sensitive_evidence_pages(session, sensitive_ids)
+            hidden_source_ids = sensitive_ids | await _trashed_source_ids(session)
             candidate_limit = max(settings.hybrid_candidate_limit, arguments.limit)
 
             def _with_wiki_filters(statement: Any) -> Any:
@@ -1685,7 +1732,7 @@ class MCPTools:
                             page,
                             snippet=snippet,
                             evidence=await _mcp_wiki_evidence(
-                                session, page.id, settings, sensitive_ids
+                                session, page.id, settings, hidden_source_ids
                             ),
                             settings=settings,
                         ),
@@ -1707,7 +1754,7 @@ class MCPTools:
                             page,
                             snippet=plain_snippet(f"{page.title}\n\n{page.body}", term),
                             evidence=await _mcp_wiki_evidence(
-                                session, page.id, settings, sensitive_ids
+                                session, page.id, settings, hidden_source_ids
                             ),
                             settings=settings,
                         ),
@@ -1752,6 +1799,7 @@ class MCPTools:
                 )
             sensitive_ids = await sensitive_source_ids(session)
             sensitive_pages = await sensitive_evidence_pages(session, sensitive_ids)
+            hidden_source_ids = sensitive_ids | await _trashed_source_ids(session)
             if page.id in sensitive_pages or not page_frontmatter_visible(page, sensitive_ids):
                 raise MCPToolError(
                     "mcp.not_found",
@@ -1766,7 +1814,7 @@ class MCPTools:
             items = [
                 item
                 for item in evidence["items"]
-                if str(item.get("source_id") or "") not in sensitive_ids
+                if str(item.get("source_id") or "") not in hidden_source_ids
             ]
             summary = {
                 **evidence["summary"],
@@ -1775,7 +1823,10 @@ class MCPTools:
                 "broken": sum(1 for item in items if not item.get("resolved")),
                 "missing_evidence": not items,
             }
-            detail = page_dict(page, links=filtered_links)
+            detail = _strip_trashed_citations(
+                page_dict(page, links=filtered_links),
+                hidden_source_ids,
+            )
             detail.update(
                 {
                     "citation_anchor": f"/wiki/{page.id}",
@@ -1912,7 +1963,7 @@ class MCPTools:
             ) from exc
         async with self.app.state.db.session() as session:
             source = await session.get(Source, source_id)
-            if source is None:
+            if source is None or source.trashed_at is not None:
                 raise MCPToolError(
                     "mcp.not_found",
                     "The requested source page was not found.",
@@ -1975,7 +2026,9 @@ class MCPTools:
             visible = await filter_visible_pages(session, pages)
             visible_ids = {page.id for page in visible}
             course_by_id = {page.id: page.course for page in visible}
-            sensitive_ids = await sensitive_source_ids(session)
+            hidden_source_ids = await sensitive_source_ids(session) | await _trashed_source_ids(
+                session
+            )
 
         findings: list[dict[str, Any]] = []
         for finding in report["findings"]:
@@ -1996,7 +2049,7 @@ class MCPTools:
             ):
                 continue
             details = finding.get("details") or {}
-            if str(details.get("source_id") or "") in sensitive_ids:
+            if str(details.get("source_id") or "") in hidden_source_ids:
                 continue
             findings.append(finding)
 
@@ -2020,6 +2073,12 @@ class MCPTools:
         *,
         scope: str,
     ) -> None:
+        if page.status == "withdrawn":
+            raise MCPToolError(
+                "mcp.not_found",
+                "The requested wiki page was not found.",
+                details={"page_id": page.id},
+            )
         declared = frontmatter_sensitivity(page.frontmatter)
         if is_sensitive(declared):
             raise await _mcp_sensitivity_blocked(
@@ -2055,6 +2114,12 @@ class MCPTools:
             except ValueError:
                 continue
             source = await session.get(Source, identifier)
+            if source is not None and source.trashed_at is not None:
+                raise MCPToolError(
+                    "mcp.not_found",
+                    "The evidence source was not found.",
+                    details={"source_id": str(source.id), "scope": scope},
+                )
             if source is not None and not may_leave_machine(source.sensitivity):
                 raise await _mcp_sensitivity_blocked(
                     session,
@@ -2313,6 +2378,7 @@ class MCPTools:
                     "status": item["status"],
                 },
             )
+            item = _strip_review_citations(item, await _trashed_source_ids(session))
         return WikiProposeOutput(
             actor=scope,
             page_id=page.id,
@@ -2417,6 +2483,7 @@ class MCPTools:
                     "status": item["status"],
                 },
             )
+            item = _strip_review_citations(item, await _trashed_source_ids(session))
         return ReviewSubmitOutput(
             actor=scope,
             review_item=ReviewItemDetail.model_validate(item),
@@ -2437,6 +2504,8 @@ class MCPTools:
             return True
         ids = sensitive_ids if sensitive_ids is not None else await sensitive_source_ids(session)
         sensitive_pages = await sensitive_evidence_pages(session, ids)
+        if page.status == "withdrawn":
+            return False
         return page.id not in sensitive_pages and page_frontmatter_visible(page, ids)
 
     async def _visible_review_item(
@@ -2455,7 +2524,10 @@ class MCPTools:
                 "The requested review item was not found.",
                 details={"review_item_id": str(item_id)},
             )
-        return item
+        return cast(
+            dict[str, Any],
+            _strip_review_citations(item, await _trashed_source_ids(session)),
+        )
 
     def _review_item_output(
         self,
@@ -2534,6 +2606,7 @@ class MCPTools:
                 limit=arguments.limit,
             )
             sensitive_ids = await sensitive_source_ids(session)
+            trashed_ids = await _trashed_source_ids(session)
             items: list[ReviewItemDetail] = []
             for summary in summaries:
                 detail = await review.get_item(session, uuid.UUID(summary["id"]))
@@ -2543,6 +2616,7 @@ class MCPTools:
                     sensitive_ids=sensitive_ids,
                 ):
                     continue
+                detail = _strip_review_citations(detail, trashed_ids)
                 items.append(
                     self._review_item_output(
                         detail,
@@ -2680,6 +2754,9 @@ class MCPTools:
                 exam_critical=arguments.exam_critical,
             )
             quiz_id = str(result.quiz["id"])
+            trashed_ids = await _trashed_source_ids(session)
+            quiz_payload = _strip_trashed_citations(result.quiz, trashed_ids)
+            review_payload = _strip_review_citations(result.review_items, trashed_ids)
             await _audit_write(
                 session,
                 actor=scope,
@@ -2698,10 +2775,10 @@ class MCPTools:
                 },
             )
         return QuizGenerateOutput(
-            quiz=QuizDetail.model_validate(result.quiz),
+            quiz=QuizDetail.model_validate(quiz_payload),
             language=result.language,
             language_source=result.language_source,
-            review_items=[ReviewItemDetail.model_validate(item) for item in result.review_items],
+            review_items=[ReviewItemDetail.model_validate(item) for item in review_payload],
         )
 
     async def _quiz_get(self, arguments: QuizGetInput, scope: str) -> QuizGetOutput:
@@ -2729,6 +2806,7 @@ class MCPTools:
                 # questions; it only needs the status and title to point the
                 # student to Approvals.
                 detail["items"] = []
+            detail = _strip_trashed_citations(detail, await _trashed_source_ids(session))
         return QuizGetOutput(quiz=QuizDetail.model_validate(detail))
 
     async def _quiz_attempts(
@@ -2741,6 +2819,7 @@ class MCPTools:
             user = await self._local_user(session)
             quizzes = self._quizzes()
             visibility = await load_page_visibility(session)
+            trashed_ids = await _trashed_source_ids(session)
             if arguments.attempt_id is not None:
                 attempt = await quizzes.get_attempt(
                     session,
@@ -2768,6 +2847,7 @@ class MCPTools:
                         attempt_id=str(arguments.attempt_id),
                         course=attempt["course"],
                     )
+                attempt = _strip_trashed_citations(attempt, trashed_ids)
                 return QuizAttemptsOutput(attempt=QuizAttemptDetail.model_validate(attempt))
             history = await quizzes.list_attempt_history(
                 session,
@@ -2776,7 +2856,11 @@ class MCPTools:
                 quiz_id=arguments.quiz_id,
                 limit=arguments.limit,
             )
-            visible_history = [item for item in history if not attempt_is_hidden(item, visibility)]
+            visible_history = [
+                _strip_trashed_citations(item, trashed_ids)
+                for item in history
+                if not attempt_is_hidden(item, visibility)
+            ]
         return QuizAttemptsOutput(
             items=[QuizAttemptDetail.model_validate(item) for item in visible_history]
         )
@@ -2812,7 +2896,11 @@ class MCPTools:
                 )
                 progress = payload["progress"]
                 return QuizProgressGetOutput(
-                    quiz=QuizDetail.model_validate(payload["quiz"]),
+                    quiz=QuizDetail.model_validate(
+                        _strip_trashed_citations(
+                            payload["quiz"], await _trashed_source_ids(session)
+                        )
+                    ),
                     progress=(
                         QuizProgressState.model_validate(progress) if progress is not None else None
                     ),
@@ -2823,6 +2911,7 @@ class MCPTools:
                 course=course,
                 limit=arguments.limit,
             )
+            entries = _strip_trashed_citations(entries, await _trashed_source_ids(session))
         return QuizProgressGetOutput(
             in_progress=[
                 QuizProgressEntry(
@@ -2867,6 +2956,7 @@ class MCPTools:
                     for answer in arguments.answers
                 ],
             )
+            payload = _strip_trashed_citations(payload, await _trashed_source_ids(session))
         return QuizProgressSaveOutput(
             quiz=QuizDetail.model_validate(payload["quiz"]),
             progress=QuizProgressState.model_validate(payload["progress"]),
@@ -2914,6 +3004,7 @@ class MCPTools:
                     "item_count": attempt["item_count"],
                 },
             )
+            attempt = _strip_trashed_citations(attempt, await _trashed_source_ids(session))
         return QuizGradeOutput(attempt=QuizAttemptDetail.model_validate(attempt))
 
     async def _sandbox_run(self, arguments: SandboxRunInput, scope: str) -> SandboxRunOutput:

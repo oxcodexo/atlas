@@ -127,7 +127,7 @@ def source_dict(
             "size_bytes": source.size_bytes,
             "created_at": isoformat(source.created_at),
             "updated_at": isoformat(source.updated_at),
-            "archived_at": isoformat(source.archived_at),
+            "trashed_at": isoformat(source.trashed_at),
             "job": job_dict(job),
         }
     )
@@ -138,6 +138,8 @@ def source_dict(
 
 def _batch_item_status(item: SourceBatchItem, source: Source | None) -> str:
     if source is not None:
+        if source.trashed_at is not None:
+            return "trashed"
         return source.status
     if item.duplicate_source_id is not None:
         if item.duplicate_decision is None:
@@ -194,6 +196,8 @@ def _batch_item_error(
             "message": item.error_message or item.error_code,
             "details": item.error_details or {},
         }
+    if source is not None and source.trashed_at is not None:
+        return None
     if source is not None and source.status == "failed":
         return {
             "code": "source.ingestion_failed",
@@ -279,16 +283,20 @@ def batch_dict(
             failed_count += 1
         if status == "duplicate":
             pending_duplicates += 1
-        active_source = source is not None and source.status in ("queued", "processing")
+        active_source = (
+            source is not None
+            and source.trashed_at is None
+            and source.status in ("queued", "processing")
+        )
         if active_source or _job_in_flight(job):
             in_flight += 1
-        if source is not None and source.status == "processing":
+        if source is not None and source.trashed_at is None and source.status == "processing":
             any_running = True
         if job is not None and job.status == "running":
             any_running = True
         if job is not None and job.status == "queued" and job.last_error is not None:
             any_retry_scheduled = True
-        if status in ("ready", "superseded", "archived", "skipped"):
+        if status in ("ready", "superseded", "trashed", "skipped"):
             any_done = True
 
     # Pending duplicate choices keep the batch open so the completion draft waits
@@ -304,7 +312,7 @@ def batch_dict(
     ready_sources = [
         source
         for _item, source, _job, _duplicate_source in resolved
-        if source is not None and source.status == "ready"
+        if source is not None and source.trashed_at is None and source.status == "ready"
     ]
     askable_sources = [source for source in ready_sources if may_leave_machine(source.sensitivity)]
     draft_prompt = None
