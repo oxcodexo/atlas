@@ -606,6 +606,23 @@ export async function reingestSource(sourceId: string): Promise<Source> {
   });
 }
 
+export interface UpdateSourceMetadataInput {
+  title?: string;
+  kind?: SourceKind;
+  sensitivity?: SourceSensitivity;
+  sensitivity_acknowledged?: boolean;
+}
+
+export async function updateSourceMetadata(
+  sourceId: string,
+  input: UpdateSourceMetadataInput,
+): Promise<Source> {
+  return request<Source>(`/api/sources/${sourceId}`, {
+    method: "PATCH",
+    body: JSON.stringify(input),
+  });
+}
+
 export async function trashSource(sourceId: string): Promise<Source> {
   return request<Source>(`/api/sources/${sourceId}/trash`, {
     method: "POST",

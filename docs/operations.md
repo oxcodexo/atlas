@@ -394,6 +394,22 @@ media type, version, and per-page extraction state.
   review citations remain stored and resolve with unavailable evidence instead
   of breaking. Purge failures leave the trashed document intact for retry, and
   successful purges write `source.purge` audit rows visible through System.
+- Editing metadata on an active source updates `title`, `kind`, and
+  `sensitivity` across every version of the document. Stored bytes, SHA-256
+  hash, media format, and version number never change. Trashed sources reject
+  edits with `409 source.trashed`. Validation returns explicit `source.invalid_*`
+  errors; an empty payload returns `source.invalid_metadata`. Each successful
+  change writes a `source.metadata_update` audit row with actor and before/after
+  values, and a no-op edit writes none. Title and kind changes refresh the
+  generated wiki source page and evidence in place with the same page identity.
+  A sensitivity change requires `sensitivity_acknowledged: true` or returns
+  `422 source.sensitivity_ack_required`. Tightening to `personal` or `restricted`
+  immediately withdraws the generated wiki page (keeping Markdown and Git
+  history) and removes chunk and page embeddings; the source stays available to
+  owner-local full-text search and excluded from MCP/chat. Loosening back to
+  `course` republishes the page and queues missing embedding indexing. Wiki or
+  embedding synchronization failures are logged without reverting the committed
+  metadata edit or audit row.
 - Personal and restricted sources are converted locally only. LlamaParse is
   called only for failed pages of `course` sources, and only when
   `LLAMA_CLOUD_API_KEY` is set in `.env` and the runtime fallback flag is
@@ -412,8 +428,11 @@ media type, version, and per-page extraction state.
 - Trashing a course document withdraws its generated wiki source page from Wiki
   browse, search, embeddings, and lint while preserving its Markdown, page
   identity, evidence, and Git history. Restore republishes the page with the same
-  identity and path. Startup backfill skips trashed sources and startup
-  reconciliation withdraws pages left behind by migrated Trash rows.
+  identity and path. Tightening a source to `personal` or `restricted`
+  sensitivity withdraws the generated page in place the same way, and loosening
+  it back to `course` republishes it with the same identity. Startup backfill
+  skips trashed and sensitive sources, and startup reconciliation withdraws
+  pages left behind by migrated Trash rows.
 - Startup backfills a source page for any ready non-trashed course source that
   predates the wiki. A wiki or Git failure does not mark the converted source
   failed; it stays searchable and is retried by the next backfill.
@@ -1111,7 +1130,8 @@ disposable PostgreSQL container, applies the real migrations, starts the real
 worker, and serves the built SPA on `127.0.0.1:8010`. Gateway and router point at
 a closed port on purpose; the smoke test asserts API, database, and worker
 health, login, session persistence, `/system`, ingestion-settings save/reload/
-reset, source citation fidelity across a language switch, and logout. It uses
+reset, source citation fidelity across a language switch, source metadata
+editing with the sensitivity confirmation guard, and logout. It uses
 the password `atlas-e2e-password` unless `ATLAS_E2E_PASSWORD` is set.
 
 ## Pinning and updates

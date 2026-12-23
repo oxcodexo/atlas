@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, StrictBool
 from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
@@ -57,6 +57,17 @@ router = APIRouter(prefix="/api/sources", tags=["sources"])
 
 class DuplicateDecisionRequest(BaseModel):
     decision: Literal["skip", "add_version"]
+
+
+class SourceMetadataUpdateRequest(BaseModel):
+    """Partial metadata edit; omitted fields keep their current values."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    title: Any = None
+    kind: Any = None
+    sensitivity: Any = None
+    sensitivity_acknowledged: StrictBool = False
 
 
 def _storage(request: Request) -> SourceStorage:
@@ -1003,6 +1014,320 @@ async def get_source(
     return source_dict(source, job=job, pages=pages)
 
 
+def _invalid_metadata_field(code: str, message: str, field: str, **extra: Any) -> ApiError:
+    return ApiError(
+        code,
+        message,
+        status_code=422,
+        details={"field": field, **extra},
+    )
+
+
+def _validated_metadata_update(
+    payload: SourceMetadataUpdateRequest,
+    source: Source,
+    versions: list[Source],
+) -> tuple[str, str, str, list[str]]:
+    supplied = payload.model_fields_set
+    requested_fields = supplied & {"title", "kind", "sensitivity"}
+    if not requested_fields:
+        raise ApiError(
+            "source.invalid_metadata",
+            "Provide at least one of title, kind, or sensitivity.",
+            status_code=422,
+            details={"fields": ["title", "kind", "sensitivity"]},
+        )
+
+    title = source.title
+    if "title" in requested_fields:
+        value = payload.title
+        if not isinstance(value, str):
+            raise _invalid_metadata_field(
+                "source.invalid_title",
+                "The source title must be a non-empty string.",
+                "title",
+            )
+        cleaned = value.strip()
+        if not cleaned:
+            raise _invalid_metadata_field(
+                "source.invalid_title",
+                "The source title must not be empty.",
+                "title",
+                reason="empty",
+            )
+        if len(cleaned) > 300:
+            raise _invalid_metadata_field(
+                "source.invalid_title",
+                "The source title must be 300 characters or fewer.",
+                "title",
+                reason="too_long",
+                max_length=300,
+            )
+        title = cleaned
+
+    kind = source.kind
+    if "kind" in requested_fields:
+        value = payload.kind
+        if not isinstance(value, str) or value not in SOURCE_KINDS:
+            raise _invalid_metadata_field(
+                "source.invalid_kind",
+                "Unsupported document type.",
+                "kind",
+                allowed=list(SOURCE_KINDS),
+            )
+        kind = value
+
+    sensitivity = source.sensitivity
+    if "sensitivity" in requested_fields:
+        value = payload.sensitivity
+        if not isinstance(value, str) or value not in SENSITIVITY_VALUES:
+            raise _invalid_metadata_field(
+                "source.invalid_sensitivity",
+                "Unsupported sensitivity.",
+                "sensitivity",
+                allowed=list(SENSITIVITY_VALUES),
+            )
+        would_change = any(version.sensitivity != value for version in versions)
+        if would_change and not payload.sensitivity_acknowledged:
+            raise ApiError(
+                "source.sensitivity_ack_required",
+                "Changing sensitivity requires explicit acknowledgement.",
+                status_code=422,
+                details={
+                    "field": "sensitivity",
+                    "current": source.sensitivity,
+                    "requested": value,
+                },
+            )
+        sensitivity = value
+
+    changed_fields = [
+        field
+        for field, value in (
+            ("title", title),
+            ("kind", kind),
+            ("sensitivity", sensitivity),
+        )
+        if any(getattr(version, field) != value for version in versions)
+    ]
+    return title, kind, sensitivity, changed_fields
+
+
+async def _sync_metadata_source_page(
+    wiki: WikiService,
+    db: AsyncSession,
+    *,
+    document_id: uuid.UUID,
+    sensitivity: str,
+    actor: str,
+) -> str | None:
+    versions = await _load_document_versions(db, document_id)
+    for source in sorted(versions, key=lambda version: version.version, reverse=True):
+        if source.status != "ready":
+            continue
+        pages = await _load_pages(db, source.id)
+        if not pages:
+            continue
+        page, _, _ = await wiki.upsert_source_page(
+            db,
+            source=source,
+            pages=pages,
+            actor=actor,
+        )
+        return page.id if page is not None else None
+    if not may_leave_machine(sensitivity) and versions:
+        page, _ = await wiki.withdraw_source_page(db, versions[-1], actor=actor)
+        return page.id if page is not None else None
+    return None
+
+
+async def _remove_sensitive_embeddings(
+    db: AsyncSession,
+    *,
+    versions: list[Source],
+    document_id: uuid.UUID,
+    wiki_page_id: str | None,
+) -> None:
+    version_ids = [version.id for version in versions]
+    if version_ids:
+        await db.execute(
+            delete(ChunkEmbedding).where(
+                ChunkEmbedding.chunk_id.in_(
+                    select(Chunk.id).where(Chunk.source_id.in_(version_ids))
+                )
+            )
+        )
+    page_id = wiki_page_id
+    if page_id is None:
+        page_id = await db.scalar(
+            select(WikiPage.id)
+            .where(
+                WikiPage.type == "source",
+                WikiPage.frontmatter["source_document_id"].astext == str(document_id),
+            )
+            .limit(1)
+        )
+    if page_id is not None:
+        await db.execute(delete(WikiPageEmbedding).where(WikiPageEmbedding.page_id == page_id))
+    await db.commit()
+
+
+async def _index_metadata_versions(
+    request: Request,
+    db: AsyncSession,
+    *,
+    document_id: uuid.UUID,
+    wiki_page_id: str | None,
+) -> None:
+    embedding = request.app.state.embedding
+    versions = await _load_document_versions(db, document_id)
+    for source in versions:
+        if (
+            source.status != "ready"
+            or source.trashed_at is not None
+            or not may_leave_machine(source.sensitivity)
+        ):
+            continue
+        try:
+            await embedding.index_source(db, source.id)
+        except Exception:
+            logger.exception(
+                "metadata source embedding refresh failed",
+                extra={"source_id": str(source.id)},
+            )
+            await embedding.queue_missing_after_failure(db)
+    if wiki_page_id is not None:
+        try:
+            await embedding.index_page(db, wiki_page_id)
+        except Exception:
+            logger.exception(
+                "metadata source page embedding refresh failed",
+                extra={"page_id": wiki_page_id},
+            )
+            await embedding.queue_missing_after_failure(db)
+
+
+async def _sync_metadata_derivatives(
+    request: Request,
+    db: AsyncSession,
+    *,
+    document_id: uuid.UUID,
+    previous_sensitivity: str,
+    sensitivity: str,
+    actor: str,
+) -> None:
+    wiki: WikiService = request.app.state.wiki
+    embedding = request.app.state.embedding
+    wiki_page_id: str | None = None
+    try:
+        wiki_page_id = await _sync_metadata_source_page(
+            wiki,
+            db,
+            document_id=document_id,
+            sensitivity=sensitivity,
+            actor=actor,
+        )
+    except Exception:
+        logger.exception(
+            "syncing metadata to the wiki source page failed",
+            extra={"document_id": str(document_id)},
+        )
+        await db.rollback()
+
+    versions = await _load_document_versions(db, document_id)
+    if not may_leave_machine(sensitivity):
+        await _remove_sensitive_embeddings(
+            db,
+            versions=versions,
+            document_id=document_id,
+            wiki_page_id=wiki_page_id,
+        )
+        return
+
+    loosened = not may_leave_machine(previous_sensitivity)
+    if loosened:
+        try:
+            await embedding.enqueue_missing(db)
+        except Exception:
+            logger.exception(
+                "queueing metadata embedding reindex failed",
+                extra={"document_id": str(document_id)},
+            )
+            await embedding.queue_missing_after_failure(db)
+    await _index_metadata_versions(
+        request,
+        db,
+        document_id=document_id,
+        wiki_page_id=wiki_page_id,
+    )
+
+
+@router.patch("/{source_id}")
+async def update_source_metadata(
+    source_id: uuid.UUID,
+    payload: SourceMetadataUpdateRequest,
+    request: Request,
+    session: Annotated[AuthSession, Depends(require_session_csrf)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> dict[str, Any]:
+    actor = await actor_name(db, session)
+    source = await _load_source(db, source_id)
+    _ensure_not_trashed(source)
+    versions = await _load_document_versions(db, source.document_id)
+    title, kind, sensitivity, changed_fields = _validated_metadata_update(payload, source, versions)
+
+    if not changed_fields:
+        job = await _load_job(db, source)
+        return source_dict(source, job=job)
+
+    before = {
+        "title": source.title,
+        "kind": source.kind,
+        "sensitivity": source.sensitivity,
+    }
+    after = {"title": title, "kind": kind, "sensitivity": sensitivity}
+    details = _source_audit_details(source, versions)
+    details.update(
+        {
+            "before": before,
+            "after": after,
+            "changed_fields": changed_fields,
+        }
+    )
+    if "sensitivity" in changed_fields:
+        details["sensitivity_acknowledged"] = True
+
+    for version in versions:
+        if "title" in changed_fields:
+            version.title = title
+        if "kind" in changed_fields:
+            version.kind = kind
+        if "sensitivity" in changed_fields:
+            version.sensitivity = sensitivity
+    db.add(
+        AuditLog(
+            actor=actor,
+            action="source.metadata_update",
+            target_type="source",
+            target_id=str(source.id),
+            details=details,
+        )
+    )
+    await db.commit()
+
+    await _sync_metadata_derivatives(
+        request,
+        db,
+        document_id=source.document_id,
+        previous_sensitivity=before["sensitivity"],
+        sensitivity=sensitivity,
+        actor=actor,
+    )
+    source = await _load_source(db, source_id)
+    job = await _load_job(db, source)
+    return source_dict(source, job=job)
+
+
 @router.get("/{source_id}/pages")
 async def list_pages(
     source_id: uuid.UUID,
@@ -1140,7 +1465,7 @@ async def _republish_wiki_source_page(
             pages=pages,
             actor=actor,
         )
-        return page.id
+        return page.id if page is not None else None
     return None
 
 

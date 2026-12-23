@@ -4,6 +4,7 @@ import { Link, useParams, useSearchParams } from "react-router-dom";
 import {
   ArrowLeft,
   Copy,
+  Pencil,
   RefreshCw,
   RotateCcw,
   ShieldAlert,
@@ -22,6 +23,7 @@ import {
   type SourceBlock,
   type SourcePage,
 } from "../api";
+import { EditSourceMetadataDialog } from "../components/EditSourceMetadataDialog";
 import { TechnicalDetails } from "../components/TechnicalDetails";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
@@ -123,6 +125,7 @@ export function SourceViewerPage() {
   const [versionFile, setVersionFile] = useState<File | null>(null);
   const [versionError, setVersionError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [metadataOpen, setMetadataOpen] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -394,6 +397,17 @@ export function SourceViewerPage() {
                 type="button"
                 variant="ghost"
                 size="sm"
+                data-testid="viewer-edit-metadata"
+                onClick={() => setMetadataOpen(true)}
+                disabled={busy}
+              >
+                <Pencil aria-hidden="true" />
+                {t("sources.editMetadata")}
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
                 data-testid="viewer-reingest"
                 onClick={() => void handleReingest()}
                 disabled={busy || inFlight}
@@ -417,6 +431,15 @@ export function SourceViewerPage() {
           )}
         </div>
       </header>
+
+      {metadataOpen ? (
+        <EditSourceMetadataDialog
+          source={source}
+          open
+          onOpenChange={setMetadataOpen}
+          onUpdated={load}
+        />
+      ) : null}
 
       {error ? <ErrorState message={error} testId="viewer-action-error" /> : null}
 

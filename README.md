@@ -361,6 +361,19 @@ ingestion, republishes the wiki page with the same identity, and restores active
 visibility and indexes. Trash and Restore are audited and visible through
 System.
 
+Active source cards and the source viewer offer **Edit metadata** for the title,
+document type, and sensitivity. Edits apply to every version of the document and
+never change the stored bytes, SHA-256 hash, media format, or version number.
+Title and document type changes refresh the generated wiki source page, its
+evidence, and its badges in place without changing page identity, and are
+audited with the actor and before/after values. Changing sensitivity requires a
+confirmation explaining the local-only boundary and an explicit acknowledgement
+in the request: tightening to `personal` or `restricted` immediately withdraws
+the generated wiki page, removes chunk and page embeddings, and excludes the
+source from MCP and cloud surfaces while keeping owner-local full-text search;
+loosening back to `course` republishes the page and queues embedding indexing.
+Trashed sources stay read-only and reject metadata edits.
+
 **Delete permanently** is offered per trashed document (there is no Empty Trash).
 A consequences dialog names the source, versions, stored file, extracted pages,
 embeddings, and generated wiki page before confirming. The purge removes every
@@ -577,8 +590,9 @@ ingestion-settings save/reload/reset, sensitivity badges, wiki
 create/edit/approve/search, review approve and request-changes flows, taking a
 quiz with deterministic feedback and attempt history, editing starter code and
 reading sanitized sandbox feedback, source citation fidelity across a language
-switch, separate source kind/format badges and filtering, hybrid search filters
-and citation deep links, and logout.
+switch, separate source kind/format badges and filtering, source metadata editing
+with the sensitivity confirmation guard, hybrid search filters and citation deep
+links, and logout.
 
 ## API and security
 
@@ -600,6 +614,7 @@ and citation deep links, and logout.
 - `GET /api/sources` — latest source version per document, including the derived `format`; `view=trash` lists trashed documents instead of active ones.
 - `POST /api/sources` — multipart upload with `file`, `title`, `course`, `kind`, and `sensitivity`.
 - `GET /api/sources/{id}` — source metadata, job state, and pages.
+- `PATCH /api/sources/{id}` — update active source `title`, `kind`, and `sensitivity` across all versions without changing stored bytes, hash, format, or version; title/kind refresh the generated wiki source page in place. Sensitivity changes require `sensitivity_acknowledged: true`, tighten to withdraw the page and remove embeddings, or loosen to republish and reindex; every successful change writes a `source.metadata_update` audit row with before/after values (CSRF required).
 - `GET /api/sources/{id}/pages` and `GET /api/sources/{id}/pages/{n}` — page text, Markdown, blocks, and bounding boxes.
 - `POST /api/sources/{id}/versions` — upload a replacement file as a new version.
 - `POST /api/sources/{id}/reingest` — queue a fresh ingestion job from the stored file.

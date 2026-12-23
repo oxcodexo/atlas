@@ -64,7 +64,7 @@ codes. Each scope has its own MCP bearer token and write rules.
 reference, or student note) with course, pedagogical kind, sensitivity, media
 type, SHA-256 content hash, derived format, and version. A changed file creates a
 new version; old versions remain readable for citations. A document and all its
-versions share one reversible **Trash** state.
+versions share one reversible **Trash** state and one set of editable metadata.
 
 **Trash** — The document-level, reversible removal state for a source. Moving a
 document to Trash cancels queued or running ingestion for all versions and hides
@@ -92,6 +92,21 @@ another wiki page's evidence references any document version (the document's own
 generated page is excluded), and retry succeeds after those citations are
 removed. Historical quiz attempts and review citations remain stored and resolve
 unavailable. Purge is audited and available per item only.
+
+**Source metadata edit** — The **Edit metadata** dialog on active source cards
+and the source viewer, backed by `PATCH /api/sources/{id}`. It changes `title`,
+`kind`, and `sensitivity` across every version of the document without touching
+stored bytes, SHA-256 hash, media format, or version number. Trashed sources are
+read-only and reject edits. Validation failures use explicit `source.invalid_*`
+diagnostic codes; successful changes are audited with actor and before/after
+values. Title and kind edits refresh the generated **Wiki source page**,
+evidence, and badges in place with stable page identity. Sensitivity edits
+require a local-only confirmation in the UI and `sensitivity_acknowledged: true`
+in the request: tightening to `personal` or `restricted` withdraws the generated
+page in place and removes embeddings while preserving owner-local full-text
+search, and loosening to `course` republishes the page and queues embedding
+indexing. Wiki and embedding synchronization failures are logged without losing
+the committed edit.
 
 **Source batch** — One durable multi-file import request grouping per-file
 **batch items** under a default course and sensitivity. It survives reloads and
@@ -133,9 +148,12 @@ a lint failure.
 wiki is the source of truth; PostgreSQL indexes it.
 
 **Wiki source page** — The auto-approved `source` wiki page generated for an
-ingested document. It carries a near-verbatim page-by-page extract and evidence
-records pointing at the exact converted page and bounding box. It is distinct
-from a converted **Source page**.
+ingested `course`-sensitivity document. It carries a near-verbatim page-by-page
+extract and evidence records pointing at the exact converted page and bounding
+box. It is withdrawn with stable identity when the source moves to Trash or is
+tightened to `personal` or `restricted` sensitivity, and republished when
+restored or loosened back to `course`. It is distinct from a converted **Source
+page**.
 
 **Wiki index** — The database mirror of wiki frontmatter and links (page ID,
 course, type, title, origin, AI-generated flag, status, path, content hash). It
@@ -148,8 +166,9 @@ is rebuildable from committed Markdown.
 origin and status.
 
 **Status** — Review state: `draft`, `approved`, `deprecated`, or `withdrawn`
-(reserved for generated source pages whose source document is in Trash and hidden
-from Wiki browse, search, embeddings, and lint until restored).
+(reserved for generated source pages whose source document is in Trash or has
+`personal`/`restricted` sensitivity, hidden from Wiki browse, search,
+embeddings, and lint until restored or loosened to `course`).
 
 **Provenance** — The combination of origin, AI-generated flag, status, evidence,
 and review history shown on every knowledge artifact.

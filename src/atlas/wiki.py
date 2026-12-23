@@ -1419,12 +1419,14 @@ class WikiService:
         source: Source,
         pages: list[SourcePage],
         actor: str = "atlas",
-    ) -> tuple[WikiPageRecord, dict[str, Any], str | None]:
+    ) -> tuple[WikiPageRecord | None, dict[str, Any], str | None]:
         """Create or refresh the near-verbatim wiki page for one source document.
 
         The page is keyed by ``source_document_id`` so every version of the same
         document reuses one wiki page and one Git history, while evidence moves
-        to the newest readable version.
+        to the newest readable version. Sensitive sources never create a new
+        published page; an existing page is refreshed in place and kept
+        ``withdrawn`` until the source is course material again.
         """
 
         async with self._lock:
@@ -1439,6 +1441,10 @@ class WikiService:
                 ),
                 None,
             )
+            sensitive = not may_leave_machine(source.sensitivity)
+            if existing is None and sensitive:
+                return None, await self._lint_report(session), None
+            desired_status = "withdrawn" if sensitive else "approved"
             evidence = source_page_evidence(source, pages)
             expected_pages = extractable_pages(pages)
             moment = utcnow()
@@ -1454,7 +1460,7 @@ class WikiService:
                 path = existing.path
                 frontmatter = dict(existing.frontmatter)
                 created_at = existing.created_at or moment
-                action = "update"
+                action = "withdraw" if sensitive and existing.status != "withdrawn" else "update"
 
             source_format = format_for_media_type(source.media_type)
             frontmatter.update(
@@ -1466,7 +1472,8 @@ class WikiService:
                     "title": source.title,
                     "origin": source_page_origin(source.kind),
                     "ai_generated": False,
-                    "status": "approved",
+                    "status": desired_status,
+                    "sensitivity": source.sensitivity,
                     "reviewed_by": "atlas",
                     "reviewed_at": isoformat(moment),
                     "sources": evidence,
@@ -1491,7 +1498,7 @@ class WikiService:
                 title=source.title,
                 origin=source_page_origin(source.kind),
                 ai_generated=False,
-                status="approved",
+                status=desired_status,
                 path=path,
                 body=source_page_body(source, pages),
                 frontmatter=frontmatter,

@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { Link, useSearchParams } from "react-router-dom";
 import {
   ChevronRight,
+  Pencil,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -19,6 +20,7 @@ import {
   type Source,
   type SourceCourse,
 } from "../api";
+import { EditSourceMetadataDialog } from "../components/EditSourceMetadataDialog";
 import { PurgeSourceDialog } from "../components/PurgeSourceDialog";
 import { SourceBatchDialog } from "../components/SourceBatchDialog";
 import { TechnicalDetails } from "../components/TechnicalDetails";
@@ -127,6 +129,7 @@ export function SourcesPage() {
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [batchOpen, setBatchOpen] = useState(false);
+  const [metadataTarget, setMetadataTarget] = useState<Source | null>(null);
   const [purgeTarget, setPurgeTarget] = useState<Source | null>(null);
   const [collapsedTutors, setCollapsedTutors] =
     useState<SourceCourse[]>(readCollapsedTutors);
@@ -344,6 +347,19 @@ export function SourcesPage() {
         onOpenChange={setBatchOpen}
         onSourcesChanged={load}
       />
+
+      {metadataTarget ? (
+        <EditSourceMetadataDialog
+          source={metadataTarget}
+          open
+          onOpenChange={(open) => {
+            if (!open) {
+              setMetadataTarget(null);
+            }
+          }}
+          onUpdated={load}
+        />
+      ) : null}
 
       {purgeTarget ? (
         <PurgeSourceDialog
@@ -595,6 +611,7 @@ export function SourcesPage() {
                             source={source}
                             busy={busyId === source.id}
                             onReingest={() => void handleReingest(source)}
+                            onEdit={() => setMetadataTarget(source)}
                             onTrash={() => void handleTrash(source)}
                           />
                         ))
@@ -638,11 +655,13 @@ function SourceCard({
   source,
   busy,
   onReingest,
+  onEdit,
   onTrash,
 }: {
   source: Source;
   busy: boolean;
   onReingest: () => void;
+  onEdit: () => void;
   onTrash: () => void;
 }) {
   const { t, i18n } = useTranslation();
@@ -715,6 +734,17 @@ function SourceCard({
         <div className="flex flex-wrap items-center gap-1.5 lg:justify-end">
           <Button asChild variant="outline" size="sm">
             <Link to={`/sources/${source.id}`}>{t("sources.open")}</Link>
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            data-testid={`source-edit-${source.id}`}
+            onClick={onEdit}
+            disabled={busy}
+          >
+            <Pencil aria-hidden="true" />
+            {t("sources.editMetadata")}
           </Button>
           <Button
             type="button"
