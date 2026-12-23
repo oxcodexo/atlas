@@ -756,6 +756,7 @@
   "sources.purgeFailed": "Permanent deletion failed.",
   "source.invalid_title": "The source title must be between 1 and 300 characters.",
   "source.sensitivity_ack_required": "Changing sensitivity requires explicit confirmation.",
+  "source.metadata_sync_failed": "The source metadata could not be applied because its generated wiki page could not be synchronized.",
   "sources.editMetadata": "Edit metadata",
   "sources.metadataTitle": "Edit source metadata",
   "sources.metadataLead": "Update the title, document type, or sensitivity. Stored file, hash, format, and version stay unchanged.",

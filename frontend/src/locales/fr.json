@@ -756,6 +756,7 @@
   "sources.purgeFailed": "La suppression définitive a échoué.",
   "source.invalid_title": "Le titre de la source doit contenir entre 1 et 300 caractères.",
   "source.sensitivity_ack_required": "Le changement de sensibilité exige une confirmation explicite.",
+  "source.metadata_sync_failed": "Les métadonnées de la source n'ont pas pu être appliquées, car sa page wiki générée n'a pas pu être synchronisée.",
   "sources.editMetadata": "Modifier les métadonnées",
   "sources.metadataTitle": "Modifier les métadonnées de la source",
   "sources.metadataLead": "Mettez à jour le titre, le type de document ou la sensibilité. Le fichier stocké, le hachage, le format et la version restent inchangés.",

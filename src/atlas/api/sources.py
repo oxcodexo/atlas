@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile
-from pydantic import BaseModel, ConfigDict, StrictBool
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
@@ -64,10 +64,30 @@ class SourceMetadataUpdateRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    title: Any = None
-    kind: Any = None
-    sensitivity: Any = None
+    title: Any = Field(
+        default=None,
+        description="Replacement source title; omit to keep the current value.",
+        json_schema_extra={"type": "string", "minLength": 1, "maxLength": 300},
+    )
+    kind: Any = Field(
+        default=None,
+        description="Replacement document type; omit to keep the current value.",
+        json_schema_extra={"type": "string", "enum": list(SOURCE_KINDS)},
+    )
+    sensitivity: Any = Field(
+        default=None,
+        description=("Replacement sensitivity; changing it requires explicit acknowledgement."),
+        json_schema_extra={"type": "string", "enum": list(SENSITIVITY_VALUES)},
+    )
     sensitivity_acknowledged: StrictBool = False
+
+
+@dataclass(frozen=True)
+class _MetadataUpdate:
+    title: str
+    kind: str
+    sensitivity: str
+    changed_fields: tuple[str, ...]
 
 
 def _storage(request: Request) -> SourceStorage:
@@ -1027,7 +1047,7 @@ def _validated_metadata_update(
     payload: SourceMetadataUpdateRequest,
     source: Source,
     versions: list[Source],
-) -> tuple[str, str, str, list[str]]:
+) -> _MetadataUpdate:
     supplied = payload.model_fields_set
     requested_fields = supplied & {"title", "kind", "sensitivity"}
     if not requested_fields:
@@ -1101,7 +1121,7 @@ def _validated_metadata_update(
             )
         sensitivity = value
 
-    changed_fields = [
+    changed_fields = tuple(
         field
         for field, value in (
             ("title", title),
@@ -1109,8 +1129,30 @@ def _validated_metadata_update(
             ("sensitivity", sensitivity),
         )
         if any(getattr(version, field) != value for version in versions)
-    ]
-    return title, kind, sensitivity, changed_fields
+    )
+    return _MetadataUpdate(
+        title=title,
+        kind=kind,
+        sensitivity=sensitivity,
+        changed_fields=changed_fields,
+    )
+
+
+async def _ready_source_with_pages(
+    db: AsyncSession,
+    versions: list[Source],
+    *,
+    require_machine_allowed: bool,
+) -> tuple[Source, list[SourcePage]] | None:
+    for source in sorted(versions, key=lambda version: version.version, reverse=True):
+        if source.status != "ready":
+            continue
+        if require_machine_allowed and not may_leave_machine(source.sensitivity):
+            continue
+        pages = await _load_pages(db, source.id)
+        if pages:
+            return source, pages
+    return None
 
 
 async def _sync_metadata_source_page(
@@ -1122,12 +1164,13 @@ async def _sync_metadata_source_page(
     actor: str,
 ) -> str | None:
     versions = await _load_document_versions(db, document_id)
-    for source in sorted(versions, key=lambda version: version.version, reverse=True):
-        if source.status != "ready":
-            continue
-        pages = await _load_pages(db, source.id)
-        if not pages:
-            continue
+    found = await _ready_source_with_pages(
+        db,
+        versions,
+        require_machine_allowed=False,
+    )
+    if found is not None:
+        source, pages = found
         page, _, _ = await wiki.upsert_source_page(
             db,
             source=source,
@@ -1141,12 +1184,11 @@ async def _sync_metadata_source_page(
     return None
 
 
-async def _remove_sensitive_embeddings(
+async def _queue_sensitive_embedding_deletions(
     db: AsyncSession,
     *,
     versions: list[Source],
     document_id: uuid.UUID,
-    wiki_page_id: str | None,
 ) -> None:
     version_ids = [version.id for version in versions]
     if version_ids:
@@ -1157,30 +1199,26 @@ async def _remove_sensitive_embeddings(
                 )
             )
         )
-    page_id = wiki_page_id
-    if page_id is None:
-        page_id = await db.scalar(
-            select(WikiPage.id)
-            .where(
-                WikiPage.type == "source",
-                WikiPage.frontmatter["source_document_id"].astext == str(document_id),
-            )
-            .limit(1)
+    page_id = await db.scalar(
+        select(WikiPage.id)
+        .where(
+            WikiPage.type == "source",
+            WikiPage.frontmatter["source_document_id"].astext == str(document_id),
         )
+        .limit(1)
+    )
     if page_id is not None:
         await db.execute(delete(WikiPageEmbedding).where(WikiPageEmbedding.page_id == page_id))
-    await db.commit()
 
 
-async def _index_metadata_versions(
+async def _index_versions(
     request: Request,
     db: AsyncSession,
+    versions: list[Source],
     *,
-    document_id: uuid.UUID,
-    wiki_page_id: str | None,
+    event: str,
 ) -> None:
     embedding = request.app.state.embedding
-    versions = await _load_document_versions(db, document_id)
     for source in versions:
         if (
             source.status != "ready"
@@ -1192,74 +1230,28 @@ async def _index_metadata_versions(
             await embedding.index_source(db, source.id)
         except Exception:
             logger.exception(
-                "metadata source embedding refresh failed",
+                event,
                 extra={"source_id": str(source.id)},
             )
             await embedding.queue_missing_after_failure(db)
-    if wiki_page_id is not None:
-        try:
-            await embedding.index_page(db, wiki_page_id)
-        except Exception:
-            logger.exception(
-                "metadata source page embedding refresh failed",
-                extra={"page_id": wiki_page_id},
-            )
-            await embedding.queue_missing_after_failure(db)
 
 
-async def _sync_metadata_derivatives(
+async def _index_wiki_page(
     request: Request,
     db: AsyncSession,
+    page_id: str,
     *,
-    document_id: uuid.UUID,
-    previous_sensitivity: str,
-    sensitivity: str,
-    actor: str,
+    event: str,
 ) -> None:
-    wiki: WikiService = request.app.state.wiki
     embedding = request.app.state.embedding
-    wiki_page_id: str | None = None
     try:
-        wiki_page_id = await _sync_metadata_source_page(
-            wiki,
-            db,
-            document_id=document_id,
-            sensitivity=sensitivity,
-            actor=actor,
-        )
+        await embedding.index_page(db, page_id)
     except Exception:
         logger.exception(
-            "syncing metadata to the wiki source page failed",
-            extra={"document_id": str(document_id)},
+            event,
+            extra={"page_id": page_id},
         )
-        await db.rollback()
-
-    versions = await _load_document_versions(db, document_id)
-    if not may_leave_machine(sensitivity):
-        await _remove_sensitive_embeddings(
-            db,
-            versions=versions,
-            document_id=document_id,
-            wiki_page_id=wiki_page_id,
-        )
-        return
-
-    loosened = not may_leave_machine(previous_sensitivity)
-    if loosened:
-        try:
-            await embedding.enqueue_missing(db)
-        except Exception:
-            logger.exception(
-                "queueing metadata embedding reindex failed",
-                extra={"document_id": str(document_id)},
-            )
-            await embedding.queue_missing_after_failure(db)
-    await _index_metadata_versions(
-        request,
-        db,
-        document_id=document_id,
-        wiki_page_id=wiki_page_id,
-    )
+        await embedding.queue_missing_after_failure(db)
 
 
 @router.patch("/{source_id}")
@@ -1273,10 +1265,11 @@ async def update_source_metadata(
     actor = await actor_name(db, session)
     source = await _load_source(db, source_id)
     _ensure_not_trashed(source)
-    versions = await _load_document_versions(db, source.document_id)
-    title, kind, sensitivity, changed_fields = _validated_metadata_update(payload, source, versions)
+    document_id = source.document_id
+    versions = await _load_document_versions(db, document_id)
+    update = _validated_metadata_update(payload, source, versions)
 
-    if not changed_fields:
+    if not update.changed_fields:
         job = await _load_job(db, source)
         return source_dict(source, job=job)
 
@@ -1285,25 +1278,29 @@ async def update_source_metadata(
         "kind": source.kind,
         "sensitivity": source.sensitivity,
     }
-    after = {"title": title, "kind": kind, "sensitivity": sensitivity}
+    after = {
+        "title": update.title,
+        "kind": update.kind,
+        "sensitivity": update.sensitivity,
+    }
     details = _source_audit_details(source, versions)
     details.update(
         {
             "before": before,
             "after": after,
-            "changed_fields": changed_fields,
+            "changed_fields": list(update.changed_fields),
         }
     )
-    if "sensitivity" in changed_fields:
+    if "sensitivity" in update.changed_fields:
         details["sensitivity_acknowledged"] = True
 
     for version in versions:
-        if "title" in changed_fields:
-            version.title = title
-        if "kind" in changed_fields:
-            version.kind = kind
-        if "sensitivity" in changed_fields:
-            version.sensitivity = sensitivity
+        if "title" in update.changed_fields:
+            version.title = update.title
+        if "kind" in update.changed_fields:
+            version.kind = update.kind
+        if "sensitivity" in update.changed_fields:
+            version.sensitivity = update.sensitivity
     db.add(
         AuditLog(
             actor=actor,
@@ -1313,16 +1310,65 @@ async def update_source_metadata(
             details=details,
         )
     )
+
+    leaves_machine = not may_leave_machine(update.sensitivity)
+    if leaves_machine:
+        # Queue the purge in the same transaction as the metadata edit so a
+        # tightening change can never commit without dropping its embeddings.
+        await _queue_sensitive_embedding_deletions(
+            db,
+            versions=versions,
+            document_id=document_id,
+        )
+
+    try:
+        wiki_page_id = await _sync_metadata_source_page(
+            request.app.state.wiki,
+            db,
+            document_id=document_id,
+            sensitivity=update.sensitivity,
+            actor=actor,
+        )
+    except Exception as exc:
+        logger.exception(
+            "synchronizing metadata to the wiki source page failed",
+            extra={"source_id": str(source_id), "document_id": str(document_id)},
+        )
+        await db.rollback()
+        raise ApiError(
+            "source.metadata_sync_failed",
+            "The source metadata could not be applied because its generated "
+            "wiki source page could not be updated.",
+            status_code=503,
+            details={"source_id": str(source_id), "document_id": str(document_id)},
+        ) from exc
+
+    # The wiki service commits the session itself when it changes a page.
+    # Commit here for edits that leave the page unchanged.
     await db.commit()
 
-    await _sync_metadata_derivatives(
-        request,
-        db,
-        document_id=source.document_id,
-        previous_sensitivity=before["sensitivity"],
-        sensitivity=sensitivity,
-        actor=actor,
-    )
+    if not leaves_machine:
+        if not may_leave_machine(before["sensitivity"]):
+            # Loosening back to course republishes the page and queues indexing.
+            embedding = request.app.state.embedding
+            try:
+                await embedding.enqueue_missing(db)
+            except Exception:
+                logger.exception(
+                    "queueing metadata embedding reindex failed",
+                    extra={"document_id": str(document_id)},
+                )
+                await embedding.queue_missing_after_failure(db)
+        elif wiki_page_id is not None:
+            # Title/kind edits change the generated page text, so refresh only
+            # the page embedding; source chunk embeddings are unaffected.
+            await _index_wiki_page(
+                request,
+                db,
+                wiki_page_id,
+                event="metadata source page embedding refresh failed",
+            )
+
     source = await _load_source(db, source_id)
     job = await _load_job(db, source)
     return source_dict(source, job=job)
@@ -1453,51 +1499,21 @@ async def _republish_wiki_source_page(
 ) -> str | None:
     wiki: WikiService = request.app.state.wiki
     versions = await _load_document_versions(db, document_id)
-    for source in sorted(versions, key=lambda version: version.version, reverse=True):
-        if source.status != "ready" or not may_leave_machine(source.sensitivity):
-            continue
-        pages = await _load_pages(db, source.id)
-        if not pages:
-            continue
-        page, _, _ = await wiki.upsert_source_page(
-            db,
-            source=source,
-            pages=pages,
-            actor=actor,
-        )
-        return page.id if page is not None else None
-    return None
-
-
-async def _index_restored_sources(
-    request: Request,
-    db: AsyncSession,
-    versions: list[Source],
-) -> None:
-    embedding = request.app.state.embedding
-    for source in versions:
-        if source.status != "ready" or not may_leave_machine(source.sensitivity):
-            continue
-        try:
-            await embedding.index_source(db, source.id)
-        except Exception:
-            logger.exception(
-                "restored source embedding failed",
-                extra={"source_id": str(source.id)},
-            )
-            await embedding.queue_missing_after_failure(db)
-
-
-async def _index_restored_page(request: Request, db: AsyncSession, page_id: str) -> None:
-    embedding = request.app.state.embedding
-    try:
-        await embedding.index_page(db, page_id)
-    except Exception:
-        logger.exception(
-            "restored wiki page embedding failed",
-            extra={"page_id": page_id},
-        )
-        await embedding.queue_missing_after_failure(db)
+    found = await _ready_source_with_pages(
+        db,
+        versions,
+        require_machine_allowed=True,
+    )
+    if found is None:
+        return None
+    source, pages = found
+    page, _, _ = await wiki.upsert_source_page(
+        db,
+        source=source,
+        pages=pages,
+        actor=actor,
+    )
+    return page.id if page is not None else None
 
 
 @router.post("/{source_id}/trash")
@@ -1631,9 +1647,19 @@ async def restore_source(
             source = await _load_source(db, source_id)
             versions = await _load_document_versions(db, source.document_id)
 
-        await _index_restored_sources(request, db, versions)
+        await _index_versions(
+            request,
+            db,
+            versions,
+            event="restored source embedding failed",
+        )
         if page_id is not None:
-            await _index_restored_page(request, db, page_id)
+            await _index_wiki_page(
+                request,
+                db,
+                page_id,
+                event="restored wiki page embedding failed",
+            )
 
     job = await _load_job(db, source)
     return source_dict(source, job=job)

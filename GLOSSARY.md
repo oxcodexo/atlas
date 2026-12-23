@@ -97,16 +97,19 @@ unavailable. Purge is audited and available per item only.
 and the source viewer, backed by `PATCH /api/sources/{id}`. It changes `title`,
 `kind`, and `sensitivity` across every version of the document without touching
 stored bytes, SHA-256 hash, media format, or version number. Trashed sources are
-read-only and reject edits. Validation failures use explicit `source.invalid_*`
-diagnostic codes; successful changes are audited with actor and before/after
-values. Title and kind edits refresh the generated **Wiki source page**,
+read-only and reject edits. Invalid title, kind, and sensitivity values use
+explicit `source.invalid_*` diagnostic codes, while malformed payload shapes use
+the standard `validation_error`; successful changes are audited with actor and
+before/after values. Title and kind edits refresh the generated **Wiki source page**,
 evidence, and badges in place with stable page identity. Sensitivity edits
 require a local-only confirmation in the UI and `sensitivity_acknowledged: true`
 in the request: tightening to `personal` or `restricted` withdraws the generated
 page in place and removes embeddings while preserving owner-local full-text
 search, and loosening to `course` republishes the page and queues embedding
-indexing. Wiki and embedding synchronization failures are logged without losing
-the committed edit.
+indexing. Wiki synchronization failures fail closed with
+`503 source.metadata_sync_failed` and roll back the edit; embedding refresh
+failures are logged and queued for background backfill without losing the
+committed edit.
 
 **Source batch** — One durable multi-file import request grouping per-file
 **batch items** under a default course and sensitivity. It survives reloads and

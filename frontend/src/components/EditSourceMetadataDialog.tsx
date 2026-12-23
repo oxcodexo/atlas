@@ -29,6 +29,30 @@ import { Input } from "./ui/input";
 import { Label } from "./ui/label";
 import { NativeSelect } from "./ui/native-select";
 
+type SensitivityTransition = "tighten" | "stay-local" | "loosen";
+
+const SENSITIVITY_CONSEQUENCE_KEYS: Record<SensitivityTransition, string> = {
+  tighten: "sources.metadataSensitivityTighten",
+  "stay-local": "sources.metadataSensitivityStayLocal",
+  loosen: "sources.metadataSensitivityLoosen",
+};
+
+function sensitivityTransition(
+  from: SourceSensitivity,
+  to: SourceSensitivity,
+): SensitivityTransition | null {
+  if (from === to) {
+    return null;
+  }
+  if (from === "course") {
+    return "tighten";
+  }
+  if (to === "course") {
+    return "loosen";
+  }
+  return "stay-local";
+}
+
 export function EditSourceMetadataDialog({
   source,
   open,
@@ -62,17 +86,8 @@ export function EditSourceMetadataDialog({
     setError(null);
   }, [open, source.id, source.kind, source.sensitivity, source.title]);
 
-  const sensitivityChanged = sensitivity !== source.sensitivity;
-  const tightening =
-    sensitivityChanged &&
-    source.sensitivity === "course" &&
-    sensitivity !== "course";
-  const stillLocal =
-    sensitivityChanged &&
-    source.sensitivity !== "course" &&
-    sensitivity !== "course";
-  const loosening =
-    sensitivityChanged && source.sensitivity !== "course" && sensitivity === "course";
+  const transition = sensitivityTransition(source.sensitivity, sensitivity);
+  const sensitivityChanged = transition !== null;
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -206,13 +221,7 @@ export function EditSourceMetadataDialog({
                 {t("sources.metadataSensitivityBoundary")}
               </p>
               <p className="m-0 text-xs leading-relaxed text-muted-foreground">
-                {tightening
-                  ? t("sources.metadataSensitivityTighten")
-                  : stillLocal
-                    ? t("sources.metadataSensitivityStayLocal")
-                    : loosening
-                      ? t("sources.metadataSensitivityLoosen")
-                      : ""}
+                {transition ? t(SENSITIVITY_CONSEQUENCE_KEYS[transition]) : null}
               </p>
               <label className="flex items-start gap-2 text-xs font-medium text-foreground">
                 <input

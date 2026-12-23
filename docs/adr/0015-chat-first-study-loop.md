@@ -92,9 +92,10 @@ chat in React, or depend on custom Control UI plugin UI in v1.
   explicit API acknowledgement; tightening withdraws the generated page and
   removes embeddings, while loosening republishes and queues embedding indexing.
   Local-only search behavior for sensitive sources is unchanged, and every
-  successful edit is audited with actor and before/after values. Wiki and
-  embedding synchronization failures are logged without losing the committed
-  edit.
+  successful edit is audited with actor and before/after values. Wiki
+  synchronization failures fail closed with a `503` error and roll back the
+  edit; embedding refresh failures are logged and queued for background
+  backfill without losing the committed edit.
 - After a batch completes, show **"Ask ATLAS about these sources"** with a
   `?draft=` deep link to the ATLAS session. Do not push an unsolicited chat
   message.

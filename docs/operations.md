@@ -397,8 +397,11 @@ media type, version, and per-page extraction state.
 - Editing metadata on an active source updates `title`, `kind`, and
   `sensitivity` across every version of the document. Stored bytes, SHA-256
   hash, media format, and version number never change. Trashed sources reject
-  edits with `409 source.trashed`. Validation returns explicit `source.invalid_*`
-  errors; an empty payload returns `source.invalid_metadata`. Each successful
+  edits with `409 source.trashed`. Invalid title, kind, and sensitivity values
+  return explicit `source.invalid_*` errors, malformed payload shapes (unknown
+  fields or non-boolean acknowledgement) return the standard `validation_error`,
+  and a payload without title, kind, or sensitivity returns
+  `source.invalid_metadata`. Each successful
   change writes a `source.metadata_update` audit row with actor and before/after
   values, and a no-op edit writes none. Title and kind changes refresh the
   generated wiki source page and evidence in place with the same page identity.
@@ -407,9 +410,11 @@ media type, version, and per-page extraction state.
   immediately withdraws the generated wiki page (keeping Markdown and Git
   history) and removes chunk and page embeddings; the source stays available to
   owner-local full-text search and excluded from MCP/chat. Loosening back to
-  `course` republishes the page and queues missing embedding indexing. Wiki or
-  embedding synchronization failures are logged without reverting the committed
-  metadata edit or audit row.
+  `course` republishes the page and queues missing embedding indexing. Wiki
+  synchronization failures fail closed with `503 source.metadata_sync_failed`
+  and roll back the edit, audit row, and embedding purge. Embedding refresh
+  failures are logged and queued for background backfill without reverting the
+  committed edit.
 - Personal and restricted sources are converted locally only. LlamaParse is
   called only for failed pages of `course` sources, and only when
   `LLAMA_CLOUD_API_KEY` is set in `.env` and the runtime fallback flag is

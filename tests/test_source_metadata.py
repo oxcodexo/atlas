@@ -227,6 +227,20 @@ async def test_metadata_patch_validates_fields_clearly(
     assert detail.json()["sensitivity"] == "course"
 
 
+async def test_metadata_patch_openapi_documents_enums_and_limits(
+    client: httpx.AsyncClient,
+) -> None:
+    response = await client.get("/openapi.json")
+    assert response.status_code == 200
+    properties = response.json()["components"]["schemas"]["SourceMetadataUpdateRequest"][
+        "properties"
+    ]
+    assert properties["title"]["type"] == "string"
+    assert properties["title"]["maxLength"] == 300
+    assert properties["kind"]["enum"] == ["slides", "td", "exam", "external", "notes"]
+    assert properties["sensitivity"]["enum"] == ["course", "personal", "restricted"]
+
+
 async def test_metadata_patch_rejects_unknown_fields_and_non_boolean_ack(
     client: httpx.AsyncClient, login, settings, database: Database
 ) -> None:
@@ -557,7 +571,7 @@ async def test_tightening_sensitivity_requires_ack_and_withdraws_page_and_embedd
         assert list(await session.scalars(select(WikiPageEmbedding))) == []
 
 
-async def test_loosening_sensitivity_republishes_page_and_queues_and_restores_embeddings(
+async def test_loosening_sensitivity_republishes_page_and_queues_embedding_indexing(
     client: httpx.AsyncClient,
     login,
     settings,
@@ -619,9 +633,6 @@ async def test_loosening_sensitivity_republishes_page_and_queues_and_restores_em
     assert frontmatter["sensitivity"] == "course"
 
     async with database.session() as session:
-        chunks = list(
-            await session.scalars(select(Chunk).where(Chunk.source_id == uuid.UUID(created["id"])))
-        )
         chunk_embeddings = list(await session.scalars(select(ChunkEmbedding)))
         wiki_embeddings = list(
             await session.scalars(
@@ -633,10 +644,35 @@ async def test_loosening_sensitivity_republishes_page_and_queues_and_restores_em
                 select(Job).where(Job.kind == "embedding.reembed").order_by(Job.created_at.desc())
             )
         )
-    assert chunks and chunk_embeddings and wiki_embeddings
+    # Loosening queues the embedding backfill instead of blocking the request
+    # on synchronous provider calls.
+    assert chunk_embeddings == []
+    assert wiki_embeddings == []
     assert jobs
     assert jobs[0].payload == {"model": settings.embedding_model, "mode": "missing"}
-    assert jobs[0].status in {"queued", "succeeded"}
+    assert jobs[0].status == "queued"
+
+    worker = Worker(
+        settings,
+        database,
+        worker_id="metadata-embedding-test",
+        converter=FakeConverter(document()),
+        embedding=embedding,
+    )
+    assert await worker.run_once() is True
+    async with database.session() as session:
+        chunks = list(
+            await session.scalars(select(Chunk).where(Chunk.source_id == uuid.UUID(created["id"])))
+        )
+        chunk_embeddings = list(await session.scalars(select(ChunkEmbedding)))
+        wiki_embeddings = list(
+            await session.scalars(
+                select(WikiPageEmbedding).where(WikiPageEmbedding.page_id == page["id"])
+            )
+        )
+        finished = await session.get(Job, jobs[0].id)
+    assert chunks and chunk_embeddings and wiki_embeddings
+    assert finished is not None and finished.status == "succeeded"
 
     audits = await metadata_audits(client, headers)
     assert len(audits) == 2
@@ -649,7 +685,7 @@ async def test_loosening_sensitivity_republishes_page_and_queues_and_restores_em
     assert loosening["details"]["sensitivity_acknowledged"] is True
 
 
-async def test_metadata_sync_is_tolerant_of_wiki_and_embedding_failures(
+async def test_metadata_wiki_sync_failure_fails_closed_and_rolls_back(
     client: httpx.AsyncClient,
     login,
     settings,
@@ -665,48 +701,95 @@ async def test_metadata_sync_is_tolerant_of_wiki_and_embedding_failures(
         headers,
         settings,
         database,
-        title="Tolerant source",
-        marker="metadata-tolerant",
+        title="Guarded source",
+        marker="metadata-fail-closed",
         embedding=embedding,
     )
     page = (await source_wiki_pages(client, headers))[0]
+    page_path = settings.wiki_dir / page["path"]
+    _, body_before = read_page(page_path)
 
     async def fail_wiki(*_args, **_kwargs):
         raise RuntimeError("git unavailable")
 
     with monkeypatch.context() as patch:
         patch.setattr("atlas.wiki.WikiService.upsert_source_page", fail_wiki)
-        tightened = await client.patch(
-            f"/api/sources/{created['id']}",
-            json={"sensitivity": "personal", "sensitivity_acknowledged": True},
-            headers=headers,
-        )
-    assert tightened.status_code == 200, tightened.text
-    assert tightened.json()["sensitivity"] == "personal"
-    async with database.session() as session:
-        assert list(await session.scalars(select(ChunkEmbedding))) == []
-        assert list(await session.scalars(select(WikiPageEmbedding))) == []
-    assert (await metadata_audits(client, headers))[0]["details"]["after"][
-        "sensitivity"
-    ] == "personal"
-
-    # Even when wiki republishing fails while loosening, indexing is queued and
-    # the source edit still succeeds. The metadata/audit row survives.
-    fake_upstream.embedding_status = 502
-    with monkeypatch.context() as patch:
-        patch.setattr("atlas.wiki.WikiService.upsert_source_page", fail_wiki)
-        loosened = await client.patch(
+        failed = await client.patch(
             f"/api/sources/{created['id']}",
             json={
-                "title": "Tolerant source renamed",
-                "sensitivity": "course",
+                "title": "Must not stick",
+                "kind": "notes",
+                "sensitivity": "personal",
                 "sensitivity_acknowledged": True,
             },
             headers=headers,
         )
-    assert loosened.status_code == 200, loosened.text
-    assert loosened.json()["title"] == "Tolerant source renamed"
-    assert loosened.json()["sensitivity"] == "course"
+    assert failed.status_code == 503, failed.text
+    assert failed.json()["error"]["code"] == "source.metadata_sync_failed"
+
+    detail = (await client.get(f"/api/sources/{created['id']}", headers=headers)).json()
+    assert detail["title"] == "Guarded source"
+    assert detail["kind"] == "slides"
+    assert detail["sensitivity"] == "course"
+    assert await metadata_audits(client, headers) == []
+
+    pages = await source_wiki_pages(client, headers)
+    assert [item["id"] for item in pages] == [page["id"]]
+    frontmatter, body = read_page(page_path)
+    assert frontmatter["status"] == "approved"
+    assert frontmatter["title"] == "Guarded source"
+    assert frontmatter["sensitivity"] == "course"
+    assert body == body_before
+    async with database.session() as session:
+        assert list(await session.scalars(select(ChunkEmbedding)))
+        assert list(
+            await session.scalars(
+                select(WikiPageEmbedding).where(WikiPageEmbedding.page_id == page["id"])
+            )
+        )
+        jobs = list(await session.scalars(select(Job).where(Job.kind == "embedding.reembed")))
+    assert jobs == []
+
+
+async def test_metadata_embedding_refresh_failure_keeps_edit_and_queues_backfill(
+    client: httpx.AsyncClient,
+    login,
+    settings,
+    database: Database,
+    fake_upstream: FakeUpstream,
+) -> None:
+    fake_upstream.embedding_fn = lambda _text: [1.0, 0.0, 0.0]
+    embedding = EmbeddingService(settings, http_transport=fake_upstream.transport)
+    headers = await authenticate(client, login)
+    created = await upload_ingested(
+        client,
+        headers,
+        settings,
+        database,
+        title="Original outline",
+        marker="metadata-embedding-outage",
+        embedding=embedding,
+    )
+    page = (await source_wiki_pages(client, headers))[0]
+    page_path = settings.wiki_dir / page["path"]
+
+    fake_upstream.embedding_status = 502
+    updated = await client.patch(
+        f"/api/sources/{created['id']}",
+        json={"title": "Renamed outline", "kind": "notes"},
+        headers=headers,
+    )
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["title"] == "Renamed outline"
+    assert updated.json()["kind"] == "notes"
+
+    frontmatter, markdown = read_page(page_path)
+    assert frontmatter["title"] == "Renamed outline"
+    assert frontmatter["source_kind"] == "notes"
+    assert "# Renamed outline" in markdown
+    audits = await metadata_audits(client, headers)
+    assert len(audits) == 1
+    assert audits[0]["details"]["after"]["title"] == "Renamed outline"
     async with database.session() as session:
         jobs = list(
             await session.scalars(
@@ -718,10 +801,3 @@ async def test_metadata_sync_is_tolerant_of_wiki_and_embedding_failures(
         )
     assert jobs
     assert jobs[0].payload == {"model": settings.embedding_model, "mode": "missing"}
-    audits = await metadata_audits(client, headers)
-    assert len(audits) == 2
-    # Wiki failure leaves the last committed page unchanged for now; a later
-    # reindex or source edit can converge it.
-    frontmatter, _ = read_page(settings.wiki_dir / page["path"])
-    assert frontmatter["status"] == "approved"
-    assert frontmatter["sensitivity"] == "course"

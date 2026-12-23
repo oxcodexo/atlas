@@ -614,7 +614,7 @@ links, and logout.
 - `GET /api/sources` — latest source version per document, including the derived `format`; `view=trash` lists trashed documents instead of active ones.
 - `POST /api/sources` — multipart upload with `file`, `title`, `course`, `kind`, and `sensitivity`.
 - `GET /api/sources/{id}` — source metadata, job state, and pages.
-- `PATCH /api/sources/{id}` — update active source `title`, `kind`, and `sensitivity` across all versions without changing stored bytes, hash, format, or version; title/kind refresh the generated wiki source page in place. Sensitivity changes require `sensitivity_acknowledged: true`, tighten to withdraw the page and remove embeddings, or loosen to republish and reindex; every successful change writes a `source.metadata_update` audit row with before/after values (CSRF required).
+- `PATCH /api/sources/{id}` — update active source `title`, `kind`, and `sensitivity` across all versions without changing stored bytes, hash, format, or version; title/kind refresh the generated wiki source page in place. Sensitivity changes require `sensitivity_acknowledged: true`, tighten to withdraw the page and remove embeddings, or loosen to republish and queue embedding indexing; every successful change writes a `source.metadata_update` audit row with before/after values. Wiki sync failures return `503 source.metadata_sync_failed` and roll back the edit; embedding refresh failures are logged and queued (CSRF required).
 - `GET /api/sources/{id}/pages` and `GET /api/sources/{id}/pages/{n}` — page text, Markdown, blocks, and bounding boxes.
 - `POST /api/sources/{id}/versions` — upload a replacement file as a new version.
 - `POST /api/sources/{id}/reingest` — queue a fresh ingestion job from the stored file.
