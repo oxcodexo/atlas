@@ -106,6 +106,23 @@ const lifecycleSource = {
   status: "ready",
 };
 
+const purgeCandidate = {
+  ...baseSource,
+  id: "purge-source",
+  document_id: "purge-document",
+  course: "turing",
+  kind: "exam",
+  sensitivity: "course",
+  title: "Purge candidate",
+  filename: "purge.pdf",
+  format: "pdf",
+  sha256: "1".repeat(64),
+  version: 3,
+  page_count: 4,
+  status: "ready",
+  trashed_at: "2026-12-21T09:00:00Z",
+};
+
 async function signIn(page: Page) {
   await page.goto("/login");
   await page.getByLabel("Username").fill("student");
@@ -421,6 +438,175 @@ test("a source moves to Trash from its card or viewer, appears in Trash, and res
   await expect(page.getByTestId("viewer-trash")).toBeVisible();
   await expect(page.getByTestId("viewer-reingest")).toBeVisible();
   await expect(page.getByTestId("viewer-version-file")).toBeVisible();
+});
+
+test("permanent deletion shows consequences, blocks on citations, prevents double submit, and retries", async ({
+  page,
+}) => {
+  await signIn(page);
+  await useEnglish(page);
+
+  let purgeCalls = 0;
+  let purged = false;
+  let markBlockedStarted!: () => void;
+  const blockedStarted = new Promise<void>((resolve) => {
+    markBlockedStarted = resolve;
+  });
+  let releaseBlocked!: () => void;
+  const blockedGate = new Promise<void>((resolve) => {
+    releaseBlocked = resolve;
+  });
+
+  await page.route(/\/api\/sources(\?.*)?$/, async (route) => {
+    if (route.request().method() !== "GET") {
+      await route.continue();
+      return;
+    }
+    const url = new URL(route.request().url());
+    const view = url.searchParams.get("view");
+    await route.fulfill({
+      json: {
+        items:
+          view === "trash" && !purged
+            ? [purgeCandidate]
+            : [],
+      },
+    });
+  });
+  await page.route(/\/api\/sources\/purge-source\/purge$/, async (route) => {
+    if (route.request().method() !== "POST") {
+      await route.continue();
+      return;
+    }
+    purgeCalls += 1;
+    if (purgeCalls === 1) {
+      markBlockedStarted();
+      await blockedGate;
+      await route.fulfill({
+        status: 409,
+        json: {
+          error: {
+            code: "source.purge_blocked",
+            message: "This source is cited by other wiki pages.",
+            details: {
+              source_id: purgeCandidate.id,
+              document_id: purgeCandidate.document_id,
+              citing_pages: [
+                {
+                  id: "ada.note.dependency",
+                  title: "Dependency notes",
+                  path: "ada/notes/dependency.md",
+                  course: "ada",
+                  type: "note",
+                  status: "approved",
+                },
+                {
+                  id: "euler.concept.loops",
+                  title: "Boucles",
+                  path: "euler/concepts/loops.md",
+                  course: "euler",
+                  type: "concept",
+                  status: "approved",
+                },
+              ],
+            },
+          },
+        },
+      });
+      return;
+    }
+    purged = true;
+    await route.fulfill({
+      json: {
+        source_id: purgeCandidate.id,
+        document_id: purgeCandidate.document_id,
+        versions_removed: 3,
+        pages_removed: 4,
+        chunks_removed: 8,
+        embeddings_removed: 8,
+        wiki_page: {
+          id: "turing.source.purge-candidate",
+          path: "turing/sources/purge-candidate.md",
+          commit: "a".repeat(40),
+          status: "deleted",
+        },
+        batch_items_updated: [],
+        stored_files: [
+          {
+            sha256: purgeCandidate.sha256,
+            path: `files/${purgeCandidate.sha256}.pdf`,
+            shared: false,
+            deleted: true,
+          },
+        ],
+        audit_id: 42,
+      },
+    });
+  });
+
+  await page.goto("/sources?tab=trash");
+  await expect(page.getByTestId("source-purge-source")).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: /empty trash/i }),
+  ).toHaveCount(0);
+
+  await page.getByTestId("source-purge-purge-source").click();
+  const dialog = page.getByTestId("purge-dialog");
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText("Delete “Purge candidate” permanently?");
+  const consequences = page.getByTestId("purge-dialog-consequences");
+  await expect(consequences).toContainText(
+    "Permanently removes all 3 versions of “Purge candidate”",
+  );
+  await expect(consequences).toContainText("purge.pdf");
+  await expect(consequences).toContainText("all 4 extracted pages");
+  await expect(consequences).toContainText("chunks and embeddings");
+  await expect(consequences).toContainText(
+    "generated wiki source page and records the deletion in Git",
+  );
+  await expect(dialog).toContainText(
+    "Permanent deletion applies only to this document",
+  );
+
+  const confirm = page.getByTestId("purge-dialog-confirm");
+  await confirm.click();
+  await blockedStarted;
+  await expect(confirm).toBeDisabled();
+  await expect(confirm).toHaveAttribute("aria-busy", "true");
+  await expect(confirm).toHaveText("Deleting…");
+  expect(purgeCalls).toBe(1);
+
+  // Dispatching another click while the request is in flight must not start a
+  // second purge request.
+  await confirm.evaluate((element: HTMLButtonElement) => {
+    element.dispatchEvent(
+      new MouseEvent("click", { bubbles: true, cancelable: true }),
+    );
+  });
+  await page.waitForTimeout(150);
+  expect(purgeCalls).toBe(1);
+
+  releaseBlocked();
+  const conflict = page.getByTestId("purge-dialog-conflict");
+  await expect(conflict).toBeVisible();
+  await expect(conflict).toContainText("Permanent deletion blocked");
+  await expect(
+    page.getByTestId("purge-conflict-ada.note.dependency"),
+  ).toContainText("Dependency notes");
+  await expect(
+    page.getByTestId("purge-conflict-ada.note.dependency"),
+  ).toContainText("ada.note.dependency · ada/notes/dependency.md");
+  await expect(
+    page.getByTestId("purge-conflict-euler.concept.loops"),
+  ).toContainText("Boucles");
+  await expect(page.getByTestId("purge-dialog-error")).toHaveCount(0);
+  await expect(confirm).toBeEnabled();
+  await expect(confirm).toHaveText("Retry permanent deletion");
+
+  await confirm.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByTestId("sources-trash-empty")).toBeVisible();
+  expect(purgeCalls).toBe(2);
 });
 
 test("Add sources dialog stages drag-and-dropped mixed files and fills mobile screens", async ({

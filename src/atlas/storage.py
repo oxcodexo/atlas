@@ -119,3 +119,15 @@ class SourceStorage:
         if not candidate.is_file():
             raise SourceFileMissing("The source file is missing from disk.")
         return candidate
+
+    def delete_blob(self, relative_path: str) -> bool:
+        """Remove one stored blob, refusing paths outside the files directory."""
+
+        files = self.files_dir.resolve()
+        candidate = (self.root / relative_path).resolve()
+        if candidate == files or not candidate.is_relative_to(files):
+            raise SourceFileMissing("The source file path is invalid.")
+        if not candidate.is_file():
+            return False
+        candidate.unlink()
+        return True

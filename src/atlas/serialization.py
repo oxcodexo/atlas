@@ -141,11 +141,12 @@ def _batch_item_status(item: SourceBatchItem, source: Source | None) -> str:
         if source.trashed_at is not None:
             return "trashed"
         return source.status
-    if item.duplicate_source_id is not None:
-        if item.duplicate_decision is None:
-            return "duplicate"
-        if item.duplicate_decision == "skip":
-            return "skipped"
+    # A skipped duplicate keeps its terminal state even when the existing
+    # source was purged and the nullable link was cleared.
+    if item.duplicate_decision == "skip":
+        return "skipped"
+    if item.duplicate_source_id is not None and item.duplicate_decision is None:
+        return "duplicate"
     return "failed"
 
 

@@ -72,13 +72,26 @@ it from active Source listings, source search and retrieval, Wiki
 browse/search/embeddings, and MCP source and assessment reads. Its generated
 wiki source page is `withdrawn` while its Markdown and Git history stay intact.
 Source detail and page endpoints still resolve so existing citations open a
-read-only **In Trash** viewer. There is no permanent delete in the current
-lifecycle.
+read-only **In Trash** viewer. There is no Empty Trash; each document must be
+deleted individually.
 
 **Restore** — The action that clears a document's shared Trash state, returns each
 version to its prior lifecycle state, requeues incomplete or failed ingestion,
 republishes the generated wiki source page with the same identity, and restores
 active visibility and indexes. Trash and Restore are audited.
+
+**Delete permanently** — The per-item purge action available only on trashed
+documents. A consequences dialog names the source, all versions, stored file,
+extracted pages, embeddings, and generated wiki source page before confirmation.
+Purging removes every version, extracted page, chunk, embedding, nullable batch
+reference, and the generated wiki source page's Markdown, index rows, and Git
+deletion commit; it cancels outstanding jobs and deletes content-addressed stored
+blobs only when no remaining source version or pending batch item references the
+same content. Purge is blocked with a structured list of citing wiki pages when
+another wiki page's evidence references any document version (the document's own
+generated page is excluded), and retry succeeds after those citations are
+removed. Historical quiz attempts and review citations remain stored and resolve
+unavailable. Purge is audited and available per item only.
 
 **Source batch** — One durable multi-file import request grouping per-file
 **batch items** under a default course and sensitivity. It survives reloads and

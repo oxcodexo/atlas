@@ -1,6 +1,6 @@
 # ADR-0015: Chat-first study loop; study app as library and operations
 
-- Status: Accepted; amended 2026-12-19 by ADR-0016 (built-in dashboard widget sandbox origin; MCP Apps and custom plugin UI remain rejected); amended 2026-12-21 by the library management redesign (Archive is replaced by the reversible Trash/Restore lifecycle)
+- Status: Accepted; amended 2026-12-19 by ADR-0016 (built-in dashboard widget sandbox origin; MCP Apps and custom plugin UI remain rejected); amended 2026-12-21 by the library management redesign (Archive is replaced by the reversible Trash/Restore lifecycle); amended 2026-12-23 for per-item permanent source deletion with a citation guard
 - Date: 2026-12-15
 - Amends: ADR-0008 (two-surface UI), ADR-0012 (scoped MCP bundles and write guard), ADR-0013 (assessment read scope guard)
 
@@ -52,8 +52,8 @@ chat in React, or depend on custom Control UI plugin UI in v1.
   **Wiki pages** and **Source passages**. Keep URL state, server `<mark>`
   snippets, and citation links into the source viewer.
 - Wiki pages, editing, manual "Draft concepts", approve/deprecate/revert,
-  source viewer, replace/trash and restore, citation anchors, Settings, audit,
-  and backups stay.
+  source viewer, replace/trash, restore, and permanent deletion, citation
+  anchors, Settings, audit, and backups stay.
 
 ### Sources and batch import
 
@@ -75,6 +75,15 @@ chat in React, or depend on custom Control UI plugin UI in v1.
   recovers each version's prior lifecycle state, requeues incomplete ingestion,
   and republishes the wiki page with the same identity. Trash and Restore are
   audited.
+- **Permanent source deletion** is offered per trashed document (no Empty Trash)
+  after a consequences dialog. It purges all versions, source pages, chunks,
+  embeddings, nullable batch links, its generated wiki page with a Git deletion
+  commit, and content-addressed blobs only when no remaining source version or
+  pending batch item references the same content. Deletion is blocked with a
+  structured list of citing wiki pages when any other page's evidence references
+  a version; the document's own generated page is excluded. Historical quiz
+  attempts and review citations remain stored and render unavailable citations.
+  Permanent deletion is audited.
 - After a batch completes, show **"Ask ATLAS about these sources"** with a
   `?draft=` deep link to the ATLAS session. Do not push an unsolicited chat
   message.

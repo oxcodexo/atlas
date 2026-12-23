@@ -718,6 +718,34 @@ class WikiRepository:
             ) from exc
         return self._git("rev-parse", "HEAD").stdout.strip()
 
+    def is_clean(self) -> bool:
+        if not (self.root / ".git").is_dir():
+            return True
+        return not self._git("status", "--porcelain").stdout.strip()
+
+    def deletion_commit(self, page: WikiPageRecord) -> str | None:
+        """Return the commit that already recorded the page deletion, if any."""
+
+        if not (self.root / ".git").is_dir():
+            return None
+        result = self._git(
+            "log",
+            "-n",
+            "1",
+            "--format=%H",
+            "--fixed-strings",
+            "--all-match",
+            "--grep",
+            f"Wiki-Page: {page.id}",
+            "--grep",
+            "Wiki-Action: delete",
+            check=False,
+        )
+        if result.returncode != 0:
+            return None
+        commit = result.stdout.strip()
+        return commit or None
+
     def history(self, page: WikiPageRecord) -> list[dict[str, Any]]:
         if not (self.root / ".git").is_dir():
             return []
@@ -1524,6 +1552,85 @@ class WikiService:
                 return existing, None
             withdrawn = await self._withdraw_page(session, existing, actor=actor)
             return withdrawn, None
+
+    async def delete_source_page(
+        self,
+        session: AsyncSession,
+        source: Source,
+        *,
+        actor: str = "atlas",
+    ) -> tuple[WikiPageRecord | None, str | None]:
+        """Permanently delete the generated wiki page for a purged source document.
+
+        The Markdown file, its generated index rows, and its rebuildable database
+        mirror are removed together and recorded as one Git deletion commit.
+        """
+
+        async with self._lock:
+            all_pages, _ = self.repository.read_all()
+            document_id = str(source.document_id)
+            existing = next(
+                (
+                    candidate
+                    for candidate in all_pages
+                    if candidate.type == "source"
+                    and candidate.frontmatter.get("source_document_id") == document_id
+                ),
+                None,
+            )
+            if existing is None:
+                # A previous attempt may have removed the Markdown but failed
+                # before the index/Git commit or the rebuildable database
+                # mirror converged. Use that stale row to finish the deletion.
+                stale = await session.scalar(
+                    select(WikiPageRow).where(
+                        WikiPageRow.type == "source",
+                        WikiPageRow.frontmatter["source_document_id"].astext == document_id,
+                    )
+                )
+                if stale is None:
+                    return None, None
+                existing = WikiPageRecord(
+                    id=stale.id,
+                    course=stale.course,
+                    type=stale.type,
+                    title=stale.title,
+                    origin=stale.origin,
+                    ai_generated=stale.ai_generated,
+                    status=stale.status,
+                    path=stale.path,
+                    body=stale.body,
+                    frontmatter=dict(stale.frontmatter or {}),
+                )
+                already_committed = self.repository.deletion_commit(existing)
+                if already_committed is not None and self.repository.is_clean():
+                    # The Git deletion and indexes already converged; only the
+                    # rebuildable database mirror still needs to catch up.
+                    await self._sync(session)
+                    return existing, already_committed
+            else:
+                self.repository.delete_page(existing)
+
+            remaining, _ = self.repository.read_all()
+            self.repository.generate_support_files(
+                remaining,
+                pending={
+                    "actor": actor,
+                    "action": "delete",
+                    "page_id": existing.id,
+                    "status": "deleted",
+                },
+            )
+            commit = self.repository.commit(
+                actor=actor,
+                action="delete",
+                page_id=existing.id,
+                status="deleted",
+            )
+            if commit is None:
+                commit = self.repository.deletion_commit(existing)
+            await self._sync(session)
+            return existing, commit
 
     async def withdraw_trashed_source_pages(
         self,

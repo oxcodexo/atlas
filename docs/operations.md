@@ -377,6 +377,22 @@ media type, version, and per-page extraction state.
   state, requeues incomplete or failed ingestion, republishes the generated wiki
   source page, and restores active visibility and indexes. Trash and Restore
   write audit rows visible through System.
+- Permanently deleting a trashed document is per item only; there is no Empty
+  Trash. The purge removes all versions, source pages, chunks, embeddings, and
+  nullable batch links (`source_id` and `duplicate_source_id`), cancels
+  outstanding ingestion jobs, and deletes the generated wiki source page's
+  Markdown, index rows, database mirror, and Git deletion commit. Stored blobs
+  are content-addressed, so a blob is deleted only when no remaining source
+  version or pending batch item references the same content; skipped batch
+  duplicates do not retain it, and a batch item whose source is purged becomes
+  `failed` with `source.purged` (or keeps its terminal skipped state). If any
+  other wiki page cites a version of the document as evidence, the purge returns
+  `409 source.purge_blocked` with the citing page titles/identifiers and changes
+  nothing; the generated source page itself is excluded from that check, and
+  retrying after removing citations succeeds. Historical quiz attempts and
+  review citations remain stored and resolve with unavailable evidence instead
+  of breaking. Purge failures leave the trashed document intact for retry, and
+  successful purges write `source.purge` audit rows visible through System.
 - Personal and restricted sources are converted locally only. LlamaParse is
   called only for failed pages of `course` sources, and only when
   `LLAMA_CLOUD_API_KEY` is set in `.env` and the runtime fallback flag is
@@ -414,8 +430,8 @@ Each source has two independent presentation labels:
   mapping is applied during serialization, so there is no stored format column
   and no migration. The Sources page shows both labels as badges and filters by
   either; the filters compose with the Active and Trash tabs. The Trash tab lists
-  trashed documents with metadata, version information, and Restore. Source search
-  reuses the same mapping.
+  trashed documents with metadata, version information, Restore, and Delete
+  permanently. Source search reuses the same mapping.
 
 Changing the media type therefore changes the displayed format, while changing
 the document type changes only the pedagogical badge. Neither affects the stored

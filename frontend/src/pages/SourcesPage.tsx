@@ -19,6 +19,7 @@ import {
   type Source,
   type SourceCourse,
 } from "../api";
+import { PurgeSourceDialog } from "../components/PurgeSourceDialog";
 import { SourceBatchDialog } from "../components/SourceBatchDialog";
 import { TechnicalDetails } from "../components/TechnicalDetails";
 import { Badge } from "../components/ui/badge";
@@ -126,6 +127,7 @@ export function SourcesPage() {
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [batchOpen, setBatchOpen] = useState(false);
+  const [purgeTarget, setPurgeTarget] = useState<Source | null>(null);
   const [collapsedTutors, setCollapsedTutors] =
     useState<SourceCourse[]>(readCollapsedTutors);
 
@@ -342,6 +344,19 @@ export function SourcesPage() {
         onOpenChange={setBatchOpen}
         onSourcesChanged={load}
       />
+
+      {purgeTarget ? (
+        <PurgeSourceDialog
+          source={purgeTarget}
+          open
+          onOpenChange={(open) => {
+            if (!open) {
+              setPurgeTarget(null);
+            }
+          }}
+          onPurged={load}
+        />
+      ) : null}
 
       <div
         role="tablist"
@@ -609,6 +624,7 @@ export function SourcesPage() {
                 source={source}
                 busy={busyId === source.id}
                 onRestore={() => void handleRestore(source)}
+                onPurge={() => setPurgeTarget(source)}
               />
             ))}
           </div>
@@ -760,10 +776,12 @@ function TrashCard({
   source,
   busy,
   onRestore,
+  onPurge,
 }: {
   source: Source;
   busy: boolean;
   onRestore: () => void;
+  onPurge: () => void;
 }) {
   const { t, i18n } = useTranslation();
 
@@ -850,6 +868,18 @@ function TrashCard({
           >
             <RotateCcw aria-hidden="true" />
             {t("sources.restore")}
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="text-destructive hover:text-destructive"
+            data-testid={`source-purge-${source.id}`}
+            onClick={onPurge}
+            disabled={busy}
+          >
+            <Trash2 aria-hidden="true" />
+            {t("sources.deletePermanently")}
           </Button>
         </div>
       </div>

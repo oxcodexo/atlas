@@ -338,7 +338,8 @@ and filtering. Format is never an upload field and is not stored in the
 database. The Sources page shows
 both as separate badges and lets you filter by either; those filters combine
 with the **Active** and **Trash** tabs. Trash lists trashed documents as one
-entry per document with its metadata, version information, and **Restore**.
+entry per document with its metadata, version information, **Restore**, and
+**Delete permanently**.
 
 The file is hashed with SHA-256 and stored immutably in the shared `sources`
 volume. Single-file uploads reject the same bytes as a duplicate; batch imports
@@ -359,6 +360,20 @@ returns each version to its prior lifecycle state, requeues incomplete
 ingestion, republishes the wiki page with the same identity, and restores active
 visibility and indexes. Trash and Restore are audited and visible through
 System.
+
+**Delete permanently** is offered per trashed document (there is no Empty Trash).
+A consequences dialog names the source, versions, stored file, extracted pages,
+embeddings, and generated wiki page before confirming. The purge removes every
+version, extracted page, chunk, embedding, nullable batch reference, and the
+generated wiki page's Markdown, index rows, and Git deletion commit, while
+cancelling outstanding jobs. Content-addressed stored blobs are deleted only
+when no remaining source version or pending batch item references the same
+content. If any other wiki page cites a version of the document as evidence,
+purge is refused with `source.purge_blocked` and a structured list of citing
+page titles and identifiers; the document's own generated page is excluded, and
+retrying succeeds after those citations are removed. Historical quiz attempts
+and review citations stay stored and render unavailable citations without
+errors. Permanent deletion is audited and visible in System.
 
 Open **Settings → Ingestion** to change formula enrichment, the LlamaParse
 fallback flag, and the quality threshold without editing `.env` or restarting
@@ -590,6 +605,7 @@ and citation deep links, and logout.
 - `POST /api/sources/{id}/reingest` — queue a fresh ingestion job from the stored file.
 - `POST /api/sources/{id}/trash` — move the document and all versions to Trash, cancelling queued or running ingestion and withdrawing its generated wiki source page (CSRF required).
 - `POST /api/sources/{id}/restore` — restore the document, return versions to their prior states, requeue incomplete ingestion, and republish the wiki source page (CSRF required).
+- `POST /api/sources/{id}/purge` — permanently delete a trashed document and all versions, pages, chunks, embeddings, batch links, and its generated wiki source page, deleting shared content-addressed blobs only when unreferenced. Returns `409 source.not_trashed` if not in Trash, `409 source.purge_blocked` with `citing_pages` when other wiki pages cite the document, or `500 source.purge_failed` if wiki deletion fails; writes a `source.purge` audit row (CSRF required).
 - `GET /api/sources/batches` and `GET /api/sources/batches/{id}` — recent durable batch imports and per-file states, progress, errors, and duplicate metadata.
 - `POST /api/sources/batches` — multipart batch upload with files, defaults, and per-file `items` metadata.
 - `POST /api/sources/batches/{id}/items/{item_id}/retry` — retry a failed batch file from its stored upload.

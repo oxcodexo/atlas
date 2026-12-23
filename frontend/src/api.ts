@@ -394,6 +394,42 @@ export interface SourceList {
   items: Source[];
 }
 
+export interface PurgeCitingPage {
+  id: string;
+  title: string;
+  path: string;
+  course: SourceCourse;
+  type: string;
+  status: string;
+}
+
+export interface PurgedSourceFile {
+  sha256: string;
+  path: string;
+  shared: boolean;
+  deleted: boolean | null;
+  reason?: string;
+  error?: string;
+}
+
+export interface PurgeSourceResult {
+  source_id: string;
+  document_id: string;
+  versions_removed: number;
+  pages_removed: number;
+  chunks_removed: number;
+  embeddings_removed: number;
+  wiki_page: {
+    id: string;
+    path: string;
+    commit: string | null;
+    status: string;
+  } | null;
+  batch_items_updated: string[];
+  stored_files: PurgedSourceFile[];
+  audit_id: number;
+}
+
 export interface UploadSourceInput {
   file: File;
   title: string;
@@ -579,6 +615,12 @@ export async function trashSource(sourceId: string): Promise<Source> {
 
 export async function restoreSource(sourceId: string): Promise<Source> {
   return request<Source>(`/api/sources/${sourceId}/restore`, {
+    method: "POST",
+  });
+}
+
+export async function purgeSource(sourceId: string): Promise<PurgeSourceResult> {
+  return request<PurgeSourceResult>(`/api/sources/${sourceId}/purge`, {
     method: "POST",
   });
 }
