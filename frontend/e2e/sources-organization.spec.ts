@@ -530,7 +530,6 @@ test("permanent deletion shows consequences, blocks on citations, prevents doubl
           commit: "a".repeat(40),
           status: "deleted",
         },
-        batch_items_updated: [],
         stored_files: [
           {
             sha256: purgeCandidate.sha256,
@@ -558,8 +557,12 @@ test("permanent deletion shows consequences, blocks on citations, prevents doubl
   await expect(consequences).toContainText(
     "Permanently removes all 3 versions of “Purge candidate”",
   );
-  await expect(consequences).toContainText("purge.pdf");
-  await expect(consequences).toContainText("all 4 extracted pages");
+  await expect(consequences).toContainText(
+    "stored file for every version, including “purge.pdf”",
+  );
+  await expect(consequences).toContainText(
+    "extracted pages for every version, including 4 pages from the latest version",
+  );
   await expect(consequences).toContainText("chunks and embeddings");
   await expect(consequences).toContainText(
     "generated wiki source page and records the deletion in Git",

@@ -425,7 +425,6 @@ export interface PurgeSourceResult {
     commit: string | null;
     status: string;
   } | null;
-  batch_items_updated: string[];
   stored_files: PurgedSourceFile[];
   audit_id: number;
 }

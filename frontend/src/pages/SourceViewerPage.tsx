@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { Link, useParams, useSearchParams } from "react-router-dom";
 import {
   ArrowLeft,
   Copy,
@@ -22,7 +22,6 @@ import {
   type SourceBlock,
   type SourcePage,
 } from "../api";
-import { PurgeSourceDialog } from "../components/PurgeSourceDialog";
 import { TechnicalDetails } from "../components/TechnicalDetails";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
@@ -115,7 +114,6 @@ function jobBadgeVariant(status: string) {
 
 export function SourceViewerPage() {
   const { t, i18n } = useTranslation();
-  const navigate = useNavigate();
   const { sourceId = "" } = useParams();
   const [searchParams, setSearchParams] = useSearchParams();
   const [source, setSource] = useState<Source | null>(null);
@@ -125,7 +123,6 @@ export function SourceViewerPage() {
   const [versionFile, setVersionFile] = useState<File | null>(null);
   const [versionError, setVersionError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
-  const [purgeOpen, setPurgeOpen] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -380,31 +377,17 @@ export function SourceViewerPage() {
             {copied ? t("viewer.copied") : t("viewer.copyCitation")}
           </Button>
           {trashed ? (
-            <>
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                data-testid="viewer-restore"
-                onClick={() => void handleRestore()}
-                disabled={busy}
-              >
-                <RotateCcw aria-hidden="true" />
-                {t("sources.restore")}
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className="text-destructive hover:text-destructive"
-                data-testid="viewer-purge"
-                onClick={() => setPurgeOpen(true)}
-                disabled={busy}
-              >
-                <Trash2 aria-hidden="true" />
-                {t("sources.deletePermanently")}
-              </Button>
-            </>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              data-testid="viewer-restore"
+              onClick={() => void handleRestore()}
+              disabled={busy}
+            >
+              <RotateCcw aria-hidden="true" />
+              {t("sources.restore")}
+            </Button>
           ) : (
             <>
               <Button
@@ -436,17 +419,6 @@ export function SourceViewerPage() {
       </header>
 
       {error ? <ErrorState message={error} testId="viewer-action-error" /> : null}
-
-      {trashed ? (
-        <PurgeSourceDialog
-          source={source}
-          open={purgeOpen}
-          onOpenChange={setPurgeOpen}
-          onPurged={async () => {
-            navigate("/sources?tab=trash");
-          }}
-        />
-      ) : null}
 
       {trashed ? (
         <Card

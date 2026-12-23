@@ -12,10 +12,9 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile
 from pydantic import BaseModel
-from sqlalchemy import and_, delete, func, not_, or_, select, update
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
-from sqlalchemy.orm.attributes import flag_modified
 
 from atlas.api.common import actor_name
 from atlas.api.deps import get_current_session, get_db, require_session_csrf
@@ -28,13 +27,10 @@ from atlas.models import (
     Chunk,
     ChunkEmbedding,
     Job,
-    QuizAttempt,
-    ReviewItem,
     Source,
     SourceBatch,
     SourceBatchItem,
     SourcePage,
-    WikiEvidence,
     WikiPage,
     WikiPageEmbedding,
     utcnow,
@@ -52,7 +48,7 @@ from atlas.storage import (
     media_type_for,
     safe_filename,
 )
-from atlas.wiki import WikiService
+from atlas.wiki import WikiPageRecord, WikiService
 
 logger = logging.getLogger("atlas.api.sources")
 
@@ -1327,7 +1323,7 @@ def _source_not_trashed_error(source: Source) -> ApiError:
     )
 
 
-def _purge_blocked_error(source: Source, pages: list[WikiPage]) -> ApiError:
+def _purge_blocked_error(source: Source, pages: list[WikiPageRecord]) -> ApiError:
     return ApiError(
         "source.purge_blocked",
         (
@@ -1351,30 +1347,6 @@ def _purge_blocked_error(source: Source, pages: list[WikiPage]) -> ApiError:
             ],
         },
     )
-
-
-async def _citing_wiki_pages(
-    session: AsyncSession,
-    document_id: uuid.UUID,
-    version_ids: list[uuid.UUID],
-) -> list[WikiPage]:
-    if not version_ids:
-        return []
-    generated_page = and_(
-        WikiPage.type == "source",
-        WikiPage.frontmatter["source_document_id"].astext == str(document_id),
-    )
-    rows = await session.scalars(
-        select(WikiPage)
-        .join(WikiEvidence, WikiEvidence.page_id == WikiPage.id)
-        .where(
-            WikiEvidence.source_ref.in_([str(source_id) for source_id in version_ids]),
-            not_(generated_page),
-        )
-        .distinct()
-        .order_by(WikiPage.course, WikiPage.title, WikiPage.id)
-    )
-    return list(rows)
 
 
 @dataclass(frozen=True)
@@ -1440,107 +1412,63 @@ async def _shared_blob_paths(
     return shared
 
 
-async def _mark_purged_batch_items(
+async def _derived_counts(
     session: AsyncSession,
     version_ids: list[uuid.UUID],
-    now: datetime,
-) -> list[str]:
-    items = list(
-        await session.scalars(
-            select(SourceBatchItem).where(
-                or_(
-                    SourceBatchItem.source_id.in_(version_ids),
-                    SourceBatchItem.duplicate_source_id.in_(version_ids),
-                )
-            )
+) -> tuple[int, int, int]:
+    page_count = int(
+        await session.scalar(
+            select(func.count())
+            .select_from(SourcePage)
+            .where(SourcePage.source_id.in_(version_ids))
         )
+        or 0
     )
-    marked: list[str] = []
-    for item in items:
-        # Skipped duplicates already have a terminal state; keep it visible.
-        if item.duplicate_decision == "skip":
-            continue
-        if item.error_code is not None:
-            continue
-        item.error_code = "source.purged"
-        item.error_message = "The linked source was permanently deleted."
-        item.error_details = {
-            **(item.error_details or {}),
-            "source_id": str(item.source_id) if item.source_id is not None else None,
-            "duplicate_source_id": (
-                str(item.duplicate_source_id) if item.duplicate_source_id is not None else None
-            ),
-        }
-        item.updated_at = now
-        marked.append(str(item.id))
-    return marked
-
-
-def _mark_citation_unavailable(citation: dict[str, Any], purged_ids: set[str]) -> bool:
-    if str(citation.get("source_id") or "") not in purged_ids:
-        return False
-    changed = False
-    for key, value in (
-        ("resolved", False),
-        ("citation_anchor", None),
-        ("citation_url", None),
-        ("source", None),
-        ("source_page_id", None),
-    ):
-        if citation.get(key) != value:
-            citation[key] = value
-            changed = True
-    issues = citation.get("issues")
-    if not isinstance(issues, list):
-        issues = []
-        citation["issues"] = issues
-        changed = True
-    if not any(
-        isinstance(issue, dict) and issue.get("code") == "evidence.source_not_found"
-        for issue in issues
-    ):
-        issues.append(
-            {
-                "code": "evidence.source_not_found",
-                "message": "The cited source was permanently deleted.",
-                "details": {"source_id": str(citation.get("source_id"))},
-            }
+    chunk_count = int(
+        await session.scalar(
+            select(func.count()).select_from(Chunk).where(Chunk.source_id.in_(version_ids))
         )
-        changed = True
-    return changed
+        or 0
+    )
+    embedding_count = int(
+        await session.scalar(
+            select(func.count())
+            .select_from(ChunkEmbedding)
+            .join(Chunk, Chunk.id == ChunkEmbedding.chunk_id)
+            .where(Chunk.source_id.in_(version_ids))
+        )
+        or 0
+    )
+    return page_count, chunk_count, embedding_count
 
 
-def _mark_citation_tree(value: Any, purged_ids: set[str]) -> bool:
-    changed = False
-    if isinstance(value, list):
-        for item in value:
-            changed = _mark_citation_tree(item, purged_ids) or changed
-    elif isinstance(value, dict):
-        if "source_id" in value and "resolved" in value:
-            changed = _mark_citation_unavailable(value, purged_ids) or changed
-        for item in value.values():
-            changed = _mark_citation_tree(item, purged_ids) or changed
-    return changed
-
-
-async def _mark_purged_citations(
-    session: AsyncSession,
-    purged_ids: set[str],
-) -> None:
-    """Keep historical citations, but mark references to purged sources unavailable."""
-
-    if not purged_ids:
-        return
-    for attempt in await session.scalars(select(QuizAttempt)):
-        answers = attempt.answers
-        if _mark_citation_tree(answers, purged_ids):
-            attempt.answers = answers
-            flag_modified(attempt, "answers")
-    for item in await session.scalars(select(ReviewItem)):
-        proposal = item.proposed_content
-        if _mark_citation_tree(proposal, purged_ids):
-            item.proposed_content = proposal
-            flag_modified(item, "proposed_content")
+def _delete_stored_files(
+    storage: SourceStorage,
+    entries: list[dict[str, Any]],
+    *,
+    source_id: str,
+) -> list[dict[str, Any]]:
+    stored_files: list[dict[str, Any]] = []
+    for entry in entries:
+        stored = dict(entry)
+        if stored["shared"]:
+            stored["deleted"] = False
+            stored["reason"] = "shared"
+        else:
+            try:
+                stored["deleted"] = storage.delete_blob(stored["path"])
+                if not stored["deleted"]:
+                    stored["reason"] = "missing"
+            except Exception as exc:
+                logger.exception(
+                    "deleting source blob failed",
+                    extra={"source_id": source_id, "path": stored["path"]},
+                )
+                stored["deleted"] = False
+                stored["reason"] = "failed"
+                stored["error"] = type(exc).__name__
+        stored_files.append(stored)
+    return stored_files
 
 
 @router.post("/{source_id}/purge")
@@ -1560,36 +1488,18 @@ async def purge_source(
     document_id = source.document_id
     versions = await _load_document_versions(db, document_id)
     version_ids = [version.id for version in versions]
-    citing_pages = await _citing_wiki_pages(db, document_id, version_ids)
+    wiki = request.app.state.wiki
+    citing_pages = await wiki.citing_source_pages(
+        document_id=document_id,
+        source_ids=version_ids,
+    )
     if citing_pages:
         raise _purge_blocked_error(source, citing_pages)
 
     now = utcnow()
     blobs = _document_blobs(versions)
     shared_paths = await _shared_blob_paths(db, blobs, version_ids)
-    page_count = int(
-        await db.scalar(
-            select(func.count())
-            .select_from(SourcePage)
-            .where(SourcePage.source_id.in_(version_ids))
-        )
-        or 0
-    )
-    chunk_count = int(
-        await db.scalar(
-            select(func.count()).select_from(Chunk).where(Chunk.source_id.in_(version_ids))
-        )
-        or 0
-    )
-    embedding_count = int(
-        await db.scalar(
-            select(func.count())
-            .select_from(ChunkEmbedding)
-            .join(Chunk, Chunk.id == ChunkEmbedding.chunk_id)
-            .where(Chunk.source_id.in_(version_ids))
-        )
-        or 0
-    )
+    page_count, chunk_count, embedding_count = await _derived_counts(db, version_ids)
     details: dict[str, Any] = {
         **_source_audit_details(source, versions),
         "versions_removed": len(versions),
@@ -1607,12 +1517,12 @@ async def purge_source(
         ],
     }
 
-    # Delete the generated page first: its Git commit and index rebuild commit
-    # the session, so it must run before the source rows are removed.
+    # Delete the generated page first: its Markdown, indexes, and Git commit
+    # are durable before the database purge transaction runs.
     wiki_page = None
     wiki_commit = None
     try:
-        wiki_page, wiki_commit = await request.app.state.wiki.delete_source_page(
+        wiki_page, wiki_commit = await wiki.delete_source_page(
             db,
             source,
             actor=actor,
@@ -1640,55 +1550,38 @@ async def purge_source(
         if wiki_page is not None
         else None
     )
-    details["batch_items_updated"] = await _mark_purged_batch_items(db, version_ids, now)
-    await _mark_purged_citations(db, {str(value) for value in version_ids})
     await _cancel_ingest_jobs(db, versions, now)
 
+    # Batch item links to sources use ON DELETE SET NULL, so deleting the
+    # versions clears their nullable source references.
+    await db.execute(delete(Source).where(Source.id.in_(version_ids)))
+    await db.commit()
+
+    stored_files = _delete_stored_files(
+        _storage(request),
+        details["stored_files"],
+        source_id=str(source_id),
+    )
+
+    # Write the append-only audit row once, after blob outcomes are known.
     audit = AuditLog(
         actor=actor,
         action="source.purge",
         target_type="source",
         target_id=str(source_id),
-        details=details,
+        details={**details, "stored_files": stored_files},
     )
     db.add(audit)
-    await db.execute(delete(Source).where(Source.id.in_(version_ids)))
-    await db.commit()
-
-    storage = _storage(request)
-    stored_files: list[dict[str, Any]] = []
-    for entry in details["stored_files"]:
-        stored = dict(entry)
-        if stored["shared"]:
-            stored["deleted"] = False
-            stored["reason"] = "shared"
-        else:
-            try:
-                stored["deleted"] = storage.delete_blob(stored["path"])
-                if not stored["deleted"]:
-                    stored["reason"] = "missing"
-            except Exception as exc:
-                logger.exception(
-                    "deleting source blob failed",
-                    extra={"source_id": str(source_id), "path": stored["path"]},
-                )
-                stored["deleted"] = False
-                stored["reason"] = "failed"
-                stored["error"] = type(exc).__name__
-        stored_files.append(stored)
-
-    audit.details = {**details, "stored_files": stored_files}
     await db.commit()
 
     return {
         "source_id": str(source_id),
         "document_id": str(document_id),
         "versions_removed": len(versions),
-        "pages_removed": page_count,
-        "chunks_removed": chunk_count,
-        "embeddings_removed": embedding_count,
+        "pages_removed": details["pages_removed"],
+        "chunks_removed": details["chunks_removed"],
+        "embeddings_removed": details["embeddings_removed"],
         "wiki_page": details["wiki_page"],
-        "batch_items_updated": details["batch_items_updated"],
         "stored_files": stored_files,
         "audit_id": audit.id,
     }

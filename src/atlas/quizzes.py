@@ -34,7 +34,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from atlas.code_exercises import get_code_exercise, select_code_exercises
 from atlas.config import Settings
 from atlas.drafting import LANGUAGE_NAMES, resolve_request_language
-from atlas.evidence import EvidenceRecord, EvidenceResolver, ResolvedEvidence
+from atlas.evidence import (
+    CitationSnapshotResolver,
+    EvidenceRecord,
+    EvidenceResolver,
+    ResolvedEvidence,
+)
 from atlas.language import LanguageSource, UserLanguage
 from atlas.models import (
     AuditLog,
@@ -1221,7 +1226,7 @@ class QuizService:
             )
         )
         await session.commit()
-        return self._attempt_detail(attempt)
+        return await self._attempt_detail(session, attempt)
 
     async def list_attempts(
         self,
@@ -1243,7 +1248,7 @@ class QuizService:
                 .limit(limit)
             )
         )
-        return [self._attempt_detail(row) for row in rows]
+        return await self._attempt_details(session, rows)
 
     async def get_attempt(
         self,
@@ -1265,7 +1270,7 @@ class QuizService:
                 status_code=404,
                 details={"attempt_id": str(attempt_id)},
             )
-        return self._attempt_detail(attempt)
+        return await self._attempt_detail(session, attempt)
 
     async def list_attempt_history(
         self,
@@ -1287,7 +1292,7 @@ class QuizService:
         if quiz_id is not None:
             statement = statement.where(QuizAttempt.quiz_id == quiz_id)
         rows = list(await session.scalars(statement))
-        return [self._attempt_detail(row) for row in rows]
+        return await self._attempt_details(session, rows)
 
     async def _grade_item(
         self,
@@ -2074,7 +2079,35 @@ class QuizService:
         resolved = await resolver.resolve_many(records)
         return [json_safe(evidence.as_dict()) for evidence in resolved]
 
-    def _attempt_detail(self, attempt: QuizAttempt) -> dict[str, Any]:
+    async def _attempt_details(
+        self,
+        session: AsyncSession,
+        rows: list[QuizAttempt],
+    ) -> list[dict[str, Any]]:
+        snapshots = CitationSnapshotResolver(session)
+        return [await self._attempt_detail(session, row, snapshots=snapshots) for row in rows]
+
+    async def _attempt_detail(
+        self,
+        session: AsyncSession,
+        attempt: QuizAttempt,
+        *,
+        snapshots: CitationSnapshotResolver | None = None,
+    ) -> dict[str, Any]:
+        resolver = snapshots or CitationSnapshotResolver(session)
+        answers = json_safe(attempt.answers or [])
+        if isinstance(answers, list):
+            for answer in answers:
+                if not isinstance(answer, dict):
+                    continue
+                if "citations" in answer:
+                    answer["citations"] = await resolver.degrade(answer["citations"])
+                judge = answer.get("judge")
+                criteria = judge.get("criteria") if isinstance(judge, dict) else None
+                if isinstance(criteria, list):
+                    for criterion in criteria:
+                        if isinstance(criterion, dict) and "citations" in criterion:
+                            criterion["citations"] = await resolver.degrade(criterion["citations"])
         return {
             "id": str(attempt.id),
             "quiz_id": str(attempt.quiz_id) if attempt.quiz_id is not None else None,
@@ -2087,7 +2120,7 @@ class QuizService:
             "duration_seconds": attempt.duration_seconds,
             "item_ids": list(attempt.item_ids or []),
             "concept_ids": list(attempt.concept_ids or []),
-            "answers": json_safe(attempt.answers or []),
+            "answers": answers,
             "ai_generated": attempt.ai_generated,
             "origin": attempt.origin,
             "tier": attempt.tier,

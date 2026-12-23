@@ -1173,7 +1173,7 @@ class WikiService:
         async with self._lock:
             await self._sync(session)
 
-    async def _sync(self, session: AsyncSession) -> None:
+    async def _sync(self, session: AsyncSession, *, commit: bool = True) -> None:
         pages, _ = self.repository.read_all()
         page_by_path = {page.path: page for page in pages}
         existing = {row.id: row for row in await session.scalars(select(WikiPageRow))}
@@ -1243,7 +1243,10 @@ class WikiService:
 
         for stale_id in existing:
             await session.execute(delete(WikiPageRow).where(WikiPageRow.id == stale_id))
-        await session.commit()
+        if commit:
+            await session.commit()
+        else:
+            await session.flush()
 
     async def _persist(
         self,
@@ -1553,6 +1556,33 @@ class WikiService:
             withdrawn = await self._withdraw_page(session, existing, actor=actor)
             return withdrawn, None
 
+    async def citing_source_pages(
+        self,
+        *,
+        document_id: uuid.UUID,
+        source_ids: list[uuid.UUID],
+    ) -> list[WikiPageRecord]:
+        """Return non-generated pages whose Markdown evidence cites these versions."""
+
+        if not source_ids:
+            return []
+        wanted = {str(value) for value in source_ids}
+        async with self._lock:
+            pages, _ = self.repository.read_all()
+        citing = [
+            page
+            for page in pages
+            if not (
+                page.type == "source"
+                and str(page.frontmatter.get("source_document_id") or "") == str(document_id)
+            )
+            and any(
+                isinstance(evidence, dict) and str(evidence.get("source_id") or "") in wanted
+                for evidence in page.sources
+            )
+        ]
+        return sorted(citing, key=lambda page: (page.course, page.title, page.id))
+
     async def delete_source_page(
         self,
         session: AsyncSession,
@@ -1606,7 +1636,9 @@ class WikiService:
                 if already_committed is not None and self.repository.is_clean():
                     # The Git deletion and indexes already converged; only the
                     # rebuildable database mirror still needs to catch up.
-                    await self._sync(session)
+                    # The caller owns the transaction so a later purge failure
+                    # leaves the stale row available for retry.
+                    await self._sync(session, commit=False)
                     return existing, already_committed
             else:
                 self.repository.delete_page(existing)
@@ -1629,7 +1661,10 @@ class WikiService:
             )
             if commit is None:
                 commit = self.repository.deletion_commit(existing)
-            await self._sync(session)
+            # Keep the mirror update in the caller's purge transaction; the
+            # Markdown and Git deletion are already durable, and rollback
+            # keeps the stale row for a convergent retry.
+            await self._sync(session, commit=False)
             return existing, commit
 
     async def withdraw_trashed_source_pages(

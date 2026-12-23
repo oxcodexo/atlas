@@ -373,7 +373,6 @@ async def test_permanent_purge_removes_versions_pages_embeddings_wiki_and_audits
     assert audit["details"]["wiki_page"]["id"] == wiki_page["id"]
     assert audit["details"]["wiki_page"]["commit"] == result["wiki_page"]["commit"]
     assert all(item["deleted"] is True for item in audit["details"]["stored_files"])
-    assert audit["details"]["batch_items_updated"] == []
 
 
 async def test_purge_cancels_outstanding_ingest_jobs(
@@ -641,6 +640,96 @@ async def test_purge_converges_when_wiki_delete_commits_before_mirror_sync_fails
     assert git(settings.wiki_dir, "status", "--porcelain") == ""
 
 
+async def test_purge_retry_after_failure_following_wiki_delete_reuses_commit(
+    client: httpx.AsyncClient,
+    login,
+    settings,
+    database: Database,
+    monkeypatch,
+) -> None:
+    headers = await authenticate(client, login)
+    created = await upload_unique_source(
+        client,
+        headers,
+        marker="purge after wiki delete",
+        title="Post-wiki failure document",
+    )
+    await ingest(settings, database, FakeConverter(one_page_document()))
+    wiki_page = (
+        await client.get("/api/wiki/pages", params={"type": "source"}, headers=headers)
+    ).json()["items"][0]
+    wiki_path = settings.wiki_dir / wiki_page["path"]
+    async with database.session() as session:
+        source = await session.get(Source, uuid.UUID(created["id"]))
+        assert source is not None
+        blob_path = settings.source_dir / source.storage_path
+    assert (
+        await client.post(f"/api/sources/{created['id']}/trash", headers=headers)
+    ).status_code == 200
+
+    async def fail_cancel(*_args, **_kwargs):
+        raise RuntimeError("job cancellation failed")
+
+    with monkeypatch.context() as patch:
+        patch.setattr("atlas.api.sources._cancel_ingest_jobs", fail_cancel)
+        with pytest.raises(RuntimeError, match="job cancellation failed"):
+            await client.post(f"/api/sources/{created['id']}/purge", headers=headers)
+
+    deletion_commits = git_commits(
+        settings.wiki_dir,
+        "log",
+        "--format=%H",
+        "--fixed-strings",
+        "--all-match",
+        "--grep",
+        f"Wiki-Page: {wiki_page['id']}",
+        "--grep",
+        "Wiki-Action: delete",
+    )
+    assert len(deletion_commits) == 1
+    deletion_commit = deletion_commits[0]
+    assert not wiki_path.exists()
+    assert blob_path.is_file()
+    assert git(settings.wiki_dir, "status", "--porcelain") == ""
+    async with database.session() as session:
+        stale = await session.get(WikiPage, wiki_page["id"])
+        assert stale is not None
+        assert stale.status == "withdrawn"
+        assert await session.get(Source, uuid.UUID(created["id"])) is not None
+    audits = await client.get(
+        "/api/system/audit", params={"action": "source.purge"}, headers=headers
+    )
+    assert audits.json()["items"] == []
+
+    retried = await client.post(f"/api/sources/{created['id']}/purge", headers=headers)
+    assert retried.status_code == 200, retried.text
+    result = retried.json()
+    assert result["wiki_page"]["id"] == wiki_page["id"]
+    assert result["wiki_page"]["commit"] == deletion_commit
+    assert not blob_path.exists()
+    async with database.session() as session:
+        assert await session.get(WikiPage, wiki_page["id"]) is None
+        assert await session.get(Source, uuid.UUID(created["id"])) is None
+    remaining_commits = git_commits(
+        settings.wiki_dir,
+        "log",
+        "--format=%H",
+        "--fixed-strings",
+        "--all-match",
+        "--grep",
+        f"Wiki-Page: {wiki_page['id']}",
+        "--grep",
+        "Wiki-Action: delete",
+    )
+    assert remaining_commits == [deletion_commit]
+    audits = await client.get(
+        "/api/system/audit", params={"action": "source.purge"}, headers=headers
+    )
+    rows = audits.json()["items"]
+    assert len(rows) == 1
+    assert rows[0]["details"]["wiki_page"]["commit"] == deletion_commit
+
+
 async def test_purge_blocks_on_citing_wiki_pages_and_succeeds_when_citations_are_removed(
     client: httpx.AsyncClient,
     login,
@@ -716,8 +805,6 @@ async def test_purge_blocks_on_citing_wiki_pages_and_succeeds_when_citations_are
         }
     ]
     write_page(new_path, new_frontmatter, new_body)
-    reindexed = await client.post("/api/wiki/reindex", headers=headers)
-    assert reindexed.status_code == 200, reindexed.text
 
     trashed = await client.post(f"/api/sources/{second['id']}/trash", headers=headers)
     assert trashed.status_code == 200, trashed.text
@@ -760,10 +847,10 @@ async def test_purge_blocks_on_citing_wiki_pages_and_succeeds_when_citations_are
     )
     assert audits.json()["items"] == []
 
+    # The guard reads wiki Markdown directly, so edits apply even before reindex.
     # Removing only the old-version citation still leaves the other page blocking.
     old_frontmatter["sources"] = []
     write_page(old_path, old_frontmatter, old_body)
-    assert (await client.post("/api/wiki/reindex", headers=headers)).status_code == 200
     still_blocked = await client.post(f"/api/sources/{second['id']}/purge", headers=headers)
     assert still_blocked.status_code == 409
     remaining = still_blocked.json()["error"]["details"]["citing_pages"]
@@ -772,7 +859,6 @@ async def test_purge_blocks_on_citing_wiki_pages_and_succeeds_when_citations_are
     # Removing the last citation allows the same request to succeed.
     new_frontmatter["sources"] = []
     write_page(new_path, new_frontmatter, new_body)
-    assert (await client.post("/api/wiki/reindex", headers=headers)).status_code == 200
     purged = await client.post(f"/api/sources/{second['id']}/purge", headers=headers)
     assert purged.status_code == 200, purged.text
     result = purged.json()
@@ -878,8 +964,13 @@ async def test_purge_keeps_historical_quiz_and_review_citations_as_unavailable(
         assert stored_attempt is not None
         assert stored_short_attempt is not None
         assert stored_review is not None
-        assert stored_attempt.answers[0]["citations"][0]["source_id"] == str(source.id)
-        assert stored_review.proposed_content["citations"][0]["source_id"] == str(source.id)
+        stored_citation = stored_attempt.answers[0]["citations"][0]
+        assert stored_citation["source_id"] == str(source.id)
+        assert stored_citation["resolved"] is True
+        assert stored_citation["citation_anchor"] is not None
+        stored_proposal_citation = stored_review.proposed_content["citations"][0]
+        assert stored_proposal_citation["source_id"] == str(source.id)
+        assert stored_proposal_citation["resolved"] is True
 
     for path in (
         f"/api/quizzes/{quiz['id']}/attempts",
@@ -931,7 +1022,12 @@ async def test_purge_keeps_historical_quiz_and_review_citations_as_unavailable(
         headers=headers,
     )
     assert listing.status_code == 200
-    assert listing.json()["items"][0]["id"] == review_id
+    listed = listing.json()["items"][0]
+    assert listed["id"] == review_id
+    listed_citation = listed["proposal"]["citations"][0]
+    assert listed_citation["resolved"] is False
+    assert listed_citation["citation_anchor"] is None
+    assert "evidence.source_not_found" in {issue["code"] for issue in listed_citation["issues"]}
 
 
 async def test_purge_keeps_shared_blob_for_remaining_source_document(
@@ -1077,7 +1173,6 @@ async def test_purge_updates_batch_duplicate_statuses_and_retains_pending_blob(
     )
     assert fresh_purged.status_code == 200, fresh_purged.text
     fresh_result = fresh_purged.json()
-    assert fresh_result["batch_items_updated"] == [fresh_item["id"]]
     assert fresh_result["stored_files"][0]["deleted"] is True
     assert not (settings.source_dir / fresh_result["stored_files"][0]["path"]).exists()
 
@@ -1091,7 +1186,6 @@ async def test_purge_updates_batch_duplicate_statuses_and_retains_pending_blob(
     assert purged.status_code == 200, purged.text
     result = purged.json()
     assert result["versions_removed"] == 2
-    assert set(result["batch_items_updated"]) == {add_item["id"], pending_item["id"]}
     assert result["stored_files"] == [
         {
             "sha256": existing["sha256"],
@@ -1108,7 +1202,6 @@ async def test_purge_updates_batch_duplicate_statuses_and_retains_pending_blob(
     items_by_id = {item["id"]: item for item in refreshed.json()["items"]}
     assert items_by_id[fresh_item["id"]]["status"] == "failed"
     assert items_by_id[fresh_item["id"]]["source_id"] is None
-    assert items_by_id[fresh_item["id"]]["error"]["code"] == "source.purged"
     assert items_by_id[fresh_item["id"]]["retryable"] is False
 
     assert items_by_id[skip_item["id"]]["status"] == "skipped"
@@ -1121,7 +1214,6 @@ async def test_purge_updates_batch_duplicate_statuses_and_retains_pending_blob(
         assert item["status"] == "failed"
         assert item["source_id"] is None
         assert item["duplicate"] is None
-        assert item["error"]["code"] == "source.purged"
         assert item["retryable"] is False
 
     async with database.session() as session:
@@ -1138,20 +1230,6 @@ async def test_purge_updates_batch_duplicate_statuses_and_retains_pending_blob(
             assert row.duplicate_source_id is None
         assert [row.duplicate_decision for row in rows] == [None, "skip", "add_version", None]
         assert rows[3].storage_path == f"files/{existing['sha256']}.pdf"
-
-    audit = (
-        await client.get(
-            "/api/system/audit",
-            params={"action": "source.purge"},
-            headers=headers,
-        )
-    ).json()["items"]
-    by_target = {row["target_id"]: row for row in audit}
-    assert set(by_target[fresh_created]["details"]["batch_items_updated"]) == {fresh_item["id"]}
-    assert set(by_target[existing["id"]]["details"]["batch_items_updated"]) == {
-        add_item["id"],
-        pending_item["id"],
-    }
 
 
 async def test_purge_deletes_blob_when_only_a_skipped_batch_duplicate_references_it(
@@ -1192,7 +1270,6 @@ async def test_purge_deletes_blob_when_only_a_skipped_batch_duplicate_references
     )
     assert purged.status_code == 200, purged.text
     result = purged.json()
-    assert result["batch_items_updated"] == []
     assert result["stored_files"][0]["shared"] is False
     assert result["stored_files"][0]["deleted"] is True
     assert not blob_path.exists()

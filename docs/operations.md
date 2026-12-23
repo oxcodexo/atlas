@@ -384,8 +384,9 @@ media type, version, and per-page extraction state.
   Markdown, index rows, database mirror, and Git deletion commit. Stored blobs
   are content-addressed, so a blob is deleted only when no remaining source
   version or pending batch item references the same content; skipped batch
-  duplicates do not retain it, and a batch item whose source is purged becomes
-  `failed` with `source.purged` (or keeps its terminal skipped state). If any
+  duplicates do not retain it. Batch items whose source was purged lose their
+  nullable links and keep their history; skipped duplicates keep the skipped
+  state. If any
   other wiki page cites a version of the document as evidence, the purge returns
   `409 source.purge_blocked` with the citing page titles/identifiers and changes
   nothing; the generated source page itself is excluded from that check, and

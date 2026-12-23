@@ -236,7 +236,9 @@ def batch_item_dict(
         "state": _batch_item_state(status),
         "progress": job.progress if job is not None else 0,
         "stage": job.stage if job is not None else None,
-        "retryable": (item.error_code is None and status == "failed"),
+        "retryable": (
+            item.source_id is not None and item.error_code is None and status == "failed"
+        ),
         "error": _batch_item_error(item, source, job),
         "duplicate": _duplicate_payload(item, duplicate_source),
         "source_id": str(source.id) if source is not None else None,

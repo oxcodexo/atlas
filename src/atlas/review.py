@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from atlas.config import Settings
 from atlas.evidence import (
+    CitationSnapshotResolver,
     EvidenceRecord,
     EvidenceResolver,
     has_valid_bbox,
@@ -207,7 +208,8 @@ class ReviewService:
             statement = statement.where(ReviewItem.target_id == target_id)
         statement = statement.order_by(ReviewItem.created_at.desc(), ReviewItem.id).limit(limit)
         rows = list(await session.scalars(statement))
-        return [self._summary(row) for row in rows]
+        snapshots = CitationSnapshotResolver(session)
+        return [await self._summary(row, snapshots) for row in rows]
 
     async def count_pending(self, session: AsyncSession) -> int:
         value = await session.scalar(
@@ -909,7 +911,11 @@ class ReviewService:
             ],
         }
 
-    def _summary(self, row: ReviewItem) -> dict[str, Any]:
+    async def _summary(
+        self,
+        row: ReviewItem,
+        snapshots: CitationSnapshotResolver,
+    ) -> dict[str, Any]:
         return {
             "id": str(row.id),
             "kind": row.kind,
@@ -926,12 +932,31 @@ class ReviewService:
             "reason": row.reason,
             "created_at": _iso(row.created_at),
             "updated_at": _iso(row.updated_at),
-            "proposal": json_safe(row.proposed_content or {}),
+            "proposal": await self._proposal(row, snapshots),
         }
 
+    async def _proposal(
+        self,
+        row: ReviewItem,
+        snapshots: CitationSnapshotResolver,
+    ) -> dict[str, Any]:
+        proposal = json_safe(row.proposed_content or {})
+        if not isinstance(proposal, dict):
+            return {}
+        if "citations" in proposal:
+            proposal["citations"] = await snapshots.degrade(proposal["citations"])
+        if "sources" in proposal:
+            proposal["sources"] = await snapshots.degrade(proposal["sources"])
+        criteria = proposal.get("criteria")
+        if isinstance(criteria, list):
+            for criterion in criteria:
+                if isinstance(criterion, dict) and "citations" in criterion:
+                    criterion["citations"] = await snapshots.degrade(criterion["citations"])
+        return proposal
+
     async def _detail(self, session: AsyncSession, row: ReviewItem) -> dict[str, Any]:
-        item = self._summary(row)
-        proposal = dict(row.proposed_content or {})
+        item = await self._summary(row, CitationSnapshotResolver(session))
+        proposal = dict(item["proposal"])
         current: dict[str, Any] | None = None
         proposed: dict[str, Any] | None = None
         diff: list[dict[str, Any]] = []

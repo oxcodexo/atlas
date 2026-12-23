@@ -122,6 +122,87 @@ def _source_payload(source: Source | None) -> dict[str, Any] | None:
     }
 
 
+def _unavailable_citation(citation: dict[str, Any]) -> dict[str, Any]:
+    issues = citation.get("issues")
+    issue_list = list(issues) if isinstance(issues, list) else []
+    if not any(
+        isinstance(issue, dict) and issue.get("code") == "evidence.source_not_found"
+        for issue in issue_list
+    ):
+        issue_list.append(
+            {
+                "code": "evidence.source_not_found",
+                "message": "The cited source was permanently deleted.",
+                "details": {"source_id": str(citation.get("source_id"))},
+            }
+        )
+    return {
+        **citation,
+        "resolved": False,
+        "citation_anchor": None,
+        "citation_url": None,
+        "source": None,
+        "source_page_id": None,
+        "issues": issue_list,
+    }
+
+
+class CitationSnapshotResolver:
+    """Render stored citation snapshots with deleted sources unavailable.
+
+    Snapshots stay untouched in the database. Read paths pass stored citation
+    lists through this resolver so purged sources lose links and anchors without
+    rewriting historical attempts or review proposals.
+    """
+
+    def __init__(self, session: AsyncSession) -> None:
+        self.session = session
+        self._missing: dict[str, bool] = {}
+
+    async def degrade(self, raw_citations: Any) -> Any:
+        if not isinstance(raw_citations, list):
+            return raw_citations
+        citations: list[Any] = [
+            dict(item) if isinstance(item, dict) else item for item in raw_citations
+        ]
+        candidate_ids = {
+            str(item.get("source_id") or "")
+            for item in citations
+            if isinstance(item, dict) and item.get("source_id") and "resolved" in item
+        }
+        await self._load(candidate_ids)
+        degraded: list[Any] = []
+        for item in citations:
+            if isinstance(item, dict):
+                source_id = str(item.get("source_id") or "")
+                if "resolved" in item and self._missing.get(source_id):
+                    degraded.append(_unavailable_citation(item))
+                    continue
+            degraded.append(item)
+        return degraded
+
+    async def _load(self, source_ids: set[str]) -> None:
+        pending = [source_id for source_id in source_ids if source_id not in self._missing]
+        if not pending:
+            return
+        known: dict[uuid.UUID, str] = {}
+        for source_id in pending:
+            try:
+                known[uuid.UUID(source_id)] = source_id
+            except ValueError:
+                self._missing[source_id] = True
+        if not known:
+            return
+        existing = {
+            str(value)
+            for value in await self.session.scalars(
+                select(Source.id).where(Source.id.in_(list(known)))
+            )
+        }
+        for parsed, source_id in known.items():
+            self._missing[source_id] = str(parsed) not in existing
+
+
 def _issue(code: str, message: str, **details: Any) -> dict[str, Any]:
     return {"code": code, "message": message, "details": details}
 
