@@ -27,6 +27,10 @@ test("creates, edits, approves, and searches a Git-backed wiki note", async ({
   await expect(
     page.getByRole("heading", { name: "Wiki", exact: true }),
   ).toBeVisible();
+  await expect(page.getByTestId("wiki-create")).toHaveCount(0);
+  await page.getByTestId("wiki-new-note-button").click();
+  const createDialog = page.getByRole("dialog", { name: "New note" });
+  await expect(createDialog).toBeVisible();
 
   await page.getByTestId("wiki-title").fill(title);
   await page

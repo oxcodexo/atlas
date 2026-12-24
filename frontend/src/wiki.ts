@@ -1,5 +1,6 @@
 import type { TFunction } from "i18next";
 
+import type { BadgeProps } from "./components/ui/badge";
 import type { WikiOrigin, WikiPageType, WikiStatus } from "./api";
 
 export const WIKI_SEARCH_URL_KEYS = ["q", "course", "kind", "format"] as const;
@@ -66,6 +67,36 @@ export function originLabel(t: TFunction, origin: WikiOrigin): string {
 
 export function statusLabel(t: TFunction, status: WikiStatus): string {
   return t(`wiki.status.${status}`);
+}
+
+type WikiBadgeVariant = NonNullable<BadgeProps["variant"]>;
+
+export function statusBadgeVariant(status: WikiStatus): WikiBadgeVariant {
+  switch (status) {
+    case "approved":
+      return "success";
+    case "draft":
+      return "warning";
+    case "deprecated":
+      return "muted";
+    case "withdrawn":
+      return "destructive";
+  }
+}
+
+export function originBadgeVariant(origin: WikiOrigin): WikiBadgeVariant {
+  switch (origin) {
+    case "official":
+      return "success";
+    case "external":
+      return "warning";
+    case "student":
+      return "secondary";
+    case "ai":
+      return "warning";
+    case "mixed":
+      return "muted";
+  }
 }
 
 export function translateLintCode(t: TFunction, code: string): string {

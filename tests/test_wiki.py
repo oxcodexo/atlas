@@ -435,6 +435,17 @@ async def test_wiki_search_ranks_approved_pages_above_drafts(
     filtered = await client.get("/api/wiki/pages", params={"status": "draft"})
     assert {item["id"] for item in filtered.json()["items"]} == {draft["id"]}
 
+    by_type = await client.get("/api/wiki/pages", params={"type": "note"})
+    assert {item["id"] for item in by_type.json()["items"]} == {
+        approved_source["id"],
+        draft["id"],
+    }
+    combined = await client.get(
+        "/api/wiki/pages",
+        params={"course": "ada", "type": "note", "status": "approved"},
+    )
+    assert [item["id"] for item in combined.json()["items"]] == [approved_source["id"]]
+
 
 async def test_approved_pages_reject_direct_edits_and_reverts(
     client: httpx.AsyncClient, login

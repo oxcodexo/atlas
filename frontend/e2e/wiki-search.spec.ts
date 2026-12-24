@@ -441,6 +441,9 @@ test("Wiki browse keeps course, collection, and status filters in the URL", asyn
     .poll(() => new URL(page.url()).searchParams.get("status"))
     .toBe("draft");
   await expect(page.getByTestId("wiki-search-browse-empty")).toBeVisible();
+  await expect(
+    page.getByTestId("wiki-search-browse-empty-clear"),
+  ).toBeVisible();
 
   await page.getByTestId("wiki-search-type").selectOption("all");
   await expect
@@ -460,4 +463,15 @@ test("Wiki browse keeps course, collection, and status filters in the URL", asyn
   await expect(page.getByTestId("wiki-search-status")).toHaveValue("draft");
   await expect(page.getByTestId("wiki-search-type")).toHaveValue("all");
   await expect(draftResult).toBeVisible();
+
+  await page.getByTestId("wiki-search-clear-filters").click();
+  await expect
+    .poll(() => new URL(page.url()).searchParams.get("course"))
+    .toBeNull();
+  await expect
+    .poll(() => new URL(page.url()).searchParams.get("status"))
+    .toBeNull();
+  await expect(conceptResult).toBeVisible();
+  await expect(draftResult).toBeVisible();
+  await expect(page.getByTestId("wiki-search-clear-filters")).toHaveCount(0);
 });

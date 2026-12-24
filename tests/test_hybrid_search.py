@@ -9,6 +9,7 @@ from sqlalchemy import select
 from atlas.models import ChunkEmbedding
 from atlas.search import RankingSignals, ranking_boost, reciprocal_rank_fusion
 from tests.test_embeddings import ingest, keyword_embedding
+from tests.test_search import ingest as ingest_text_source
 from tests.test_sources import authenticate
 
 NOW = datetime(2026, 12, 7, 12, 0, tzinfo=UTC)
@@ -170,6 +171,92 @@ async def test_hybrid_search_returns_merged_source_and_wiki_results(
     assert wiki["citation_url"].endswith(f"/wiki/{note_id}")
     assert wiki["evidence"] == []
     assert wiki["score"] > 0
+
+
+async def test_hybrid_search_filters_course_kind_format_and_marks_snippets(
+    client: httpx.AsyncClient, login, settings, database
+) -> None:
+    headers = await authenticate(client, login)
+    ada_pdf = await ingest_text_source(
+        client,
+        headers,
+        settings,
+        database,
+        title="ADA slides PDF",
+        text="La boucle parcourt une liste de valeurs.",
+        filename="ada_sample.pdf",
+        course="ada",
+        kind="slides",
+    )
+    ada_docx = await ingest_text_source(
+        client,
+        headers,
+        settings,
+        database,
+        title="ADA TD DOCX",
+        text="La boucle parcourt une liste de valeurs.",
+        filename="ada_td.docx",
+        course="ada",
+        kind="td",
+    )
+    euler_pdf = await ingest_text_source(
+        client,
+        headers,
+        settings,
+        database,
+        title="EULER exam PDF",
+        text="La boucle parcourt une liste de valeurs.",
+        filename="euler_exam.pdf",
+        course="euler",
+        kind="exam",
+    )
+    note = await client.post(
+        "/api/wiki/notes",
+        json={
+            "course": "ada",
+            "title": "Boucle notes",
+            "body": "La boucle parcourt une liste de valeurs.",
+            "tags": [],
+            "concepts": [],
+        },
+        headers=headers,
+    )
+    assert note.status_code == 201, note.text
+    note_id = note.json()["page"]["id"]
+
+    async def search(**params: str) -> list[dict]:
+        response = await client.get("/api/search", params={"q": "boucle", **params})
+        assert response.status_code == 200, response.text
+        return response.json()["items"]
+
+    slides = await search(course="ada", kind="slides", format="pdf")
+    slides_sources = [item for item in slides if item["result_type"] == "source"]
+    assert [item["source_id"] for item in slides_sources] == [ada_pdf["id"]]
+    assert "<mark>boucle</mark>" in slides_sources[0]["snippet"].lower()
+    slides_wiki = [item for item in slides if item["result_type"] == "wiki"]
+    slides_wiki_ids = {item["id"] for item in slides_wiki}
+    assert note_id in slides_wiki_ids
+    assert all(item_id.startswith("ada.") for item_id in slides_wiki_ids)
+    note_item = next(item for item in slides_wiki if item["id"] == note_id)
+    assert "<mark>boucle</mark>" in note_item["snippet"].lower()
+
+    td = await search(course="ada", kind="td", format="docx")
+    assert [item["source_id"] for item in td if item["result_type"] == "source"] == [ada_docx["id"]]
+    assert note_id in {item["id"] for item in td if item["result_type"] == "wiki"}
+
+    euler = await search(course="euler")
+    assert [item["source_id"] for item in euler if item["result_type"] == "source"] == [
+        euler_pdf["id"]
+    ]
+    euler_wiki_ids = {item["id"] for item in euler if item["result_type"] == "wiki"}
+    assert note_id not in euler_wiki_ids
+    assert euler_wiki_ids
+    assert all(item_id.startswith("euler.") for item_id in euler_wiki_ids)
+
+    docx_only = await search(format="docx")
+    assert [item["source_id"] for item in docx_only if item["result_type"] == "source"] == [
+        ada_docx["id"]
+    ]
 
 
 async def test_hybrid_search_keeps_drafts_visible_but_below_approved_pages(
