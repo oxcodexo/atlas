@@ -34,6 +34,7 @@ const STATUSES: ReviewStatus[] = [
   "approved",
   "rejected",
   "changes_requested",
+  "withdrawn",
 ];
 const KINDS: ReviewKind[] = [
   "wiki_page",
@@ -52,6 +53,7 @@ const STATUS_CLASS: Record<ReviewStatus, string> = {
   approved: "ok",
   rejected: "fail",
   changes_requested: "degraded",
+  withdrawn: "degraded",
 };
 
 const KIND_LABEL: Record<ReviewKind, string> = {

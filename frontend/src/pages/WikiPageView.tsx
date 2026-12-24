@@ -1,8 +1,16 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import Markdown from "react-markdown";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import remarkGfm from "remark-gfm";
+import {
+  ArrowLeft,
+  CheckCircle2,
+  FileText,
+  History,
+  Pencil,
+  Trash2,
+} from "lucide-react";
 
 import {
   approveWikiPage,
@@ -18,13 +26,22 @@ import {
   type WikiPage,
   type WikiWriteResponse,
 } from "../api";
+import { WikiDeleteDialog } from "../components/WikiDeleteDialog";
+import { Badge } from "../components/ui/badge";
+import { Button } from "../components/ui/button";
+import { Card } from "../components/ui/card";
+import { Input, Textarea } from "../components/ui/input";
+import { Label } from "../components/ui/label";
+import { EmptyState, ErrorState, LoadingState } from "../components/ui/state";
 import { translateApiError, translateCode } from "../errors";
 import { formatDate } from "../format";
+import { courseDescription } from "../sources";
 import {
-  WIKI_ORIGIN_CLASS,
-  WIKI_STATUS_CLASS,
+  isDeletableWikiPageType,
+  originBadgeVariant,
   originLabel,
   splitList,
+  statusBadgeVariant,
   statusLabel,
   translateLintCode,
   typeLabel,
@@ -37,6 +54,21 @@ function markdownWithWikiLinks(body: string): string {
       `[${(label ?? target).trim()}](/wiki/${encodeURIComponent(target.trim())})`,
   );
 }
+
+function DeletedWikiLink() {
+  const { t } = useTranslation();
+  return (
+    <span
+      data-testid="wiki-deleted-link"
+      className="font-medium italic text-muted-foreground"
+    >
+      {t("wiki.page.deletedLink")}
+    </span>
+  );
+}
+
+const linkClass =
+  "inline-flex items-center gap-1 text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2";
 
 export function WikiPageView() {
   const { t, i18n } = useTranslation();
@@ -58,9 +90,19 @@ export function WikiPageView() {
   const [writeLint, setWriteLint] = useState<WikiWriteResponse["lint"] | null>(
     null,
   );
+  const [deleteOpen, setDeleteOpen] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
+    setPage(null);
+    setHistory([]);
+    setEvidence(null);
+    setError(null);
+    setNotice(null);
+    setEditing(false);
+    setProposing(false);
+    setWriteLint(null);
+    setDeleteOpen(false);
     try {
       const [pageBody, historyBody, evidenceBody] = await Promise.all([
         getWikiPage(pageId),
@@ -70,12 +112,10 @@ export function WikiPageView() {
       setPage(pageBody.page);
       setHistory(historyBody.items);
       setEvidence(evidenceBody);
-      setProposing(false);
       setTitle(pageBody.page.title);
       setBody(pageBody.page.body);
       setTags(pageBody.page.tags.join(", "));
       setConcepts(pageBody.page.concepts.join(", "));
-      setError(null);
       if (pageBody.page.id !== pageId) {
         navigate(`/wiki/${encodeURIComponent(pageBody.page.id)}`, {
           replace: true,
@@ -108,7 +148,7 @@ export function WikiPageView() {
     setEvidence(evidenceBody);
   }
 
-  async function handleSave(event: React.FormEvent<HTMLFormElement>) {
+  async function handleSave(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!page) {
       return;
@@ -132,7 +172,7 @@ export function WikiPageView() {
     }
   }
 
-  async function handlePropose(event: React.FormEvent<HTMLFormElement>) {
+  async function handlePropose(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!page) {
       return;
@@ -203,7 +243,11 @@ export function WikiPageView() {
     if (!page) {
       return;
     }
-    if (!window.confirm(t("wiki.page.revertConfirm", { commit: commit.slice(0, 8) }))) {
+    if (
+      !window.confirm(
+        t("wiki.page.revertConfirm", { commit: commit.slice(0, 8) }),
+      )
+    ) {
       return;
     }
     setBusy(true);
@@ -222,118 +266,199 @@ export function WikiPageView() {
 
   if (loading) {
     return (
-      <section className="page-section">
-        <p className="muted">{t("wiki.page.loading")}</p>
-      </section>
+      <LoadingState
+        label={t("wiki.page.loading")}
+        testId="wiki-page-loading"
+      />
     );
   }
 
   if (!page) {
+    if (error) {
+      return (
+        <section className="grid gap-4">
+          <ErrorState message={error} testId="wiki-page-error" />
+          <div>
+            <Button asChild variant="outline" size="sm">
+              <Link to="/wiki">
+                <ArrowLeft aria-hidden="true" />
+                {t("wiki.page.back")}
+              </Link>
+            </Button>
+          </div>
+        </section>
+      );
+    }
     return (
-      <section className="page-section">
-        <p className="form-error">{error ?? t("wiki.page.notFound")}</p>
-        <Link to="/wiki">{t("wiki.page.back")}</Link>
-      </section>
+      <EmptyState
+        title={t("wiki.page.notFound")}
+        testId="wiki-page-not-found"
+        action={
+          <Button asChild variant="outline" size="sm">
+            <Link to="/wiki">{t("wiki.page.back")}</Link>
+          </Button>
+        }
+      />
     );
   }
 
   const editable = page.editable;
   const evidenceItems = evidence?.items ?? [];
+  const deletable = isDeletableWikiPageType(page.type);
+  const isEditing = (editing && editable) || proposing;
 
   return (
-    <section className="page-section" data-testid="wiki-page">
-      <header className="page-heading">
-        <div>
-          <p className="eyebrow">
-            <Link to="/wiki">{t("wiki.title")}</Link> · {page.course.toUpperCase()}
+    <section className="grid gap-5" data-testid="wiki-page">
+      <header className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+        <div className="min-w-0 space-y-2">
+          <p className="m-0 flex flex-wrap items-center gap-2 text-xs font-bold uppercase tracking-[0.14em] text-primary">
+            <Link to="/wiki" className={linkClass}>
+              <ArrowLeft className="size-3.5" aria-hidden="true" />
+              {t("wiki.title")}
+            </Link>
+            <span className="text-muted-foreground">/</span>
+            <span className="text-muted-foreground">
+              {courseDescription(t, page.course)}
+            </span>
           </p>
-          <h1 data-testid="wiki-page-title">{page.title}</h1>
-          <div className="badges">
-            <span className="badge neutral">{typeLabel(t, page.type)}</span>
-            <span
-              className={`badge ${WIKI_ORIGIN_CLASS[page.origin]}`}
+          <h1
+            className="m-0 break-words text-3xl font-bold tracking-tight text-foreground sm:text-4xl"
+            data-testid="wiki-page-title"
+          >
+            {page.title}
+          </h1>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Badge variant="outline">{typeLabel(t, page.type)}</Badge>
+            <Badge
+              variant={originBadgeVariant(page.origin)}
               data-testid="wiki-origin"
             >
               {originLabel(t, page.origin)}
-            </span>
-            <span
-              className={`badge ${WIKI_STATUS_CLASS[page.status]}`}
+            </Badge>
+            <Badge
+              variant={statusBadgeVariant(page.status)}
               data-testid="wiki-status"
             >
               {statusLabel(t, page.status)}
-            </span>
+            </Badge>
             {page.ai_generated ? (
-              <span className="badge pending" data-testid="wiki-ai">
+              <Badge variant="warning" data-testid="wiki-ai">
                 {t("wiki.badge.ai")}
-              </span>
+              </Badge>
             ) : null}
           </div>
-          <p className="muted wiki-page-path">{page.path}</p>
+          <p className="m-0 text-xs text-muted-foreground">
+            <code className="break-all font-mono">{page.path}</code>
+          </p>
         </div>
-        <div className="wiki-actions">
+
+        <div className="flex flex-wrap items-center gap-2 lg:justify-end">
           {editable ? (
-            <button
+            <Button
               type="button"
+              variant={editing ? "outline" : "default"}
+              size="sm"
               data-testid="wiki-edit"
               onClick={() => setEditing((value) => !value)}
             >
+              {editing ? null : <Pencil aria-hidden="true" />}
               {editing ? t("wiki.page.cancelEdit") : t("wiki.page.edit")}
-            </button>
+            </Button>
           ) : null}
           {page.status === "draft" ? (
-            <button
+            <Button
               type="button"
+              size="sm"
               data-testid="wiki-approve"
-              className="ghost"
               disabled={busy}
+              aria-busy={busy}
               onClick={() => void handleApprove()}
             >
+              <CheckCircle2 aria-hidden="true" />
               {t("wiki.page.approve")}
-            </button>
+            </Button>
           ) : null}
           {page.status === "approved" ? (
             <>
-              <button
+              <Button
                 type="button"
-                className="ghost"
+                variant="outline"
+                size="sm"
                 data-testid="wiki-propose"
                 disabled={busy}
+                aria-busy={busy}
                 onClick={() => setProposing((value) => !value)}
               >
                 {proposing
                   ? t("wiki.page.cancelProposal")
                   : t("wiki.page.propose")}
-              </button>
-              <button
+              </Button>
+              <Button
                 type="button"
-                className="ghost"
+                variant="outline"
+                size="sm"
+                data-testid="wiki-deprecate"
                 disabled={busy}
+                aria-busy={busy}
                 onClick={() => void handleDeprecate()}
               >
                 {t("wiki.page.deprecate")}
-              </button>
+              </Button>
             </>
+          ) : null}
+          {deletable ? (
+            <Button
+              type="button"
+              variant="destructive"
+              size="sm"
+              data-testid="wiki-delete"
+              disabled={busy || isEditing}
+              onClick={() => setDeleteOpen(true)}
+            >
+              <Trash2 aria-hidden="true" />
+              {t("wiki.page.delete")}
+            </Button>
           ) : null}
         </div>
       </header>
 
       {notice ? (
-        <p className="notice" data-testid="wiki-notice">
+        <p
+          className="m-0 rounded-lg border border-primary/40 bg-accent px-3 py-2 text-sm font-medium text-accent-foreground"
+          role="status"
+          data-testid="wiki-notice"
+        >
           {notice}
         </p>
       ) : null}
-      {error ? <p className="form-error">{error}</p> : null}
+      {error ? <ErrorState message={error} testId="wiki-page-error" /> : null}
+
+      {page.type === "source" ? (
+        <div
+          className="flex items-start gap-2 rounded-lg border border-border bg-muted/50 px-3 py-2 text-sm text-muted-foreground"
+          data-testid="wiki-source-managed"
+        >
+          <FileText
+            className="mt-0.5 size-4 shrink-0 text-primary"
+            aria-hidden="true"
+          />
+          <p className="m-0">{t("wiki.page.sourceManaged")}</p>
+        </div>
+      ) : null}
 
       {page.status === "approved" ? (
-        <p className="muted" data-testid="wiki-readonly">
+        <p
+          className="m-0 rounded-lg border border-border bg-muted/50 px-3 py-2 text-sm text-muted-foreground"
+          data-testid="wiki-readonly"
+        >
           {t("wiki.page.approvedLocked")}
         </p>
       ) : null}
 
-      {(editing && editable) || proposing ? (
-        <article className="panel">
+      {isEditing ? (
+        <Card className="p-5">
           <form
-            className="wiki-form"
+            className="grid gap-4"
             onSubmit={(event) => {
               if (proposing) {
                 void handlePropose(event);
@@ -343,61 +468,79 @@ export function WikiPageView() {
             }}
           >
             {proposing ? (
-              <p className="muted">{t("wiki.page.proposeHint")}</p>
+              <p className="m-0 text-sm text-muted-foreground">
+                {t("wiki.page.proposeHint")}
+              </p>
             ) : null}
-            <label>
-              {t("wiki.create.noteTitle")}
-              <input
+            <div className="grid gap-1.5">
+              <Label htmlFor="wiki-title-input">
+                {t("wiki.create.noteTitle")}
+              </Label>
+              <Input
+                id="wiki-title-input"
                 data-testid="wiki-title-input"
                 type="text"
                 maxLength={300}
                 value={title}
                 onChange={(event) => setTitle(event.target.value)}
               />
-            </label>
-            <label>
-              {t("wiki.create.body")}
-              <textarea
+            </div>
+            <div className="grid gap-1.5">
+              <Label htmlFor="wiki-body-input">{t("wiki.create.body")}</Label>
+              <Textarea
+                id="wiki-body-input"
                 data-testid="wiki-body-input"
                 rows={14}
                 value={body}
                 onChange={(event) => setBody(event.target.value)}
               />
-            </label>
-            <label>
-              {t("wiki.create.tags")}
-              <input
-                type="text"
-                value={tags}
-                onChange={(event) => setTags(event.target.value)}
-              />
-            </label>
-            <label>
-              {t("wiki.create.concepts")}
-              <input
-                type="text"
-                value={concepts}
-                onChange={(event) => setConcepts(event.target.value)}
-              />
-            </label>
-            <button
-              type="submit"
-              data-testid={proposing ? "wiki-proposal-submit" : "wiki-save"}
-              disabled={busy || !title.trim()}
-            >
-              {proposing
-                ? busy
-                  ? t("wiki.page.submittingProposal")
-                  : t("wiki.page.submitProposal")
-                : busy
-                  ? t("wiki.page.saving")
-                  : t("wiki.page.save")}
-            </button>
+            </div>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="grid gap-1.5">
+                <Label htmlFor="wiki-tags-input">{t("wiki.create.tags")}</Label>
+                <Input
+                  id="wiki-tags-input"
+                  type="text"
+                  value={tags}
+                  onChange={(event) => setTags(event.target.value)}
+                />
+              </div>
+              <div className="grid gap-1.5">
+                <Label htmlFor="wiki-concepts-input">
+                  {t("wiki.create.concepts")}
+                </Label>
+                <Input
+                  id="wiki-concepts-input"
+                  type="text"
+                  value={concepts}
+                  onChange={(event) => setConcepts(event.target.value)}
+                />
+              </div>
+            </div>
+            <div className="flex flex-wrap justify-end gap-2">
+              <Button
+                type="submit"
+                size="sm"
+                data-testid={
+                  proposing ? "wiki-proposal-submit" : "wiki-save"
+                }
+                disabled={busy || !title.trim()}
+                aria-busy={busy}
+              >
+                {proposing
+                  ? busy
+                    ? t("wiki.page.submittingProposal")
+                    : t("wiki.page.submitProposal")
+                  : busy
+                    ? t("wiki.page.saving")
+                    : t("wiki.page.save")}
+              </Button>
+            </div>
           </form>
-        </article>
+        </Card>
       ) : (
-        <article className="panel wiki-read">
-          <div className="wiki-markdown">
+        <Card className="p-5 sm:p-6">
+          <div className="wiki-markdown text-sm leading-relaxed text-foreground">
             <Markdown
               remarkPlugins={[remarkGfm]}
               components={{
@@ -413,7 +556,10 @@ export function WikiPageView() {
                     } catch {
                       target = rawTarget;
                     }
-                    const resolved = page.links[target] ?? target;
+                    const resolved = page.links[target];
+                    if (!resolved) {
+                      return <DeletedWikiLink />;
+                    }
                     return (
                       <Link to={`/wiki/${encodeURIComponent(resolved)}`}>
                         {children}
@@ -428,7 +574,13 @@ export function WikiPageView() {
                       </Link>
                     );
                   }
-                  if (href.startsWith("http://") || href.startsWith("https://")) {
+                  if (href.endsWith(".md")) {
+                    return <DeletedWikiLink />;
+                  }
+                  if (
+                    href.startsWith("http://") ||
+                    href.startsWith("https://")
+                  ) {
                     return (
                       <a href={href} target="_blank" rel="noreferrer">
                         {children}
@@ -442,43 +594,59 @@ export function WikiPageView() {
               {markdownWithWikiLinks(page.body)}
             </Markdown>
           </div>
-        </article>
+        </Card>
       )}
 
       {evidenceItems.length > 0 ? (
-        <article className="panel">
-          <h2>{t("wiki.page.evidence")}</h2>
+        <Card className="grid gap-3 p-5">
+          <div className="flex items-center gap-2">
+            <h2 className="m-0 text-base font-semibold text-foreground">
+              {t("wiki.page.evidence")}
+            </h2>
+            <Badge variant="outline">{evidenceItems.length}</Badge>
+          </div>
           {evidence && evidence.summary.uncited_pages.length > 0 ? (
-            <p className="form-error">
-              {t("wiki.evidence.uncited", {
+            <ErrorState
+              message={t("wiki.evidence.uncited", {
                 pages: evidence.summary.uncited_pages.join(", "),
               })}
-            </p>
+              testId="wiki-evidence-uncited"
+            />
           ) : null}
-          <ul className="wiki-evidence">
+          <ul
+            className="m-0 grid list-none gap-3 p-0"
+            data-testid="wiki-evidence"
+          >
             {evidenceItems.map((item, index) => (
-              <li key={`${item.source_id}-${item.page}-${index}`}>
-                <div className="badges">
-                  <span className="badge neutral">
+              <li
+                key={`${item.source_id}-${item.page}-${index}`}
+                className="grid gap-2 rounded-lg border border-border bg-background/50 p-3"
+              >
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <Badge variant="outline">
                     {t("wiki.page.sourcePage", { page: item.page ?? "?" })}
-                  </span>
+                  </Badge>
                   {item.citation_anchor ? (
-                    <Link to={item.citation_anchor}>
+                    <Link
+                      to={item.citation_anchor}
+                      className="font-medium text-primary underline-offset-4 hover:underline"
+                      data-testid={`wiki-evidence-link-${index}`}
+                    >
                       {t("wiki.page.openSource")}
                     </Link>
                   ) : (
-                    <span className="badge down">
+                    <Badge variant="destructive">
                       {t("wiki.evidence.broken")}
-                    </span>
+                    </Badge>
                   )}
                   {item.source ? (
-                    <span className="muted">
+                    <span className="text-muted-foreground">
                       {item.source.title} · v{item.source.version}
                     </span>
                   ) : null}
                 </div>
                 {item.issues.length > 0 ? (
-                  <p className="muted">
+                  <p className="m-0 text-xs text-destructive">
                     {item.issues
                       .map((issue) =>
                         translateCode(
@@ -491,23 +659,30 @@ export function WikiPageView() {
                       .join("; ")}
                   </p>
                 ) : null}
-                <blockquote>{item.quote}</blockquote>
+                <blockquote className="m-0 border-l-2 border-primary pl-3 text-sm text-muted-foreground">
+                  {item.quote}
+                </blockquote>
               </li>
             ))}
           </ul>
-        </article>
+        </Card>
       ) : evidence?.summary.missing_evidence &&
         evidence.summary.requires_evidence ? (
-        <article className="panel">
-          <h2>{t("wiki.page.evidence")}</h2>
-          <p className="form-error">{t("wiki.evidence.missing")}</p>
-        </article>
+        <Card className="grid gap-2 p-5">
+          <h2 className="m-0 text-base font-semibold text-foreground">
+            {t("wiki.page.evidence")}
+          </h2>
+          <ErrorState message={t("wiki.evidence.missing")} />
+        </Card>
       ) : null}
 
-      <article className="panel" data-testid="wiki-history">
-        <div className="panel-heading">
-          <h2>{t("wiki.page.history")}</h2>
-          <span className="muted">
+      <Card className="grid gap-3 p-5" data-testid="wiki-history">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="m-0 flex items-center gap-2 text-base font-semibold text-foreground">
+            <History className="size-4 text-primary" aria-hidden="true" />
+            {t("wiki.page.history")}
+          </h2>
+          <span className="text-xs text-muted-foreground">
             {t("wiki.page.reviewedBy", {
               reviewer: page.reviewed_by ?? t("wiki.page.notReviewed"),
             })}
@@ -517,53 +692,95 @@ export function WikiPageView() {
           </span>
         </div>
         {history.length === 0 ? (
-          <p className="muted">{t("wiki.page.noHistory")}</p>
+          <p className="m-0 text-sm text-muted-foreground">
+            {t("wiki.page.noHistory")}
+          </p>
         ) : (
-          <ol className="wiki-history">
+          <ol className="m-0 grid list-none gap-2 p-0">
             {history.map((item) => (
-              <li key={item.commit}>
-                <div>
-                  <strong>{item.subject}</strong>
-                  <p className="muted">
-                    {item.author} · {formatDate(item.created_at, i18n.language)} ·{" "}
-                    <code>{item.short_commit}</code>
+              <li
+                key={item.commit}
+                className="flex flex-wrap items-start justify-between gap-3 rounded-lg border border-border bg-background/50 px-3 py-2"
+              >
+                <div className="min-w-0 space-y-1">
+                  <p className="m-0 break-words text-sm font-medium text-foreground">
+                    {item.subject}
+                  </p>
+                  <p className="m-0 text-xs text-muted-foreground">
+                    {item.author} ·{" "}
+                    {formatDate(item.created_at, i18n.language)} ·{" "}
+                    <code className="rounded bg-muted px-1 py-0.5 font-mono text-[11px]">
+                      {item.short_commit}
+                    </code>
                   </p>
                 </div>
                 {page.editable ? (
-                  <button
+                  <Button
                     type="button"
-                    className="ghost"
+                    variant="outline"
+                    size="sm"
                     data-testid={`wiki-revert-${item.short_commit}`}
                     disabled={busy}
                     onClick={() => void handleRevert(item.commit)}
                   >
                     {t("wiki.page.revert")}
-                  </button>
+                  </Button>
                 ) : null}
               </li>
             ))}
           </ol>
         )}
-      </article>
+      </Card>
 
       {writeLint ? (
-        <article className="panel" data-testid="wiki-write-lint">
-          <h2>{t("wiki.page.writeLint")}</h2>
-          <p className="muted">
+        <Card className="grid gap-2 p-5" data-testid="wiki-write-lint">
+          <h2 className="m-0 text-base font-semibold text-foreground">
+            {t("wiki.page.writeLint")}
+          </h2>
+          <p className="m-0 text-sm text-muted-foreground">
             {t("wiki.lint.summary", {
               errors: writeLint.counts.error,
               warnings: writeLint.counts.warning,
             })}
           </p>
-          <ul className="wiki-findings">
+          <ul className="m-0 grid list-none gap-2 p-0">
             {writeLint.findings.map((finding, index) => (
-              <li key={`${finding.code}-${index}`} className={`finding ${finding.severity}`}>
-                <strong>{translateLintCode(t, finding.code)}</strong>
-                <span className="muted"> — {finding.message}</span>
+              <li
+                key={`${finding.code}-${index}`}
+                className={
+                  finding.severity === "error"
+                    ? "grid gap-1 rounded-md border-l-4 border-l-destructive bg-background/50 px-3 py-2"
+                    : "grid gap-1 rounded-md border-l-4 border-l-warning bg-background/50 px-3 py-2"
+                }
+              >
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge
+                    variant={
+                      finding.severity === "error" ? "destructive" : "warning"
+                    }
+                  >
+                    {t(`wiki.lint.severity.${finding.severity}`)}
+                  </Badge>
+                  <strong className="text-sm font-semibold text-foreground">
+                    {translateLintCode(t, finding.code)}
+                  </strong>
+                </div>
+                <span className="text-xs text-muted-foreground">
+                  {finding.message}
+                </span>
               </li>
             ))}
           </ul>
-        </article>
+        </Card>
+      ) : null}
+
+      {deletable ? (
+        <WikiDeleteDialog
+          page={page}
+          open={deleteOpen}
+          onOpenChange={setDeleteOpen}
+          onDeleted={() => navigate("/wiki", { replace: true })}
+        />
       ) : null}
     </section>
   );

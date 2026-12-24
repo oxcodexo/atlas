@@ -18,7 +18,7 @@ from atlas.wiki import WikiService
 
 ReviewKind = Literal["wiki_page", "quiz_item", "short_answer_grade", "exam_simulation"]
 ReviewTier = Literal["normal", "exam-critical"]
-ReviewStatus = Literal["pending", "approved", "rejected", "changes_requested"]
+ReviewStatus = Literal["pending", "approved", "rejected", "changes_requested", "withdrawn"]
 ReviewDecision = Literal["approved", "rejected", "changes_requested"]
 
 router = APIRouter(prefix="/api/review", tags=["review"])

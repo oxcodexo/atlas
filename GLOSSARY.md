@@ -172,6 +172,16 @@ Wiki lookup resolves alias ids and paths to the current page; relative and wiki
 links and old `/wiki/:pageId` URLs resolve or redirect to it, and aliases survive
 wiki index rebuilds and restarts because they live in committed Markdown.
 
+**Wiki page deletion** — The study-app-only operation that deletes a wiki page of
+type `note`, `concept`, `synthesis`, or `report` after an impact preview lists
+incoming links and pending review items. Generated source pages cannot be
+deleted from the wiki and follow their source. Confirming removes the Markdown
+file and index rows (links, evidence, embeddings, concepts), withdraws pending
+review items, commits the deletion to Git with actor metadata, and writes a
+`wiki.page.delete` audit row visible through System. Incoming links in other
+pages remain in Markdown and render as “Page deleted”. Git history is the only
+recovery path; there is no Wiki Trash or undo UI.
+
 **Wiki index** — The database mirror of wiki frontmatter and links (page ID,
 course, type, title, origin, AI-generated flag, status, path, content hash). It
 is rebuildable from committed Markdown.
@@ -193,8 +203,9 @@ and review history shown on every knowledge artifact.
 **Review item** — A queued human decision on a wiki page, quiz item, short
 answer grade, or exam simulation, with tier `normal` or `exam-critical`. Its
 status moves through `pending`, `approved`, `rejected`, or
-`changes_requested`; the reviewer, decision, timestamp, and reason are
-recorded.
+`changes_requested`; deleting the target wiki page closes pending items as
+`withdrawn`. The reviewer, decision, timestamp, and reason are recorded, and
+withdrawn items cannot be decided.
 
 **Approvals** — The human approval queue, renamed from Review and placed under
 System at `/system/approvals`. Chat is the primary path: ATLAS summarizes the
@@ -213,7 +224,9 @@ evidence record; exam-critical approval requires at least one official or
 external evidence record.
 
 **Audit record** — An append-only row recording the actor, action, target,
-timestamp, and decision details for review submissions and decisions.
+timestamp, and relevant details for review submissions and decisions, source
+lifecycle operations (`source.trash`, `source.restore`, `source.purge`, and
+`source.metadata_update`), and wiki page deletion (`wiki.page.delete`).
 
 **Sensitivity** — Content handling class: `course` may go to cloud providers;
 `personal` and `restricted` stay local and never enter embeddings, agent

@@ -248,6 +248,31 @@ async def page_history(
     return {"items": items}
 
 
+@router.get("/pages/{page_id}/delete-impact")
+async def page_delete_impact(
+    page_id: str,
+    request: Request,
+    session: Annotated[AuthSession, Depends(get_current_session)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> dict[str, Any]:
+    return await _wiki(request).delete_impact(db, page_id)
+
+
+@router.delete("/pages/{page_id}")
+async def delete_page(
+    page_id: str,
+    request: Request,
+    session: Annotated[AuthSession, Depends(require_session_csrf)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> dict[str, Any]:
+    actor = await actor_name(db, session)
+    return await _wiki(request).delete_page(
+        db,
+        actor=actor,
+        page_id=page_id,
+    )
+
+
 @router.post("/pages/{page_id}/revert")
 async def revert_page(
     page_id: str,

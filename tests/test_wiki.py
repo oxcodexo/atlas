@@ -6,7 +6,19 @@ from pathlib import Path
 
 import httpx
 import yaml
+from sqlalchemy import select
 
+from atlas.db import Database
+from atlas.models import (
+    ConceptEdge,
+    ReviewItem,
+    WikiEvidence,
+    WikiLink,
+    WikiPageEmbedding,
+)
+from atlas.models import (
+    WikiPage as WikiPageRow,
+)
 from atlas.wiki import validate_frontmatter
 from tests.test_sources import authenticate
 
@@ -720,6 +732,8 @@ def _write_page(
     sources: list[dict] | None = None,
     updated_at: datetime | None = None,
     ai_generated: bool | None = None,
+    aliases: list[str] | None = None,
+    prerequisites: list[str] | None = None,
 ) -> Path:
     collections = {
         "concept": "concepts",
@@ -749,6 +763,10 @@ def _write_page(
         "created_at": moment,
         "updated_at": moment,
     }
+    if aliases:
+        frontmatter["aliases"] = aliases
+    if prerequisites:
+        frontmatter["prerequisites"] = prerequisites
     path.write_text(
         "---\n"
         + yaml.safe_dump(frontmatter, sort_keys=False, allow_unicode=True)
@@ -758,3 +776,425 @@ def _write_page(
         encoding="utf-8",
     )
     return path
+
+
+async def test_delete_impact_lists_incoming_links_and_pending_reviews(
+    client: httpx.AsyncClient, login, settings
+) -> None:
+    headers = await authenticate(client, login)
+    target_id = "ada.concept.delete-me"
+    alias_id = "ada.concept.delete-me-old"
+    alias_path = "ada/concepts/delete-me-old.md"
+    _write_page(
+        settings.wiki_dir,
+        course="ada",
+        page_type="concept",
+        slug="delete-me",
+        title="Delete me",
+        body="Target body.",
+        aliases=[alias_id, alias_path],
+        prerequisites=["ada.concept.recursion"],
+        sources=[
+            {
+                "source_id": "ada-s04",
+                "page": 1,
+                "quote": "Target quote.",
+                "bbox": [0.1, 0.2, 0.8, 0.3],
+            }
+        ],
+    )
+    reindexed = await client.post("/api/wiki/reindex", headers=headers)
+    assert reindexed.status_code == 200, reindexed.text
+
+    alpha = (
+        await create_note(
+            client,
+            headers,
+            title="Alpha wiki linker",
+            body=f"See [[{target_id}]] and [[{alias_id}]].",
+        )
+    ).json()["page"]
+    beta = (
+        await create_note(
+            client,
+            headers,
+            title="Beta relative linker",
+            body="See [relative](../concepts/delete-me.md).",
+        )
+    ).json()["page"]
+    unrelated = (await create_note(client, headers, title="Unrelated review target")).json()["page"]
+
+    target_review = await client.post(
+        "/api/review/items",
+        json={
+            "kind": "wiki_page",
+            "target_id": target_id,
+            "reason": "Check target before deletion.",
+        },
+        headers=headers,
+    )
+    assert target_review.status_code == 201, target_review.text
+    alias_review = await client.post(
+        "/api/review/items",
+        json={
+            "kind": "wiki_page",
+            "target_id": alias_id,
+            "reason": "Check alias before deletion.",
+        },
+        headers=headers,
+    )
+    assert alias_review.status_code == 201, alias_review.text
+    unrelated_review = await client.post(
+        "/api/review/items",
+        json={
+            "kind": "wiki_page",
+            "target_id": unrelated["id"],
+            "reason": "Keep this review pending.",
+        },
+        headers=headers,
+    )
+    assert unrelated_review.status_code == 201, unrelated_review.text
+
+    for page_key in (target_id, alias_id):
+        response = await client.get(f"/api/wiki/pages/{page_key}/delete-impact", headers=headers)
+        assert response.status_code == 200, response.text
+        impact = response.json()
+        assert impact["page"]["id"] == target_id
+        assert impact["page"]["title"] == "Delete me"
+        assert impact["page"]["path"] == "ada/concepts/delete-me.md"
+        assert impact["page"]["type"] == "concept"
+        assert impact["page"]["status"] == "draft"
+
+        assert impact["incoming_links"] == [
+            {
+                "id": alpha["id"],
+                "title": "Alpha wiki linker",
+                "path": alpha["path"],
+                "course": "ada",
+                "type": "note",
+                "status": "draft",
+                "targets": [target_id, alias_id],
+            },
+            {
+                "id": beta["id"],
+                "title": "Beta relative linker",
+                "path": beta["path"],
+                "course": "ada",
+                "type": "note",
+                "status": "draft",
+                "targets": ["../concepts/delete-me.md"],
+            },
+        ]
+
+        pending = impact["pending_reviews"]
+        assert {item["target_id"] for item in pending} == {target_id, alias_id}
+        assert len(pending) == 2
+        for item in pending:
+            assert item["kind"] == "wiki_page"
+            assert item["course"] == "ada"
+            assert item["tier"] == "normal"
+            assert item["status"] == "pending"
+            assert item["title"] == "Delete me"
+            assert item["requester"] == "student"
+            assert item["assignee"] == "student"
+            assert item["reason"] in {
+                "Check target before deletion.",
+                "Check alias before deletion.",
+            }
+            assert item["created_at"]
+
+
+async def test_source_pages_reject_delete_impact_and_delete(
+    client: httpx.AsyncClient, login, settings
+) -> None:
+    headers = await authenticate(client, login)
+    _write_page(
+        settings.wiki_dir,
+        course="ada",
+        page_type="source",
+        slug="protected-source",
+        title="Protected source",
+        body="Extracted source body.",
+    )
+    reindexed = await client.post("/api/wiki/reindex", headers=headers)
+    assert reindexed.status_code == 200, reindexed.text
+    created = await create_note(client, headers, title="Index companion note")
+    assert created.status_code == 201, created.text
+    page_id = "ada.source.protected-source"
+    page_path = settings.wiki_dir / "ada" / "sources" / "protected-source.md"
+    assert page_path.is_file()
+
+    impact = await client.get(f"/api/wiki/pages/{page_id}/delete-impact", headers=headers)
+    assert impact.status_code == 409
+    assert impact.json()["error"]["code"] == "wiki.source_page_not_deletable"
+
+    without_csrf = await client.delete(f"/api/wiki/pages/{page_id}")
+    assert without_csrf.status_code == 403
+    assert without_csrf.json()["error"]["code"] == "auth.csrf_invalid"
+
+    blocked = await client.delete(f"/api/wiki/pages/{page_id}", headers=headers)
+    assert blocked.status_code == 409
+    assert blocked.json()["error"]["code"] == "wiki.source_page_not_deletable"
+    assert page_path.is_file()
+    assert "Protected source" in (settings.wiki_dir / "ada" / "index.md").read_text(
+        encoding="utf-8"
+    )
+    assert f"wiki: delete {page_id}" not in git(settings.wiki_dir, "log", "--format=%s")
+
+    missing = await client.delete("/api/wiki/pages/ada.note.missing", headers=headers)
+    assert missing.status_code == 404
+    assert missing.json()["error"]["code"] == "wiki.page_not_found"
+
+
+async def test_deleting_wiki_page_removes_index_rows_commits_git_withdraws_reviews_and_audits(
+    client: httpx.AsyncClient,
+    login,
+    settings,
+    database: Database,
+) -> None:
+    headers = await authenticate(client, login)
+    target_id = "ada.concept.delete-target"
+    alias_id = "ada.concept.old-delete-target"
+    alias_path = "ada/concepts/old-delete-target.md"
+    _write_page(
+        settings.wiki_dir,
+        course="ada",
+        page_type="concept",
+        slug="delete-target",
+        title="Delete target",
+        body="Delete target body with **markup**.\n\nSee [[ada.concept.recursion]].",
+        aliases=[alias_id, alias_path],
+        prerequisites=["ada.concept.recursion"],
+        sources=[
+            {
+                "source_id": "ada-s04",
+                "page": 1,
+                "quote": "Delete target quote.",
+                "bbox": [0.1, 0.2, 0.8, 0.3],
+            }
+        ],
+    )
+    reindexed = await client.post("/api/wiki/reindex", headers=headers)
+    assert reindexed.status_code == 200, reindexed.text
+    target_path = "ada/concepts/delete-target.md"
+
+    linker = (
+        await create_note(
+            client,
+            headers,
+            title="Delete linker",
+            body=(f"Still links to [[{target_id}]] and [relative](../concepts/delete-target.md)."),
+        )
+    ).json()["page"]
+    unrelated = (await create_note(client, headers, title="Unrelated pending note")).json()["page"]
+
+    target_review = await client.post(
+        "/api/review/items",
+        json={
+            "kind": "wiki_page",
+            "target_id": target_id,
+            "reason": "Target review.",
+        },
+        headers=headers,
+    )
+    assert target_review.status_code == 201, target_review.text
+    target_review_id = target_review.json()["item"]["id"]
+    alias_review = await client.post(
+        "/api/review/items",
+        json={
+            "kind": "wiki_page",
+            "target_id": alias_id,
+            "reason": "Alias review.",
+        },
+        headers=headers,
+    )
+    assert alias_review.status_code == 201, alias_review.text
+    alias_review_id = alias_review.json()["item"]["id"]
+    unrelated_review = await client.post(
+        "/api/review/items",
+        json={
+            "kind": "wiki_page",
+            "target_id": unrelated["id"],
+            "reason": "Keep unrelated review pending.",
+        },
+        headers=headers,
+    )
+    assert unrelated_review.status_code == 201, unrelated_review.text
+    unrelated_review_id = unrelated_review.json()["item"]["id"]
+
+    async with database.session() as session:
+        session.add(
+            WikiPageEmbedding(
+                page_id=target_id,
+                model="test-embedding",
+                content_hash="a" * 64,
+                embedding=[0.1, 0.2, 0.3],
+                dimension=3,
+            )
+        )
+        await session.commit()
+        assert await session.scalar(
+            select(WikiLink.id).where(WikiLink.page_id == target_id).limit(1)
+        )
+        assert await session.scalar(
+            select(WikiEvidence.id).where(WikiEvidence.page_id == target_id).limit(1)
+        )
+        assert await session.scalar(
+            select(ConceptEdge.id).where(ConceptEdge.source_page_id == target_id).limit(1)
+        )
+
+    previous_head = git(settings.wiki_dir, "rev-parse", "HEAD").strip()
+
+    deleted = await client.delete(f"/api/wiki/pages/{target_id}", headers=headers)
+    assert deleted.status_code == 200, deleted.text
+    body = deleted.json()
+    assert body["page"]["id"] == target_id
+    assert body["page"]["status"] == "deleted"
+    assert len(body["commit"]) == 40
+    assert set(body["withdrawn_review_ids"]) == {
+        target_review_id,
+        alias_review_id,
+    }
+
+    assert not (settings.wiki_dir / target_path).exists()
+    root_index = (settings.wiki_dir / "index.md").read_text(encoding="utf-8")
+    course_index = (settings.wiki_dir / "ada" / "index.md").read_text(encoding="utf-8")
+    write_log = (settings.wiki_dir / "write-log.md").read_text(encoding="utf-8")
+    assert "Delete target" not in root_index
+    assert "Delete target" not in course_index
+    assert f"wiki: delete {target_id} [deleted] by student" in write_log
+    assert body["commit"] == git(settings.wiki_dir, "rev-parse", "HEAD").strip()
+    assert git(settings.wiki_dir, "log", "-1", "--format=%s").strip() == (
+        f"wiki: delete {target_id} [deleted] by student"
+    )
+    commit_body = git(settings.wiki_dir, "log", "-1", "--format=%B")
+    assert f"Wiki-Page: {target_id}" in commit_body
+    assert "Wiki-Action: delete" in commit_body
+    assert "Wiki-Actor: student" in commit_body
+    assert "Wiki-Status: deleted" in commit_body
+    assert git(settings.wiki_dir, "log", "-1", "--format=%an").strip() == "student"
+    assert git(settings.wiki_dir, "status", "--porcelain") == ""
+    # The deleted Markdown remains recoverable from the previous Git commit.
+    assert "Delete target body with **markup**." in git(
+        settings.wiki_dir, "show", f"{previous_head}:{target_path}"
+    )
+
+    async with database.session() as session:
+        assert await session.get(WikiPageRow, target_id) is None
+        assert (
+            list(await session.scalars(select(WikiLink).where(WikiLink.page_id == target_id))) == []
+        )
+        assert (
+            list(
+                await session.scalars(select(WikiEvidence).where(WikiEvidence.page_id == target_id))
+            )
+            == []
+        )
+        assert (
+            list(
+                await session.scalars(
+                    select(WikiPageEmbedding).where(WikiPageEmbedding.page_id == target_id)
+                )
+            )
+            == []
+        )
+        assert (
+            list(
+                await session.scalars(
+                    select(ConceptEdge).where(ConceptEdge.source_page_id == target_id)
+                )
+            )
+            == []
+        )
+
+        linker_links = list(
+            await session.scalars(select(WikiLink).where(WikiLink.page_id == linker["id"]))
+        )
+        assert {link.target for link in linker_links} == {
+            target_id,
+            "../concepts/delete-target.md",
+        }
+        assert all(not link.resolved and link.target_page_id is None for link in linker_links)
+
+        rows = {str(row.id): row for row in await session.scalars(select(ReviewItem))}
+        for review_id in (target_review_id, alias_review_id):
+            row = rows[review_id]
+            assert row.status == "withdrawn"
+            assert row.decision is None
+            assert row.decided_by == "student"
+            assert row.decided_at is not None
+        assert rows[unrelated_review_id].status == "pending"
+        assert rows[unrelated_review_id].decision is None
+        assert rows[unrelated_review_id].decided_by is None
+
+    pending = await client.get("/api/review/items", params={"status": "pending"}, headers=headers)
+    assert pending.status_code == 200, pending.text
+    pending_ids = {item["id"] for item in pending.json()["items"]}
+    assert pending_ids == {unrelated_review_id}
+    withdrawn = await client.get(
+        "/api/review/items", params={"status": "withdrawn"}, headers=headers
+    )
+    assert withdrawn.status_code == 200, withdrawn.text
+    assert {item["id"] for item in withdrawn.json()["items"]} == {
+        target_review_id,
+        alias_review_id,
+    }
+    count = await client.get("/api/review/pending-count", headers=headers)
+    assert count.json()["pending_count"] == 1
+    decided = await client.post(
+        f"/api/review/items/{target_review_id}/decide",
+        json={"decision": "approved"},
+        headers=headers,
+    )
+    assert decided.status_code == 409
+    assert decided.json()["error"]["code"] == "review.item_closed"
+
+    for page_key in (target_id, alias_id):
+        gone = await client.get(f"/api/wiki/pages/{page_key}", headers=headers)
+        assert gone.status_code == 404
+        assert gone.json()["error"]["code"] == "wiki.page_not_found"
+        impact_gone = await client.get(f"/api/wiki/pages/{page_key}/delete-impact", headers=headers)
+        assert impact_gone.status_code == 404
+    repeated = await client.delete(f"/api/wiki/pages/{target_id}", headers=headers)
+    assert repeated.status_code == 404
+    assert repeated.json()["error"]["code"] == "wiki.page_not_found"
+
+    linker_page = (await client.get(f"/api/wiki/pages/{linker['id']}", headers=headers)).json()[
+        "page"
+    ]
+    assert linker_page["links"] == {}
+    assert target_id in linker_page["body"]
+    assert "../concepts/delete-target.md" in linker_page["body"]
+
+    audits = await client.get(
+        "/api/system/audit",
+        params={"action": "wiki.page.delete"},
+        headers=headers,
+    )
+    assert audits.status_code == 200, audits.text
+    items = audits.json()["items"]
+    assert len(items) == 1
+    audit = items[0]
+    assert audit["actor"] == "student"
+    assert audit["target_type"] == "wiki_page"
+    assert audit["target_id"] == target_id
+    details = audit["details"]
+    assert details["page_id"] == target_id
+    assert details["course"] == "ada"
+    assert details["type"] == "concept"
+    assert details["title"] == "Delete target"
+    assert details["path"] == target_path
+    assert details["previous_status"] == "draft"
+    assert details["commit"] == body["commit"]
+    assert details["aliases"] == [alias_id, alias_path]
+    assert details["incoming_links"] == [
+        {
+            "id": linker["id"],
+            "title": "Delete linker",
+            "targets": [target_id, "../concepts/delete-target.md"],
+        }
+    ]
+    assert set(details["withdrawn_review_ids"]) == {
+        target_review_id,
+        alias_review_id,
+    }

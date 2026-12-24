@@ -22,6 +22,17 @@ export const WIKI_TYPES: WikiPageType[] = [
   "note",
 ];
 
+export const WIKI_DELETABLE_TYPES: WikiPageType[] = [
+  "note",
+  "concept",
+  "synthesis",
+  "report",
+];
+
+export function isDeletableWikiPageType(type: WikiPageType): boolean {
+  return WIKI_DELETABLE_TYPES.includes(type);
+}
+
 export const WIKI_ORIGINS: WikiOrigin[] = [
   "official",
   "external",

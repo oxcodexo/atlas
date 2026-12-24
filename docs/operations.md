@@ -512,6 +512,16 @@ wiki/
   `ATLAS_WIKI_STALE_DRAFT_DAYS`.
 - Approved, deprecated, and withdrawn pages are read-only. Direct editor writes return
   `wiki.page_locked`; the review proposal path arrives with the review queue.
+- Wiki pages of type `note`, `concept`, `synthesis`, and `report` can be deleted
+  from the page view after a confirmation dialog lists incoming links and
+  pending review items. Deletion removes the Markdown file and its index rows
+  (links, evidence, embeddings, concepts), withdraws pending review items
+  (`withdrawn`), commits the deletion to Git with actor metadata, and writes a
+  `wiki.page.delete` audit row visible through System. Other pages keep their
+  Markdown links, but links to the deleted page render as “Page deleted”.
+  Generated source pages reject deletion with `409 wiki.source_page_not_deletable`
+  and follow their source. Git history is the only recovery path; there is no
+  Wiki Trash or undo UI.
 - `POST /api/wiki/reindex` rebuilds the PostgreSQL index from the Markdown files.
   Startup also reconciles the index, and sync removes rows whose files vanished.
 - Do not edit wiki files by hand while the service is running. If you do, call

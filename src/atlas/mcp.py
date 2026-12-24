@@ -120,7 +120,7 @@ PageStatus = Literal["draft", "approved", "deprecated"]
 WikiOrigin = Literal["official", "external", "student", "ai", "mixed"]
 ReviewKind = Literal["wiki_page", "quiz_item", "short_answer_grade", "exam_simulation"]
 ReviewTier = Literal["normal", "exam-critical"]
-ReviewStatus = Literal["pending", "approved", "rejected", "changes_requested"]
+ReviewStatus = Literal["pending", "approved", "rejected", "changes_requested", "withdrawn"]
 ReviewDecision = Literal["approved", "rejected", "changes_requested"]
 EXERCISE_ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9.-]{0,80}$")
 

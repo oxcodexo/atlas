@@ -393,6 +393,16 @@ retrying succeeds after those citations are removed. Historical quiz attempts
 and review citations stay stored and render unavailable citations without
 errors. Permanent deletion is audited and visible in System.
 
+Wiki pages of type **note**, **concept**, **synthesis**, and **report** can be
+deleted from the Wiki page view. Before deletion, a confirmation dialog lists
+incoming links and pending review items; confirming removes the Markdown file
+and its index rows (links, evidence, embeddings, and concepts), withdraws
+pending review items, and commits the deletion to Git with actor metadata. Other
+pages keep their links, but incoming links to the deleted page render as
+“Page deleted”; deletion is recorded as a `wiki.page.delete` audit row visible
+through System. Generated source pages expose no delete action and follow their
+source. Git history is the only recovery path; there is no Wiki Trash or undo UI.
+
 Open **Settings → Ingestion** to change formula enrichment, the LlamaParse
 fallback flag, and the quality threshold without editing `.env` or restarting
 the stack. Each setting shows its effective value, code default, reset value,
@@ -638,8 +648,10 @@ search filters and citation deep links, and logout.
 - `GET /api/wiki/pages/{id}` and `GET /api/wiki/pages/{id}/history` — page content, provenance, evidence, and Git history; page lookup resolves persisted alias ids (and alias paths on the page endpoint) to the current moved page.
 - `PUT /api/wiki/pages/{id}` and `POST /api/wiki/pages/{id}/revert` — edit or revert a draft note (CSRF required); approved pages return `wiki.page_locked`.
 - `POST /api/wiki/pages/{id}/approve` and `/deprecate` — approve a draft through the review rules or deprecate a page, committing the result to Git (CSRF required).
+- `GET /api/wiki/pages/{id}/delete-impact` — preview incoming links and pending review items before deleting a note, concept, synthesis, or report page; generated source pages return `409 wiki.source_page_not_deletable`.
+- `DELETE /api/wiki/pages/{id}` — delete an eligible page's Markdown file and index rows (links, evidence, embeddings, concepts), withdraw pending review items (`withdrawn`), commit the deletion to Git with actor metadata, and write a `wiki.page.delete` audit row; source pages return `409`, and missing or withdrawn pages return `404 wiki.page_not_found` (CSRF required).
 - `GET /api/wiki/lint` and `POST /api/wiki/reindex` — lint findings on demand and rebuild the database index from Markdown.
-- `GET /api/review/items` — list review items with `kind`, `tier`, `status`, and `course` filters.
+- `GET /api/review/items` — list review items with `kind`, `tier`, `status` (`pending`, `approved`, `rejected`, `changes_requested`, or `withdrawn`), and `course` filters.
 - `GET /api/review/pending-count` — total pending approval items, independent of list filters and page limits.
 - `GET /api/review/items/{id}` — review detail with the current/proposed diff, evidence status, and audit trail.
 - `POST /api/review/items` — submit a page, quiz item, or exam simulation for review (CSRF required).

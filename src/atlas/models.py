@@ -463,7 +463,7 @@ class ReviewItem(Base):
             name="ck_review_items_tier",
         ),
         CheckConstraint(
-            "status IN ('pending', 'approved', 'rejected', 'changes_requested')",
+            "status IN ('pending', 'approved', 'rejected', 'changes_requested', 'withdrawn')",
             name="ck_review_items_status",
         ),
         Index("ix_review_items_status_tier_created", "status", "tier", "created_at"),

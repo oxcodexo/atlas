@@ -53,7 +53,7 @@ async def test_migrations_are_idempotent_and_record_the_revision(postgres_url: s
     finally:
         await engine.dispose()
 
-    assert revision == "0019_source_trash_lifecycle"
+    assert revision == "0020_review_item_withdrawn"
     assert vector == "vector"
     assert {
         "users",
@@ -100,7 +100,7 @@ async def test_a_fresh_database_can_run_the_whole_migration_chain(postgres_url: 
             revision = await connection.scalar(text("SELECT version_num FROM alembic_version"))
     finally:
         await engine.dispose()
-    assert revision == "0019_source_trash_lifecycle"
+    assert revision == "0020_review_item_withdrawn"
 
 
 async def test_trash_migration_groups_archived_documents_and_infers_safe_states(
@@ -460,3 +460,69 @@ async def test_legacy_job_stages_are_backfilled_and_unknown_values_survive(
     assert "language" in constraint
     assert "'en'" in constraint
     assert "'fr'" in constraint
+
+
+async def test_withdrawn_review_items_downgrade_to_rejected(postgres_url: str) -> None:
+    up = _alembic(postgres_url, "upgrade", "head")
+    assert up.returncode == 0, up.stderr
+
+    withdrawn_id = uuid.uuid4()
+    plain_id = uuid.uuid4()
+    engine = create_async_engine(postgres_url)
+    try:
+        async with engine.begin() as connection:
+            await connection.execute(
+                text(
+                    "INSERT INTO review_items (id, kind, target_id, course, tier, "
+                    "status, title, requester, decision, decided_by, decided_at, "
+                    "proposed_content) VALUES "
+                    "(:withdrawn_id, 'wiki_page', 'ada.note.deleted', 'ada', 'normal', "
+                    "'withdrawn', 'Deleted note', 'student', NULL, 'student', "
+                    "now(), '{}'::jsonb), "
+                    "(:plain_id, 'wiki_page', 'ada.note.current', 'ada', 'normal', "
+                    "'pending', 'Current note', 'student', NULL, NULL, NULL, "
+                    "'{}'::jsonb)"
+                ),
+                {"withdrawn_id": withdrawn_id, "plain_id": plain_id},
+            )
+    finally:
+        await engine.dispose()
+
+    down = _alembic(postgres_url, "downgrade", "0019_source_trash_lifecycle")
+    assert down.returncode == 0, down.stderr
+
+    engine = create_async_engine(postgres_url)
+    try:
+        async with engine.connect() as connection:
+            rows = {
+                row["id"]: row
+                for row in (
+                    await connection.execute(
+                        text(
+                            "SELECT id, status, decision, decided_by, decided_at FROM review_items"
+                        )
+                    )
+                )
+                .mappings()
+                .all()
+            }
+            constraint = await connection.scalar(
+                text(
+                    "SELECT pg_get_constraintdef(oid) FROM pg_constraint "
+                    "WHERE conname = 'ck_review_items_status'"
+                )
+            )
+    finally:
+        await engine.dispose()
+
+    assert rows[withdrawn_id]["status"] == "rejected"
+    assert rows[withdrawn_id]["decision"] == "rejected"
+    assert rows[withdrawn_id]["decided_by"] == "student"
+    assert rows[withdrawn_id]["decided_at"] is not None
+    assert rows[plain_id]["status"] == "pending"
+    assert rows[plain_id]["decision"] is None
+    assert constraint is not None
+    assert "withdrawn" not in constraint
+
+    restore = _alembic(postgres_url, "upgrade", "head")
+    assert restore.returncode == 0, restore.stderr

@@ -976,6 +976,59 @@ export async function getWikiEvidence(
   );
 }
 
+export interface WikiDeleteIncomingLink {
+  id: string;
+  title: string;
+  path: string;
+  course: SourceCourse;
+  type: WikiPageType;
+  status: WikiStatus;
+  targets: string[];
+}
+
+export interface WikiDeletePendingReview {
+  id: string;
+  kind: ReviewKind;
+  target_id: string;
+  course: SourceCourse;
+  tier: ReviewTier;
+  status: ReviewStatus;
+  title: string;
+  requester: string;
+  assignee: string | null;
+  reason: string | null;
+  created_at: string | null;
+}
+
+export interface WikiDeleteImpact {
+  page: WikiPageSummary;
+  incoming_links: WikiDeleteIncomingLink[];
+  pending_reviews: WikiDeletePendingReview[];
+}
+
+export interface WikiDeleteResponse {
+  page: Omit<WikiPageSummary, "status"> & { status: "deleted" };
+  commit: string;
+  withdrawn_review_ids: string[];
+}
+
+export async function getWikiDeleteImpact(
+  pageId: string,
+): Promise<WikiDeleteImpact> {
+  return request<WikiDeleteImpact>(
+    `/api/wiki/pages/${encodeURIComponent(pageId)}/delete-impact`,
+  );
+}
+
+export async function deleteWikiPage(
+  pageId: string,
+): Promise<WikiDeleteResponse> {
+  return request<WikiDeleteResponse>(
+    `/api/wiki/pages/${encodeURIComponent(pageId)}`,
+    { method: "DELETE" },
+  );
+}
+
 export interface CreateWikiNoteInput {
   course: SourceCourse;
   title: string;
@@ -1083,7 +1136,8 @@ export type ReviewStatus =
   | "pending"
   | "approved"
   | "rejected"
-  | "changes_requested";
+  | "changes_requested"
+  | "withdrawn";
 export type ReviewDecision = "approved" | "rejected" | "changes_requested";
 
 export interface ReviewContent {

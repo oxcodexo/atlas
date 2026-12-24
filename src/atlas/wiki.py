@@ -35,7 +35,17 @@ from atlas.evidence import (
     normalize_text,
 )
 from atlas.formats import format_for_media_type
-from atlas.models import ConceptEdge, Source, SourcePage, WikiEvidence, WikiLink, utcnow
+from atlas.models import (
+    AuditLog,
+    ConceptEdge,
+    ReviewItem,
+    Source,
+    SourcePage,
+    WikiEvidence,
+    WikiLink,
+    WikiPageEmbedding,
+    utcnow,
+)
 from atlas.models import WikiPage as WikiPageRow
 from atlas.scopes import COURSE_CODES
 from atlas.sensitivity import COURSE_SENSITIVITY, may_leave_machine
@@ -129,6 +139,16 @@ class WikiNotEditable(WikiError):
             "Only student notes can be edited in the normal editor.",
             status_code=403,
             details={"page_id": page_id},
+        )
+
+
+class WikiNotDeletable(WikiError):
+    def __init__(self, page_id: str) -> None:
+        super().__init__(
+            "wiki.source_page_not_deletable",
+            "Generated source pages follow their source and cannot be deleted from the wiki.",
+            status_code=409,
+            details={"page_id": page_id, "type": "source"},
         )
 
 
@@ -590,6 +610,55 @@ def page_link_map(page: WikiPageRecord, pages: list[WikiPageRecord]) -> dict[str
         if target_page is not None:
             links[target] = target_page.id
     return links
+
+
+def incoming_page_links(
+    page: WikiPageRecord,
+    pages: list[WikiPageRecord],
+) -> list[dict[str, Any]]:
+    """Return summaries of active pages whose links resolve to ``page``."""
+
+    by_id, by_path = _page_lookup_maps(pages)
+    incoming: list[dict[str, Any]] = []
+    for source_page in sorted(
+        pages,
+        key=lambda item: (item.course, item.title.casefold(), item.id),
+    ):
+        if source_page.id == page.id or source_page.status == "withdrawn":
+            continue
+        targets: list[str] = []
+        for link in extract_links(source_page):
+            target = str(link["target"])
+            if link["kind"] == "wiki":
+                target_page = by_id.get(target)
+            else:
+                target_page = by_path.get(resolve_markdown_target(source_page, target))
+            if target_page is not None and target_page.id == page.id and target not in targets:
+                targets.append(target)
+        if targets:
+            incoming.append(
+                {
+                    "id": source_page.id,
+                    "title": source_page.title,
+                    "path": source_page.path,
+                    "course": source_page.course,
+                    "type": source_page.type,
+                    "status": source_page.status,
+                    "targets": targets,
+                }
+            )
+    return incoming
+
+
+def deletable_page(pages: list[WikiPageRecord], page_id: str) -> WikiPageRecord:
+    """Resolve a page for deletion, rejecting source and hidden pages."""
+
+    page = _resolve_page(pages, page_id)
+    if page is None or page.status == "withdrawn":
+        raise WikiNotFound(page_id)
+    if page.type == "source":
+        raise WikiNotDeletable(page.id)
+    return page
 
 
 def extract_links(page: WikiPageRecord) -> list[dict[str, Any]]:
@@ -2093,6 +2162,152 @@ class WikiService:
             if page is None or page.status == "withdrawn":
                 raise WikiNotFound(page_id)
             return page, page_link_map(page, pages)
+
+    def _review_target_ids(self, page: WikiPageRecord) -> list[str]:
+        return list(dict.fromkeys([page.id, *page.aliases]))
+
+    async def _pending_page_reviews(
+        self,
+        session: AsyncSession,
+        page: WikiPageRecord,
+    ) -> list[ReviewItem]:
+        rows = await session.scalars(
+            select(ReviewItem)
+            .where(
+                ReviewItem.kind == "wiki_page",
+                ReviewItem.target_id.in_(self._review_target_ids(page)),
+                ReviewItem.status == "pending",
+            )
+            .order_by(ReviewItem.created_at, ReviewItem.id)
+        )
+        return list(rows)
+
+    @staticmethod
+    def _pending_review_summary(row: ReviewItem) -> dict[str, Any]:
+        return {
+            "id": str(row.id),
+            "kind": row.kind,
+            "target_id": row.target_id,
+            "course": row.course,
+            "tier": row.tier,
+            "status": row.status,
+            "title": row.title,
+            "requester": row.requester,
+            "assignee": row.assignee,
+            "reason": row.reason,
+            "created_at": isoformat(row.created_at),
+        }
+
+    async def delete_impact(
+        self,
+        session: AsyncSession,
+        page_id: str,
+    ) -> dict[str, Any]:
+        """Describe incoming links and pending reviews before page deletion."""
+
+        async with self._lock:
+            pages, _ = self.repository.read_all()
+            page = deletable_page(pages, page_id)
+            incoming = incoming_page_links(page, pages)
+            pending = await self._pending_page_reviews(session, page)
+            return {
+                "page": page_summary(page),
+                "incoming_links": incoming,
+                "pending_reviews": [self._pending_review_summary(row) for row in pending],
+            }
+
+    async def delete_page(
+        self,
+        session: AsyncSession,
+        *,
+        actor: str,
+        page_id: str,
+    ) -> dict[str, Any]:
+        """Delete an eligible page's Markdown, index rows, and pending reviews."""
+
+        async with self._lock:
+            pages, _ = self.repository.read_all()
+            page = deletable_page(pages, page_id)
+            incoming = incoming_page_links(page, pages)
+            pending = await self._pending_page_reviews(session, page)
+
+            self.repository.delete_page(page)
+            remaining, _ = self.repository.read_all()
+            self.repository.generate_support_files(
+                remaining,
+                pending={
+                    "actor": actor,
+                    "action": "delete",
+                    "page_id": page.id,
+                    "status": "deleted",
+                },
+            )
+            commit = self.repository.commit(
+                actor=actor,
+                action="delete",
+                page_id=page.id,
+                status="deleted",
+            )
+            if commit is None:
+                commit = self.repository.deletion_commit(page)
+
+            now = utcnow()
+            withdrawn_ids: list[str] = []
+            for row in pending:
+                row.status = "withdrawn"
+                row.decision = None
+                row.decided_by = actor
+                row.decided_at = now
+                row.updated_at = now
+                withdrawn_ids.append(str(row.id))
+
+            await session.execute(
+                delete(WikiPageEmbedding).where(WikiPageEmbedding.page_id == page.id)
+            )
+            await session.execute(delete(WikiLink).where(WikiLink.page_id == page.id))
+            await session.execute(delete(WikiEvidence).where(WikiEvidence.page_id == page.id))
+            await session.execute(delete(ConceptEdge).where(ConceptEdge.source_page_id == page.id))
+            # Re-sync the remaining pages so links to the deleted page become
+            # unresolved and the stale database mirror row is removed.
+            await self._sync(session, commit=False)
+
+            session.add(
+                AuditLog(
+                    actor=actor,
+                    action="wiki.page.delete",
+                    target_type="wiki_page",
+                    target_id=page.id,
+                    details=json_safe(
+                        {
+                            "page_id": page.id,
+                            "course": page.course,
+                            "type": page.type,
+                            "title": page.title,
+                            "path": page.path,
+                            "previous_status": page.status,
+                            "commit": commit,
+                            "aliases": page.aliases,
+                            "incoming_links": [
+                                {
+                                    "id": item["id"],
+                                    "title": item["title"],
+                                    "targets": item["targets"],
+                                }
+                                for item in incoming
+                            ],
+                            "withdrawn_review_ids": withdrawn_ids,
+                        }
+                    ),
+                )
+            )
+            await session.commit()
+
+            deleted_summary = {**page_summary(page), "status": "deleted"}
+            return {
+                "page": deleted_summary,
+                "commit": commit,
+                "withdrawn_review_ids": withdrawn_ids,
+            }
 
     async def history(self, page_id: str) -> list[dict[str, Any]]:
         async with self._lock:
