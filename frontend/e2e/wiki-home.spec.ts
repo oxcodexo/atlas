@@ -73,6 +73,7 @@ function detailPage(
     body: "# Body\n\nContent.",
     editable: true,
     links: {},
+    deleted_links: [],
     frontmatter: {},
     reviewed_by: null,
     reviewed_at: null,

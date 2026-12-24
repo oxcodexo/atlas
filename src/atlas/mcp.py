@@ -65,7 +65,7 @@ from atlas.retrieval import (
     wiki_payload,
     wiki_signals,
 )
-from atlas.review import ReviewService, _content_text, _diff_lines
+from atlas.review import ReviewService, ReviewStatus, _content_text, _diff_lines
 from atlas.sandbox import SandboxClient, SandboxError, SandboxStatus
 from atlas.scopes import COURSE_CODES, MCP_SCOPES, Course, SourceKind
 from atlas.search import reciprocal_rank_fusion
@@ -120,7 +120,6 @@ PageStatus = Literal["draft", "approved", "deprecated"]
 WikiOrigin = Literal["official", "external", "student", "ai", "mixed"]
 ReviewKind = Literal["wiki_page", "quiz_item", "short_answer_grade", "exam_simulation"]
 ReviewTier = Literal["normal", "exam-critical"]
-ReviewStatus = Literal["pending", "approved", "rejected", "changes_requested", "withdrawn"]
 ReviewDecision = Literal["approved", "rejected", "changes_requested"]
 EXERCISE_ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9.-]{0,80}$")
 

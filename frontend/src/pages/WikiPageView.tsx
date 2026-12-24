@@ -70,6 +70,23 @@ function DeletedWikiLink() {
 const linkClass =
   "inline-flex items-center gap-1 text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2";
 
+const markdownClass = [
+  "wiki-markdown text-sm leading-[1.65] text-foreground",
+  "[&>:first-child]:mt-0 [&>:last-child]:mb-0",
+  "[&_h1]:mt-6 [&_h1]:mb-2 [&_h1]:text-[1.7rem] [&_h1]:font-bold [&_h1]:leading-tight",
+  "[&_h2]:mt-6 [&_h2]:mb-2 [&_h2]:text-[1.25rem] [&_h2]:font-semibold",
+  "[&_h3]:mt-5 [&_h3]:mb-2 [&_h3]:text-base [&_h3]:font-semibold",
+  "[&_p]:mb-3 [&_ul]:mb-3 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:mb-3 [&_ol]:list-decimal [&_ol]:pl-5 [&_li]:my-1",
+  "[&_code]:rounded-md [&_code]:bg-muted [&_code]:px-1 [&_code]:py-0.5 [&_code]:text-[0.88em]",
+  "[&_pre]:mb-3 [&_pre]:overflow-x-auto [&_pre]:rounded-lg [&_pre]:bg-muted/60 [&_pre]:p-3",
+  "[&_pre_code]:bg-transparent [&_pre_code]:p-0",
+  "[&_blockquote]:mb-3 [&_blockquote]:border-l-[3px] [&_blockquote]:border-primary [&_blockquote]:pl-4 [&_blockquote]:text-muted-foreground",
+  "[&_table]:mb-3 [&_table]:w-full [&_table]:border-collapse",
+  "[&_th]:border [&_th]:border-border [&_th]:px-2 [&_th]:py-1.5 [&_th]:text-left",
+  "[&_td]:border [&_td]:border-border [&_td]:px-2 [&_td]:py-1.5 [&_td]:text-left",
+  "[&_a]:text-primary [&_a]:underline-offset-4 hover:[&_a]:underline",
+].join(" ");
+
 export function WikiPageView() {
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
@@ -540,7 +557,7 @@ export function WikiPageView() {
         </Card>
       ) : (
         <Card className="p-5 sm:p-6">
-          <div className="wiki-markdown text-sm leading-relaxed text-foreground">
+          <div className={markdownClass}>
             <Markdown
               remarkPlugins={[remarkGfm]}
               components={{
@@ -557,11 +574,18 @@ export function WikiPageView() {
                       target = rawTarget;
                     }
                     const resolved = page.links[target];
-                    if (!resolved) {
+                    if (resolved) {
+                      return (
+                        <Link to={`/wiki/${encodeURIComponent(resolved)}`}>
+                          {children}
+                        </Link>
+                      );
+                    }
+                    if (page.deleted_links.includes(target)) {
                       return <DeletedWikiLink />;
                     }
                     return (
-                      <Link to={`/wiki/${encodeURIComponent(resolved)}`}>
+                      <Link to={`/wiki/${encodeURIComponent(target)}`}>
                         {children}
                       </Link>
                     );
@@ -574,7 +598,7 @@ export function WikiPageView() {
                       </Link>
                     );
                   }
-                  if (href.endsWith(".md")) {
+                  if (page.deleted_links.includes(href)) {
                     return <DeletedWikiLink />;
                   }
                   if (

@@ -1095,68 +1095,6 @@ textarea:focus {
   min-height: 12rem;
 }
 
-.wiki-markdown {
-  line-height: 1.65;
-}
-
-.wiki-markdown h1,
-.wiki-markdown h2,
-.wiki-markdown h3 {
-  margin: 1.4rem 0 0.5rem;
-}
-
-.wiki-markdown h1 {
-  font-size: 1.7rem;
-}
-
-.wiki-markdown h2 {
-  font-size: 1.25rem;
-}
-
-.wiki-markdown p,
-.wiki-markdown ul,
-.wiki-markdown ol {
-  margin: 0 0 0.8rem;
-}
-
-.wiki-markdown code {
-  padding: 0.12rem 0.3rem;
-  border-radius: 0.3rem;
-  background: var(--muted);
-  font-size: 0.88em;
-}
-
-.wiki-markdown pre {
-  overflow-x: auto;
-  padding: 0.8rem;
-  border-radius: 0.6rem;
-  background: var(--card);
-}
-
-.wiki-markdown pre code {
-  padding: 0;
-  background: transparent;
-}
-
-.wiki-markdown blockquote {
-  margin: 0 0 0.8rem;
-  padding-left: 0.9rem;
-  border-left: 3px solid var(--primary);
-  color: var(--muted-foreground);
-}
-
-.wiki-markdown table {
-  width: 100%;
-  border-collapse: collapse;
-}
-
-.wiki-markdown th,
-.wiki-markdown td {
-  padding: 0.45rem 0.55rem;
-  border: 1px solid var(--border);
-  text-align: left;
-}
-
 .wiki-evidence,
 .wiki-history {
   display: grid;

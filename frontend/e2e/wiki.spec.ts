@@ -47,6 +47,7 @@ function wikiDetail(id: string, type: string) {
     body: "# Body\n\nContent.",
     editable: type !== "source",
     links: {},
+    deleted_links: [],
     frontmatter: {},
     reviewed_by: null,
     reviewed_at: null,
@@ -208,7 +209,7 @@ test("offers deletion only on eligible page types and shows impact before confir
         deleteRequests += 1;
         await route.fulfill({
           json: {
-            page: { ...target, status: "deleted" },
+            page: { ...target, status: undefined },
             commit: "abc123",
             withdrawn_review_ids: ["review-1"],
           },
@@ -362,7 +363,11 @@ test("deletes a wiki page, renders deleted links, and records the audit", async 
     "Proposal submitted",
   );
 
-  await createNote(page, linkerTitle, `# Linker\n\nSee [[${targetId}]].`);
+  await createNote(
+    page,
+    linkerTitle,
+    `# Linker\n\nSee [[${targetId}]] and [external](https://example.com/guide.md).`,
+  );
   await expect(page).toHaveURL(new RegExp(`/wiki/${linkerId}$`));
   await expect(
     page.locator(".wiki-markdown").getByRole("link", { name: targetId }),
@@ -393,6 +398,9 @@ test("deletes a wiki page, renders deleted links, and records the audit", async 
   await expect(
     page.locator(".wiki-markdown").getByRole("link", { name: targetId }),
   ).toHaveCount(0);
+  await expect(
+    page.locator(".wiki-markdown").getByRole("link", { name: "external" }),
+  ).toHaveAttribute("href", "https://example.com/guide.md");
 
   await page.goto("/system");
   await expect(page.getByText("Recent audit events")).toBeVisible();

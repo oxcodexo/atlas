@@ -75,15 +75,23 @@ def _review(request: Request) -> ReviewService:
     return ReviewService(request.app.state.settings, _wiki(request))
 
 
+def _page_payload(
+    page: WikiPageRecord,
+    links: dict[str, str],
+    deleted_links: list[str],
+) -> dict[str, Any]:
+    return {**page_dict(page, links=links), "deleted_links": deleted_links}
+
+
 async def _write_response(
     service: WikiService,
     page: WikiPageRecord,
     lint: dict[str, Any],
     commit: str | None,
 ) -> dict[str, Any]:
-    _, links = await service.get_page(page.id)
+    _, links, deleted_links = await service.get_page_detail(page.id)
     return {
-        "page": page_dict(page, links=links),
+        "page": _page_payload(page, links, deleted_links),
         "lint": lint,
         "commit": commit,
     }
@@ -175,8 +183,8 @@ async def get_page(
     request: Request,
     session: Annotated[AuthSession, Depends(get_current_session)],
 ) -> dict[str, Any]:
-    page, links = await _wiki(request).get_page(page_id)
-    return {"page": page_dict(page, links=links)}
+    page, links, deleted_links = await _wiki(request).get_page_detail(page_id)
+    return {"page": _page_payload(page, links, deleted_links)}
 
 
 @router.put("/pages/{page_id}")
@@ -341,5 +349,5 @@ async def get_page_by_alias_path(
     request: Request,
     session: Annotated[AuthSession, Depends(get_current_session)],
 ) -> dict[str, Any]:
-    page, links = await _wiki(request).get_page(page_path)
-    return {"page": page_dict(page, links=links)}
+    page, links, deleted_links = await _wiki(request).get_page_detail(page_path)
+    return {"page": _page_payload(page, links, deleted_links)}

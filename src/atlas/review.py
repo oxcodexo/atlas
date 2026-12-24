@@ -48,6 +48,7 @@ from atlas.wiki import (
 REVIEW_KINDS = ("wiki_page", "quiz_item", "short_answer_grade", "exam_simulation")
 REVIEW_TIERS = ("normal", "exam-critical")
 REVIEW_DECISIONS = ("approved", "rejected", "changes_requested")
+ReviewStatus = Literal["pending", "approved", "rejected", "changes_requested", "withdrawn"]
 WIKI_PROPOSAL_KEYS = {"title", "body", "tags", "concepts", "sources"}
 EVIDENCE_BLOCK_MESSAGES = {
     "review.evidence.missing": "No evidence records were supplied.",

@@ -12,13 +12,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from atlas.api.common import actor_name, refresh_embedding
 from atlas.api.deps import get_current_session, get_db, require_session_csrf
 from atlas.models import AuthSession
-from atlas.review import ReviewError, ReviewService
+from atlas.review import ReviewError, ReviewService, ReviewStatus
 from atlas.scopes import Course
 from atlas.wiki import WikiService
 
 ReviewKind = Literal["wiki_page", "quiz_item", "short_answer_grade", "exam_simulation"]
 ReviewTier = Literal["normal", "exam-critical"]
-ReviewStatus = Literal["pending", "approved", "rejected", "changes_requested", "withdrawn"]
 ReviewDecision = Literal["approved", "rejected", "changes_requested"]
 
 router = APIRouter(prefix="/api/review", tags=["review"])

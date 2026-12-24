@@ -833,6 +833,7 @@ export interface WikiPage extends WikiPageSummary {
   body: string;
   editable: boolean;
   links: Record<string, string>;
+  deleted_links: string[];
   frontmatter: Record<string, unknown>;
   reviewed_by: string | null;
   reviewed_at: string | null;
@@ -1006,8 +1007,10 @@ export interface WikiDeleteImpact {
   pending_reviews: WikiDeletePendingReview[];
 }
 
+export type DeletedWikiPage = Omit<WikiPageSummary, "status">;
+
 export interface WikiDeleteResponse {
-  page: Omit<WikiPageSummary, "status"> & { status: "deleted" };
+  page: DeletedWikiPage;
   commit: string;
   withdrawn_review_ids: string[];
 }

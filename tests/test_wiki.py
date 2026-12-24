@@ -333,12 +333,18 @@ async def test_wiki_page_links_resolve_for_in_app_navigation(
     linked = (
         await create_note(client, headers, title="Linked target", body="Target body.")
     ).json()["page"]
+    routed = (
+        await create_note(client, headers, title="Routed target", body="Routed body.")
+    ).json()["page"]
     source = (
         await create_note(
             client,
             headers,
             title="Source note",
-            body=f"See [[{linked['id']}]] or [relative](linked-target.md).",
+            body=(
+                f"See [[{linked['id']}]], [relative](linked-target.md), "
+                f"[route](/wiki/{routed['id']}), or [external](https://example.com/x.md)."
+            ),
         )
     ).json()["page"]
 
@@ -346,7 +352,9 @@ async def test_wiki_page_links_resolve_for_in_app_navigation(
     assert page["links"] == {
         linked["id"]: linked["id"],
         "linked-target.md": linked["id"],
+        routed["id"]: routed["id"],
     }
+    assert page["deleted_links"] == []
 
 
 async def test_non_note_drafts_can_be_approved_but_not_edited_or_reverted(
@@ -785,6 +793,7 @@ async def test_delete_impact_lists_incoming_links_and_pending_reviews(
     target_id = "ada.concept.delete-me"
     alias_id = "ada.concept.delete-me-old"
     alias_path = "ada/concepts/delete-me-old.md"
+    target_path = "ada/concepts/delete-me.md"
     _write_page(
         settings.wiki_dir,
         course="ada",
@@ -844,6 +853,16 @@ async def test_delete_impact_lists_incoming_links_and_pending_reviews(
         headers=headers,
     )
     assert alias_review.status_code == 201, alias_review.text
+    path_review = await client.post(
+        "/api/review/items",
+        json={
+            "kind": "wiki_page",
+            "target_id": target_path,
+            "reason": "Check path before deletion.",
+        },
+        headers=headers,
+    )
+    assert path_review.status_code == 201, path_review.text
     unrelated_review = await client.post(
         "/api/review/items",
         json={
@@ -887,8 +906,8 @@ async def test_delete_impact_lists_incoming_links_and_pending_reviews(
         ]
 
         pending = impact["pending_reviews"]
-        assert {item["target_id"] for item in pending} == {target_id, alias_id}
-        assert len(pending) == 2
+        assert {item["target_id"] for item in pending} == {target_id, alias_id, target_path}
+        assert len(pending) == 3
         for item in pending:
             assert item["kind"] == "wiki_page"
             assert item["course"] == "ada"
@@ -900,6 +919,7 @@ async def test_delete_impact_lists_incoming_links_and_pending_reviews(
             assert item["reason"] in {
                 "Check target before deletion.",
                 "Check alias before deletion.",
+                "Check path before deletion.",
             }
             assert item["created_at"]
 
@@ -983,7 +1003,10 @@ async def test_deleting_wiki_page_removes_index_rows_commits_git_withdraws_revie
             client,
             headers,
             title="Delete linker",
-            body=(f"Still links to [[{target_id}]] and [relative](../concepts/delete-target.md)."),
+            body=(
+                f"Still links to [[{target_id}]] and [relative](../concepts/delete-target.md). "
+                "Also see [external](https://example.com/guide.md) and [missing](never-created.md)."
+            ),
         )
     ).json()["page"]
     unrelated = (await create_note(client, headers, title="Unrelated pending note")).json()["page"]
@@ -1010,6 +1033,17 @@ async def test_deleting_wiki_page_removes_index_rows_commits_git_withdraws_revie
     )
     assert alias_review.status_code == 201, alias_review.text
     alias_review_id = alias_review.json()["item"]["id"]
+    path_review = await client.post(
+        "/api/review/items",
+        json={
+            "kind": "wiki_page",
+            "target_id": target_path,
+            "reason": "Path review.",
+        },
+        headers=headers,
+    )
+    assert path_review.status_code == 201, path_review.text
+    path_review_id = path_review.json()["item"]["id"]
     unrelated_review = await client.post(
         "/api/review/items",
         json={
@@ -1049,11 +1083,14 @@ async def test_deleting_wiki_page_removes_index_rows_commits_git_withdraws_revie
     assert deleted.status_code == 200, deleted.text
     body = deleted.json()
     assert body["page"]["id"] == target_id
-    assert body["page"]["status"] == "deleted"
+    assert body["page"]["title"] == "Delete target"
+    assert body["page"]["path"] == target_path
+    assert "status" not in body["page"]
     assert len(body["commit"]) == 40
     assert set(body["withdrawn_review_ids"]) == {
         target_review_id,
         alias_review_id,
+        path_review_id,
     }
 
     assert not (settings.wiki_dir / target_path).exists()
@@ -1113,11 +1150,12 @@ async def test_deleting_wiki_page_removes_index_rows_commits_git_withdraws_revie
         assert {link.target for link in linker_links} == {
             target_id,
             "../concepts/delete-target.md",
+            "never-created.md",
         }
         assert all(not link.resolved and link.target_page_id is None for link in linker_links)
 
         rows = {str(row.id): row for row in await session.scalars(select(ReviewItem))}
-        for review_id in (target_review_id, alias_review_id):
+        for review_id in (target_review_id, alias_review_id, path_review_id):
             row = rows[review_id]
             assert row.status == "withdrawn"
             assert row.decision is None
@@ -1138,6 +1176,7 @@ async def test_deleting_wiki_page_removes_index_rows_commits_git_withdraws_revie
     assert {item["id"] for item in withdrawn.json()["items"]} == {
         target_review_id,
         alias_review_id,
+        path_review_id,
     }
     count = await client.get("/api/review/pending-count", headers=headers)
     assert count.json()["pending_count"] == 1
@@ -1163,6 +1202,10 @@ async def test_deleting_wiki_page_removes_index_rows_commits_git_withdraws_revie
         "page"
     ]
     assert linker_page["links"] == {}
+    assert linker_page["deleted_links"] == [
+        target_id,
+        "../concepts/delete-target.md",
+    ]
     assert target_id in linker_page["body"]
     assert "../concepts/delete-target.md" in linker_page["body"]
 
@@ -1197,4 +1240,5 @@ async def test_deleting_wiki_page_removes_index_rows_commits_git_withdraws_revie
     assert set(details["withdrawn_review_ids"]) == {
         target_review_id,
         alias_review_id,
+        path_review_id,
     }

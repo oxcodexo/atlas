@@ -20,6 +20,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal, cast
+from urllib.parse import unquote
 
 import yaml
 from sqlalchemy import case, delete, func, or_, select
@@ -62,6 +63,7 @@ COURSE_TITLES = {
     "berners": "Web Development & Hybrid REST APIs",
 }
 PAGE_TYPES = ("concept", "source", "synthesis", "report", "note")
+DELETABLE_PAGE_TYPES = ("note", "concept", "synthesis", "report")
 COLLECTIONS = {
     "concept": "concepts",
     "source": "sources",
@@ -143,12 +145,12 @@ class WikiNotEditable(WikiError):
 
 
 class WikiNotDeletable(WikiError):
-    def __init__(self, page_id: str) -> None:
+    def __init__(self, page_id: str, page_type: str = "source") -> None:
         super().__init__(
             "wiki.source_page_not_deletable",
             "Generated source pages follow their source and cannot be deleted from the wiki.",
             status_code=409,
-            details={"page_id": page_id, "type": "source"},
+            details={"page_id": page_id, "type": page_type},
         )
 
 
@@ -595,21 +597,46 @@ def _resolve_page(pages: list[WikiPageRecord], key: str) -> WikiPageRecord | Non
     return by_id.get(key) or by_path.get(key)
 
 
+def _resolve_link_target(
+    page: WikiPageRecord,
+    link: dict[str, Any],
+    by_id: dict[str, WikiPageRecord],
+    by_path: dict[str, WikiPageRecord],
+) -> WikiPageRecord | None:
+    target = str(link["target"])
+    if link["kind"] == "wiki":
+        return by_id.get(target) or by_path.get(target)
+    return by_path.get(resolve_markdown_target(page, target))
+
+
 def page_link_map(page: WikiPageRecord, pages: list[WikiPageRecord]) -> dict[str, str]:
     """Map raw Markdown link targets to stable page ids for in-app navigation."""
     by_id, by_path = _page_lookup_maps(pages)
     links: dict[str, str] = {}
     for link in extract_links(page):
-        target = str(link["target"])
-        if link["kind"] == "wiki":
-            target_page = by_id.get(target)
-            if target_page is not None:
-                links[target] = target_page.id
-            continue
-        target_page = by_path.get(resolve_markdown_target(page, target))
+        target_page = _resolve_link_target(page, link, by_id, by_path)
         if target_page is not None:
-            links[target] = target_page.id
+            links[str(link["target"])] = target_page.id
     return links
+
+
+def deleted_link_targets(
+    page: WikiPageRecord,
+    pages: list[WikiPageRecord],
+    deleted_keys: set[str],
+) -> list[str]:
+    """Return raw link targets whose previously existing page was deleted."""
+
+    by_id, by_path = _page_lookup_maps(pages)
+    targets: list[str] = []
+    for link in extract_links(page):
+        target = str(link["target"])
+        if _resolve_link_target(page, link, by_id, by_path) is not None:
+            continue
+        key = target if link["kind"] == "wiki" else resolve_markdown_target(page, target)
+        if key in deleted_keys and target not in targets:
+            targets.append(target)
+    return targets
 
 
 def incoming_page_links(
@@ -629,10 +656,7 @@ def incoming_page_links(
         targets: list[str] = []
         for link in extract_links(source_page):
             target = str(link["target"])
-            if link["kind"] == "wiki":
-                target_page = by_id.get(target)
-            else:
-                target_page = by_path.get(resolve_markdown_target(source_page, target))
+            target_page = _resolve_link_target(source_page, link, by_id, by_path)
             if target_page is not None and target_page.id == page.id and target not in targets:
                 targets.append(target)
         if targets:
@@ -651,13 +675,13 @@ def incoming_page_links(
 
 
 def deletable_page(pages: list[WikiPageRecord], page_id: str) -> WikiPageRecord:
-    """Resolve a page for deletion, rejecting source and hidden pages."""
+    """Resolve a page for deletion, rejecting non-deletable and hidden pages."""
 
     page = _resolve_page(pages, page_id)
     if page is None or page.status == "withdrawn":
         raise WikiNotFound(page_id)
-    if page.type == "source":
-        raise WikiNotDeletable(page.id)
+    if page.type not in DELETABLE_PAGE_TYPES:
+        raise WikiNotDeletable(page.id, page.type)
     return page
 
 
@@ -673,9 +697,15 @@ def extract_links(page: WikiPageRecord) -> list[dict[str, Any]]:
 
     for match in MARKDOWN_LINK_RE.finditer(page.body):
         target = match.group(1).strip()
-        if not target or target.startswith(EXTERNAL_LINK_PREFIXES):
+        if not target:
             continue
-        if not target.endswith(".md"):
+        if target.startswith("/wiki/"):
+            wiki_target = unquote(target[len("/wiki/") :])
+            if wiki_target and ("wiki", wiki_target) not in seen:
+                seen.add(("wiki", wiki_target))
+                links.append({"kind": "wiki", "target": wiki_target})
+            continue
+        if target.startswith(EXTERNAL_LINK_PREFIXES) or not target.endswith(".md"):
             continue
         if ("markdown", target) not in seen:
             seen.add(("markdown", target))
@@ -845,6 +875,62 @@ class WikiRepository:
             return None
         commit = result.stdout.strip()
         return commit or None
+
+    def deleted_page_keys(self) -> set[str]:
+        """Return ids, paths, and aliases recorded by prior deletion commits."""
+
+        if not (self.root / ".git").is_dir():
+            return set()
+        log = self._git(
+            "log",
+            "--format=%H%x1f%B%x1e",
+            "--fixed-strings",
+            "--grep=Wiki-Action: delete",
+            check=False,
+        )
+        if log.returncode != 0 or not log.stdout.strip():
+            return set()
+        keys: set[str] = set()
+        for record in log.stdout.split("\x1e"):
+            record = record.strip("\n")
+            if not record:
+                continue
+            fields = record.split("\x1f", 1)
+            if len(fields) != 2:
+                continue
+            commit, message = fields[0].strip(), fields[1]
+            if not re.search(r"^Wiki-Action: delete$", message, re.MULTILINE):
+                continue
+            page_match = re.search(r"^Wiki-Page: (.+)$", message, re.MULTILINE)
+            if page_match:
+                keys.add(page_match.group(1).strip())
+            diff = self._git(
+                "diff-tree",
+                "--no-commit-id",
+                "--name-only",
+                "-r",
+                "--diff-filter=D",
+                commit,
+                check=False,
+            )
+            for path in diff.stdout.splitlines():
+                path = path.strip()
+                if not path:
+                    continue
+                keys.add(path)
+                previous = self._git("show", f"{commit}^:{path}", check=False)
+                if previous.returncode != 0:
+                    continue
+                try:
+                    data, _ = split_page_text(previous.stdout)
+                except WikiValidationError:
+                    continue
+                aliases = data.get("aliases")
+                if isinstance(aliases, list):
+                    keys.update(
+                        alias for alias in aliases if isinstance(alias, str) and alias.strip()
+                    )
+        return keys
 
     def history(self, page: WikiPageRecord) -> list[dict[str, Any]]:
         if not (self.root / ".git").is_dir():
@@ -1162,7 +1248,7 @@ updated_at: 2026-12-07T10:00:00Z
                 target = str(link["target"])
                 target_id: str | None = None
                 if link["kind"] == "wiki":
-                    target_page = page_by_id.get(target)
+                    target_page = page_by_id.get(target) or page_by_path.get(target)
                     if target_page is not None:
                         target_id = target_page.id
                     else:
@@ -1301,11 +1387,7 @@ class WikiService:
             await session.execute(delete(WikiLink).where(WikiLink.page_id == page.id))
             for link in extract_links(page):
                 target = str(link["target"])
-                target_page: WikiPageRecord | None
-                if link["kind"] == "wiki":
-                    target_page = page_by_id.get(target)
-                else:
-                    target_page = page_by_path.get(resolve_markdown_target(page, target))
+                target_page = _resolve_link_target(page, link, page_by_id, page_by_path)
                 session.add(
                     WikiLink(
                         page_id=page.id,
@@ -1725,6 +1807,28 @@ class WikiService:
         ]
         return sorted(citing, key=lambda page: (page.course, page.title, page.id))
 
+    def _delete_page_and_commit(self, page: WikiPageRecord, *, actor: str) -> str | None:
+        self.repository.delete_page(page)
+        remaining, _ = self.repository.read_all()
+        self.repository.generate_support_files(
+            remaining,
+            pending={
+                "actor": actor,
+                "action": "delete",
+                "page_id": page.id,
+                "status": "deleted",
+            },
+        )
+        commit = self.repository.commit(
+            actor=actor,
+            action="delete",
+            page_id=page.id,
+            status="deleted",
+        )
+        if commit is None:
+            commit = self.repository.deletion_commit(page)
+        return commit
+
     async def delete_source_page(
         self,
         session: AsyncSession,
@@ -1782,27 +1886,10 @@ class WikiService:
                     # leaves the stale row available for retry.
                     await self._sync(session, commit=False)
                     return existing, already_committed
+                commit = self._delete_page_and_commit(existing, actor=actor)
             else:
-                self.repository.delete_page(existing)
+                commit = self._delete_page_and_commit(existing, actor=actor)
 
-            remaining, _ = self.repository.read_all()
-            self.repository.generate_support_files(
-                remaining,
-                pending={
-                    "actor": actor,
-                    "action": "delete",
-                    "page_id": existing.id,
-                    "status": "deleted",
-                },
-            )
-            commit = self.repository.commit(
-                actor=actor,
-                action="delete",
-                page_id=existing.id,
-                status="deleted",
-            )
-            if commit is None:
-                commit = self.repository.deletion_commit(existing)
             # Keep the mirror update in the caller's purge transaction; the
             # Markdown and Git deletion are already durable, and rollback
             # keeps the stale row for a convergent retry.
@@ -2155,16 +2242,44 @@ class WikiService:
             )
             return reverted, report, new_commit
 
+    def _active_page(
+        self,
+        pages: list[WikiPageRecord],
+        page_id: str,
+    ) -> WikiPageRecord:
+        page = _resolve_page(pages, page_id)
+        if page is None or page.status == "withdrawn":
+            raise WikiNotFound(page_id)
+        return page
+
     async def get_page(self, page_id: str) -> tuple[WikiPageRecord, dict[str, str]]:
         async with self._lock:
             pages, _ = self.repository.read_all()
-            page = _resolve_page(pages, page_id)
-            if page is None or page.status == "withdrawn":
-                raise WikiNotFound(page_id)
+            page = self._active_page(pages, page_id)
             return page, page_link_map(page, pages)
 
+    async def get_page_detail(
+        self,
+        page_id: str,
+    ) -> tuple[WikiPageRecord, dict[str, str], list[str]]:
+        async with self._lock:
+            pages, _ = self.repository.read_all()
+            page = self._active_page(pages, page_id)
+            links = page_link_map(page, pages)
+            by_id, by_path = _page_lookup_maps(pages)
+            links_list = extract_links(page)
+            has_unresolved = any(
+                _resolve_link_target(page, link, by_id, by_path) is None for link in links_list
+            )
+            deleted = (
+                deleted_link_targets(page, pages, self.repository.deleted_page_keys())
+                if has_unresolved
+                else []
+            )
+            return page, links, deleted
+
     def _review_target_ids(self, page: WikiPageRecord) -> list[str]:
-        return list(dict.fromkeys([page.id, *page.aliases]))
+        return list(dict.fromkeys([page.id, page.path, *page.aliases]))
 
     async def _pending_page_reviews(
         self,
@@ -2231,25 +2346,7 @@ class WikiService:
             incoming = incoming_page_links(page, pages)
             pending = await self._pending_page_reviews(session, page)
 
-            self.repository.delete_page(page)
-            remaining, _ = self.repository.read_all()
-            self.repository.generate_support_files(
-                remaining,
-                pending={
-                    "actor": actor,
-                    "action": "delete",
-                    "page_id": page.id,
-                    "status": "deleted",
-                },
-            )
-            commit = self.repository.commit(
-                actor=actor,
-                action="delete",
-                page_id=page.id,
-                status="deleted",
-            )
-            if commit is None:
-                commit = self.repository.deletion_commit(page)
+            commit = self._delete_page_and_commit(page, actor=actor)
 
             now = utcnow()
             withdrawn_ids: list[str] = []
@@ -2302,7 +2399,8 @@ class WikiService:
             )
             await session.commit()
 
-            deleted_summary = {**page_summary(page), "status": "deleted"}
+            deleted_summary = page_summary(page)
+            deleted_summary.pop("status")
             return {
                 "page": deleted_summary,
                 "commit": commit,

@@ -371,6 +371,8 @@ test("Edit metadata moves a source to a new course and old wiki URLs and links r
     ai_generated: false,
     status: "approved",
     editable: false,
+    links: {},
+    deleted_links: [],
     sources: [],
     concepts: [],
     tags: ["source", "slides", "pdf"],
@@ -386,7 +388,6 @@ test("Edit metadata moves a source to a new course and old wiki URLs and links r
     title: "Structures de données",
     path: newPath,
     body: "# Structures de données\n\nMoved source body.",
-    links: {},
     aliases: [oldPageId, oldPath],
   };
   const notePage = {
