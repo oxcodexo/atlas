@@ -308,3 +308,13 @@ async def lint_wiki(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> dict[str, Any]:
     return await _wiki(request).lint(db)
+
+
+@router.get("/pages/{page_path:path}")
+async def get_page_by_alias_path(
+    page_path: str,
+    request: Request,
+    session: Annotated[AuthSession, Depends(get_current_session)],
+) -> dict[str, Any]:
+    page, links = await _wiki(request).get_page(page_path)
+    return {"page": page_dict(page, links=links)}

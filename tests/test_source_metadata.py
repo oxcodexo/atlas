@@ -1185,6 +1185,122 @@ async def test_course_move_uses_a_collision_safe_slug(
     assert original_frontmatter["source_id"] != first["id"]
 
 
+async def test_course_move_aliases_are_not_shadowed_when_new_pages_reuse_the_slug(
+    client: httpx.AsyncClient,
+    login,
+    settings,
+    database: Database,
+) -> None:
+    headers = await authenticate(client, login)
+    first = await upload_ingested(
+        client,
+        headers,
+        settings,
+        database,
+        title="Reusable slug",
+        marker="metadata-course-shadow-first",
+    )
+    initial = (await source_wiki_pages(client, headers))[0]
+    old_id = initial["id"]
+    old_path = initial["path"]
+    slug = old_id.split(".", 2)[2]
+
+    moved = await client.patch(
+        f"/api/sources/{first['id']}",
+        json={"course": "euler"},
+        headers=headers,
+    )
+    assert moved.status_code == 200, moved.text
+    moved_id = f"euler.source.{slug}"
+    moved_path = f"euler/sources/{slug}.md"
+
+    # A new page in the original namespace must not reuse an ID or path that is
+    # still an alias of the moved page.
+    await upload_ingested(
+        client,
+        headers,
+        settings,
+        database,
+        title="Reusable slug",
+        marker="metadata-course-shadow-second",
+    )
+    ada_pages = await source_wiki_pages(client, headers)
+    assert [item["id"] for item in ada_pages] == [f"ada.source.{slug}-2"]
+    assert [item["path"] for item in ada_pages] == [f"ada/sources/{slug}-2.md"]
+
+    for target in (old_id, old_path):
+        response = await client.get(f"/api/wiki/pages/{target}", headers=headers)
+        assert response.status_code == 200, response.text
+        assert response.json()["page"]["id"] == moved_id
+    service = WikiService(settings)
+    assert service.repository.find(old_id).id == moved_id
+    assert service.repository.find(old_path).id == moved_id
+
+    back = await client.patch(
+        f"/api/sources/{first['id']}",
+        json={"course": "ada"},
+        headers=headers,
+    )
+    assert back.status_code == 200, back.text
+    back_pages = await source_wiki_pages(client, headers)
+    assert {item["id"] for item in back_pages} == {old_id, f"ada.source.{slug}-2"}
+    frontmatter, _ = read_page(settings.wiki_dir / old_path)
+    assert frontmatter["id"] == old_id
+    assert frontmatter["aliases"] == [moved_id, moved_path]
+    assert not (settings.wiki_dir / moved_path).exists()
+
+
+async def test_course_move_aliases_survive_restart_sync_and_backfill(
+    client: httpx.AsyncClient,
+    login,
+    settings,
+    database: Database,
+) -> None:
+    headers = await authenticate(client, login)
+    created = await upload_ingested(
+        client,
+        headers,
+        settings,
+        database,
+        title="Restart source",
+        marker="metadata-course-restart",
+    )
+    initial = (await source_wiki_pages(client, headers))[0]
+    old_id = initial["id"]
+    old_path = initial["path"]
+    slug = old_id.split(".", 2)[2]
+
+    moved = await client.patch(
+        f"/api/sources/{created['id']}",
+        json={"course": "euler"},
+        headers=headers,
+    )
+    assert moved.status_code == 200, moved.text
+    new_id = f"euler.source.{slug}"
+    new_path = f"euler/sources/{slug}.md"
+    expected_aliases = [old_id, old_path]
+
+    restarted = WikiService(settings)
+    async with database.session() as session:
+        await restarted.sync(session)
+        await restarted.withdraw_trashed_source_pages(session)
+        assert await restarted.backfill_source_pages(session) == 1
+
+    frontmatter, _ = read_page(settings.wiki_dir / new_path)
+    assert frontmatter["id"] == new_id
+    assert frontmatter["aliases"] == expected_aliases
+    assert not (settings.wiki_dir / old_path).exists()
+    assert restarted.repository.find(old_id).id == new_id
+    assert restarted.repository.find(old_path).id == new_id
+    by_id, _ = await restarted.get_page(old_id)
+    by_path, _ = await restarted.get_page(old_path)
+    assert by_id.id == by_path.id == new_id
+    for target in (old_id, old_path):
+        response = await client.get(f"/api/wiki/pages/{target}", headers=headers)
+        assert response.status_code == 200, response.text
+        assert response.json()["page"]["id"] == new_id
+
+
 async def test_title_kind_and_sensitivity_sync_still_work_after_course_move(
     client: httpx.AsyncClient,
     login,

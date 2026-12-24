@@ -570,6 +570,11 @@ def _page_lookup_maps(
     return by_id, by_path
 
 
+def _resolve_page(pages: list[WikiPageRecord], key: str) -> WikiPageRecord | None:
+    by_id, by_path = _page_lookup_maps(pages)
+    return by_id.get(key) or by_path.get(key)
+
+
 def page_link_map(page: WikiPageRecord, pages: list[WikiPageRecord]) -> dict[str, str]:
     """Map raw Markdown link targets to stable page ids for in-app navigation."""
     by_id, by_path = _page_lookup_maps(pages)
@@ -869,8 +874,7 @@ class WikiRepository:
 
     def find(self, page_id: str) -> WikiPageRecord:
         pages, _ = self.read_all()
-        by_id, by_path = _page_lookup_maps(pages)
-        page = by_id.get(page_id) or by_path.get(page_id)
+        page = _resolve_page(pages, page_id)
         if page is None:
             raise WikiNotFound(page_id)
         return page
@@ -2085,8 +2089,7 @@ class WikiService:
     async def get_page(self, page_id: str) -> tuple[WikiPageRecord, dict[str, str]]:
         async with self._lock:
             pages, _ = self.repository.read_all()
-            by_id, by_path = _page_lookup_maps(pages)
-            page = by_id.get(page_id) or by_path.get(page_id)
+            page = _resolve_page(pages, page_id)
             if page is None or page.status == "withdrawn":
                 raise WikiNotFound(page_id)
             return page, page_link_map(page, pages)
@@ -2266,10 +2269,22 @@ class WikiService:
         *,
         exclude_id: str | None = None,
     ) -> str:
-        used = {page.id for page in pages if page.id != exclude_id}
+        used_ids: set[str] = set()
+        used_paths: set[str] = set()
+        for page in pages:
+            if page.id == exclude_id:
+                continue
+            used_ids.add(page.id)
+            used_paths.add(page.path)
+            for alias in page.aliases:
+                used_ids.add(alias)
+                used_paths.add(alias)
         candidate = base
         suffix = 2
-        while page_id_for(course, page_type, candidate) in used:
+        while (
+            page_id_for(course, page_type, candidate) in used_ids
+            or page_path_for(course, page_type, candidate) in used_paths
+        ):
             candidate = f"{base}-{suffix}"
             suffix += 1
         return candidate

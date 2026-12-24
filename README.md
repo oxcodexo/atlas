@@ -619,7 +619,7 @@ search filters and citation deep links, and logout.
 - `GET /api/sources` — latest source version per document, including the derived `format`; `view=trash` lists trashed documents instead of active ones.
 - `POST /api/sources` — multipart upload with `file`, `title`, `course`, `kind`, and `sensitivity`.
 - `GET /api/sources/{id}` — source metadata, job state, and pages.
-- `PATCH /api/sources/{id}` — update active source `title`, `kind`, and `sensitivity` across all versions without changing stored bytes, hash, format, or version; title/kind refresh the generated wiki source page in place. Sensitivity changes require `sensitivity_acknowledged: true`, tighten to withdraw the page and remove embeddings, or loosen to republish and queue embedding indexing; every successful change writes a `source.metadata_update` audit row with before/after values. Wiki sync failures return `503 source.metadata_sync_failed` and roll back the edit; embedding refresh failures are logged and queued (CSRF required).
+- `PATCH /api/sources/{id}` — update active source `title`, `course`, `kind`, and `sensitivity` across all versions without changing stored bytes, hash, format, or version; title/kind refresh the generated wiki source page in place, while course changes move the source to the new tutor grouping and move its generated wiki source page into the new course namespace with prior ids and paths preserved as frontmatter `aliases`. Sensitivity changes require `sensitivity_acknowledged: true`, tighten to withdraw the page and remove embeddings, or loosen to republish and queue embedding indexing; every successful change writes a `source.metadata_update` audit row with before/after values. Wiki sync failures return `503 source.metadata_sync_failed` and roll back the edit; embedding refresh failures are logged and queued (CSRF required).
 - `GET /api/sources/{id}/pages` and `GET /api/sources/{id}/pages/{n}` — page text, Markdown, blocks, and bounding boxes.
 - `POST /api/sources/{id}/versions` — upload a replacement file as a new version.
 - `POST /api/sources/{id}/reingest` — queue a fresh ingestion job from the stored file.
@@ -635,7 +635,7 @@ search filters and citation deep links, and logout.
 - `GET /api/wiki/pages` — browse and rank wiki pages with `q`, `course`, `type`, and `status` filters; approved pages rank above drafts.
 - `POST /api/wiki/notes` — create a student note in `ADA`-style course namespaces, commit it to Git, and regenerate the indexes (CSRF required).
 - `POST /api/wiki/concepts/draft` — draft a cited AI concept page from approved source evidence, with request-language detection, an optional exam-critical tier, and a pending review item; router failures save a retryable draft (CSRF required).
-- `GET /api/wiki/pages/{id}` and `GET /api/wiki/pages/{id}/history` — page content, provenance, evidence, and Git history.
+- `GET /api/wiki/pages/{id}` and `GET /api/wiki/pages/{id}/history` — page content, provenance, evidence, and Git history; page lookup resolves persisted alias ids (and alias paths on the page endpoint) to the current moved page.
 - `PUT /api/wiki/pages/{id}` and `POST /api/wiki/pages/{id}/revert` — edit or revert a draft note (CSRF required); approved pages return `wiki.page_locked`.
 - `POST /api/wiki/pages/{id}/approve` and `/deprecate` — approve a draft through the review rules or deprecate a page, committing the result to Git (CSRF required).
 - `GET /api/wiki/lint` and `POST /api/wiki/reindex` — lint findings on demand and rebuild the database index from Markdown.
