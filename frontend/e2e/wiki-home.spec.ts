@@ -485,6 +485,8 @@ test("Wiki lint stays compact, expands findings, and refreshes with loading and 
 
   await toggle.click();
   await expect(page.getByTestId("wiki-lint-details")).toHaveCount(0);
+  await toggle.click();
+  await expect(page.getByTestId("wiki-lint-details")).toBeVisible();
 
   await page.getByTestId("wiki-lint-run").click();
   await expect(page.getByTestId("wiki-lint-run")).toHaveAttribute(
@@ -498,6 +500,7 @@ test("Wiki lint stays compact, expands findings, and refreshes with loading and 
   );
   await expect(page.getByTestId("wiki-lint-clean")).toBeVisible();
   await expect(page.getByTestId("wiki-lint-toggle")).toHaveCount(0);
+  await expect(page.getByTestId("wiki-lint-details")).toHaveCount(0);
 
   await page.getByTestId("wiki-lint-run").click();
   await expect(page.getByTestId("wiki-lint-error")).toContainText(

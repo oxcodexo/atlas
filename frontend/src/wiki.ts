@@ -4,6 +4,8 @@ import type { BadgeProps } from "./components/ui/badge";
 import type { WikiOrigin, WikiPageType, WikiStatus } from "./api";
 
 export const WIKI_SEARCH_URL_KEYS = ["q", "course", "kind", "format"] as const;
+export const WIKI_SEARCH_ONLY_KEYS = ["kind", "format"] as const;
+export const WIKI_BROWSE_ONLY_KEYS = ["type", "status"] as const;
 
 export type WikiFilterKey =
   | "course"

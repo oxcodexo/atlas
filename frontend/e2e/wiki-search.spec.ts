@@ -251,6 +251,9 @@ test("Wiki merges wiki and source search with URL state and citations", async ({
       },
     });
   });
+  await page.route(/\/api\/wiki\/pages(\?.*)?$/, async (route) => {
+    await route.fulfill({ json: { query: "", items: [] } });
+  });
   await page.route(
     new RegExp(`/api/sources/${pdfSource.id}(\\?.*)?$`),
     async (route) => {
@@ -397,6 +400,41 @@ test("Wiki merges wiki and source search with URL state and citations", async ({
   await page.getByTestId("wiki-search").fill("boom");
   await page.getByTestId("wiki-search-submit").click();
   await expect(page.getByTestId("wiki-search-error")).toBeVisible();
+
+  await page.getByTestId("wiki-search").fill("");
+  await page.getByTestId("wiki-search-submit").click();
+  await expect
+    .poll(() => new URL(page.url()).searchParams.get("q"))
+    .toBeNull();
+  await expect
+    .poll(() => new URL(page.url()).searchParams.get("course"))
+    .toBe("euler");
+  await expect
+    .poll(() => new URL(page.url()).searchParams.get("kind"))
+    .toBeNull();
+  await expect
+    .poll(() => new URL(page.url()).searchParams.get("format"))
+    .toBeNull();
+  await expect(page.getByTestId("wiki-search-course")).toHaveValue("euler");
+  await expect(page.getByTestId("wiki-search-type")).toBeVisible();
+
+  await page.getByTestId("wiki-search-type").selectOption("concept");
+  await page.getByTestId("wiki-search-status").selectOption("draft");
+  await expect
+    .poll(() => new URL(page.url()).searchParams.get("status"))
+    .toBe("draft");
+  await page.getByTestId("wiki-search").fill("récursivité");
+  await page.getByTestId("wiki-search-submit").click();
+  await expect
+    .poll(() => new URL(page.url()).searchParams.get("q"))
+    .toBe("récursivité");
+  await expect
+    .poll(() => new URL(page.url()).searchParams.get("type"))
+    .toBeNull();
+  await expect
+    .poll(() => new URL(page.url()).searchParams.get("status"))
+    .toBeNull();
+  await expect(docxCard).toBeVisible();
 });
 
 test("Wiki browse keeps course, collection, and status filters in the URL", async ({

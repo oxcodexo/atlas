@@ -26,6 +26,8 @@ import {
   sensitivityLabel,
 } from "../sources";
 import {
+  WIKI_BROWSE_ONLY_KEYS,
+  WIKI_SEARCH_ONLY_KEYS,
   WIKI_STATUSES,
   WIKI_TYPES,
   originBadgeVariant,
@@ -327,7 +329,7 @@ function BrowseResults({ pages }: { pages: WikiPageSummary[] }) {
   );
 }
 
-export function WikiSearch({ statusPanel }: { statusPanel?: ReactNode }) {
+export function WikiSearch({ statusPanel }: { statusPanel: ReactNode }) {
   const { t } = useTranslation();
   const { user } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -401,6 +403,8 @@ export function WikiSearch({ statusPanel }: { statusPanel?: ReactNode }) {
   }, [course, format, kind, query, status, t, type]);
 
   function updateSearchParams(mutate: (params: URLSearchParams) => void) {
+    // Read the live URL instead of the render-time search params: a filter
+    // change can arrive before the previous navigation re-renders.
     const next = new URLSearchParams(window.location.search);
     mutate(next);
     setSearchParams(next);
@@ -412,8 +416,14 @@ export function WikiSearch({ statusPanel }: { statusPanel?: ReactNode }) {
     updateSearchParams((next) => {
       if (trimmed) {
         next.set("q", trimmed);
+        for (const key of WIKI_BROWSE_ONLY_KEYS) {
+          next.delete(key);
+        }
       } else {
         next.delete("q");
+        for (const key of WIKI_SEARCH_ONLY_KEYS) {
+          next.delete(key);
+        }
       }
     });
   }
@@ -430,7 +440,8 @@ export function WikiSearch({ statusPanel }: { statusPanel?: ReactNode }) {
 
   function clearFilters() {
     updateSearchParams((next) => {
-      for (const key of ["course", "kind", "format", "type", "status"]) {
+      next.delete("course");
+      for (const key of query ? WIKI_SEARCH_ONLY_KEYS : WIKI_BROWSE_ONLY_KEYS) {
         next.delete(key);
       }
     });
@@ -451,12 +462,10 @@ export function WikiSearch({ statusPanel }: { statusPanel?: ReactNode }) {
         t,
       )
     : "";
-  const hasActiveFilters =
-    course !== "all" ||
-    kind !== "all" ||
-    format !== "all" ||
-    type !== "all" ||
-    status !== "all";
+  const hasActiveFilters = query
+    ? course !== "all" || kind !== "all" || format !== "all"
+    : course !== "all" || type !== "all" || status !== "all";
+  const searching = loading && query !== "";
 
   return (
     <div className="grid gap-4" data-testid="wiki-search-panel">
@@ -496,9 +505,10 @@ export function WikiSearch({ statusPanel }: { statusPanel?: ReactNode }) {
               size="lg"
               className="h-12 shrink-0 px-6"
               data-testid="wiki-search-submit"
-              aria-busy={loading && query !== ""}
+              disabled={searching}
+              aria-busy={searching}
             >
-              {t("wiki.search.submit")}
+              {searching ? t("wiki.search.searching") : t("wiki.search.submit")}
             </Button>
           </div>
 

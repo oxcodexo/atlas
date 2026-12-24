@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 import {
   ChevronDown,
+  Loader2,
   RefreshCw,
   ShieldAlert,
   ShieldCheck,
@@ -28,7 +29,11 @@ export function WikiLintPanel() {
   const loadLint = useCallback(async () => {
     setLoading(true);
     try {
-      setLint(await getWikiLint());
+      const report = await getWikiLint();
+      setLint(report);
+      if (report.findings.length === 0) {
+        setExpanded(false);
+      }
       setError(null);
     } catch (caught) {
       setError(translateApiError(caught, t, "wiki.lint.loadFailed"));
@@ -41,14 +46,24 @@ export function WikiLintPanel() {
     void loadLint();
   }, [loadLint]);
 
-  const hasFindings = (lint?.findings.length ?? 0) > 0;
+  const hasLint = lint !== null;
   const hasErrors = (lint?.counts.error ?? 0) > 0;
   const hasWarnings = (lint?.counts.warning ?? 0) > 0;
-  const tone = hasErrors
-    ? "border-destructive/30"
-    : hasWarnings
-      ? "border-warning/40"
-      : "border-border";
+  const hasFindings = (lint?.findings.length ?? 0) > 0;
+  const tone = !hasLint
+    ? "border-border"
+    : hasErrors
+      ? "border-destructive/30"
+      : hasWarnings
+        ? "border-warning/40"
+        : "border-border";
+  const iconClasses = !hasLint
+    ? "bg-muted text-muted-foreground"
+    : hasErrors
+      ? "bg-destructive-soft text-destructive"
+      : hasWarnings
+        ? "bg-warning-soft text-warning"
+        : "bg-success-soft text-success";
 
   return (
     <Card
@@ -60,15 +75,17 @@ export function WikiLintPanel() {
           <span
             className={cn(
               "mt-0.5 grid size-8 shrink-0 place-items-center rounded-full",
-              hasErrors
-                ? "bg-destructive-soft text-destructive"
-                : hasWarnings
-                  ? "bg-warning-soft text-warning"
-                  : "bg-success-soft text-success",
+              iconClasses,
             )}
             aria-hidden="true"
           >
-            {hasErrors || hasWarnings ? (
+            {!hasLint ? (
+              loading ? (
+                <Loader2 className="size-4 animate-spin" />
+              ) : (
+                <ShieldAlert className="size-4" />
+              )
+            ) : hasErrors || hasWarnings ? (
               <ShieldAlert className="size-4" />
             ) : (
               <ShieldCheck className="size-4" />
@@ -142,7 +159,7 @@ export function WikiLintPanel() {
               variant="ghost"
               size="sm"
               aria-expanded={expanded}
-              aria-controls="wiki-lint-details"
+              aria-controls={expanded ? "wiki-lint-details" : undefined}
               data-testid="wiki-lint-toggle"
               onClick={() => setExpanded((value) => !value)}
             >
@@ -190,49 +207,53 @@ export function WikiLintPanel() {
             className="m-0 grid max-h-80 list-none gap-2 overflow-y-auto p-0"
             data-testid="wiki-lint-findings"
           >
-            {lint.findings.slice(0, 12).map((finding, index) => (
-              <li
-                key={`${finding.code}-${finding.path ?? finding.page_id ?? ""}-${index}`}
-                className={cn(
-                  "grid gap-1 rounded-lg border-l-4 bg-background/60 px-3 py-2",
-                  finding.severity === "error"
-                    ? "border-l-destructive"
-                    : "border-l-warning",
-                )}
-                data-testid={`wiki-lint-finding-${index}`}
-              >
-                <div className="flex flex-wrap items-center gap-2">
-                  <Badge
-                    variant={
-                      finding.severity === "error"
-                        ? "destructive"
-                        : "warning"
+            {lint.findings.slice(0, 12).map((finding, index) => {
+              const severity =
+                finding.severity === "error"
+                  ? {
+                      badge: "destructive" as const,
+                      border: "border-l-destructive",
                     }
-                  >
-                    {t(`wiki.lint.severity.${finding.severity}`)}
-                  </Badge>
-                  <strong className="text-sm font-semibold text-foreground">
-                    {translateLintCode(t, finding.code)}
-                  </strong>
-                  {finding.page_id ? (
-                    <Link
-                      to={`/wiki/${encodeURIComponent(finding.page_id)}`}
-                      className="text-xs font-medium text-primary underline-offset-4 hover:underline"
-                      data-testid={`wiki-lint-finding-link-${index}`}
-                    >
-                      {finding.page_id}
-                    </Link>
-                  ) : finding.path ? (
-                    <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
-                      {finding.path}
-                    </code>
-                  ) : null}
-                </div>
-                <p className="m-0 text-xs leading-relaxed text-muted-foreground">
-                  {finding.message}
-                </p>
-              </li>
-            ))}
+                  : {
+                      badge: "warning" as const,
+                      border: "border-l-warning",
+                    };
+              return (
+                <li
+                  key={`${finding.code}-${finding.path ?? finding.page_id ?? ""}-${index}`}
+                  className={cn(
+                    "grid gap-1 rounded-lg border-l-4 bg-background/60 px-3 py-2",
+                    severity.border,
+                  )}
+                  data-testid={`wiki-lint-finding-${index}`}
+                >
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge variant={severity.badge}>
+                      {t(`wiki.lint.severity.${finding.severity}`)}
+                    </Badge>
+                    <strong className="text-sm font-semibold text-foreground">
+                      {translateLintCode(t, finding.code)}
+                    </strong>
+                    {finding.page_id ? (
+                      <Link
+                        to={`/wiki/${encodeURIComponent(finding.page_id)}`}
+                        className="text-xs font-medium text-primary underline-offset-4 hover:underline"
+                        data-testid={`wiki-lint-finding-link-${index}`}
+                      >
+                        {finding.page_id}
+                      </Link>
+                    ) : finding.path ? (
+                      <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
+                        {finding.path}
+                      </code>
+                    ) : null}
+                  </div>
+                  <p className="m-0 text-xs leading-relaxed text-muted-foreground">
+                    {finding.message}
+                  </p>
+                </li>
+              );
+            })}
           </ul>
         </div>
       ) : null}
