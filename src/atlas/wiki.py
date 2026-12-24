@@ -233,6 +233,11 @@ class WikiPageRecord:
         value = self.frontmatter.get("tags")
         return [str(item) for item in value] if isinstance(value, list) else []
 
+    @property
+    def aliases(self) -> list[str]:
+        value = self.frontmatter.get("aliases")
+        return [str(item) for item in value] if isinstance(value, list) else []
+
 
 @dataclass(frozen=True)
 class InvalidPage:
@@ -343,6 +348,13 @@ def validate_frontmatter(data: dict[str, Any]) -> list[str]:
         value = data.get(key)
         if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
             errors.append(f"{key} must be a list of strings")
+
+    aliases = data.get("aliases")
+    if aliases is not None and (
+        not isinstance(aliases, list)
+        or not all(isinstance(item, str) and item.strip() for item in aliases)
+    ):
+        errors.append("aliases must be a list of strings")
 
     prerequisites = data.get("prerequisites")
     if prerequisites is not None:
@@ -544,16 +556,30 @@ def _evidence_records(page: WikiPageRecord) -> list[EvidenceRecord]:
     return records
 
 
+def _page_lookup_maps(
+    pages: list[WikiPageRecord],
+) -> tuple[dict[str, WikiPageRecord], dict[str, WikiPageRecord]]:
+    """Resolve canonical ids and paths plus every persisted move alias."""
+
+    by_id = {page.id: page for page in pages}
+    by_path = {page.path: page for page in pages}
+    for page in pages:
+        for alias in page.aliases:
+            by_id.setdefault(alias, page)
+            by_path.setdefault(alias, page)
+    return by_id, by_path
+
+
 def page_link_map(page: WikiPageRecord, pages: list[WikiPageRecord]) -> dict[str, str]:
     """Map raw Markdown link targets to stable page ids for in-app navigation."""
-    by_id = {candidate.id: candidate for candidate in pages}
-    by_path = {candidate.path: candidate for candidate in pages}
+    by_id, by_path = _page_lookup_maps(pages)
     links: dict[str, str] = {}
     for link in extract_links(page):
         target = str(link["target"])
         if link["kind"] == "wiki":
-            if target in by_id:
-                links[target] = target
+            target_page = by_id.get(target)
+            if target_page is not None:
+                links[target] = target_page.id
             continue
         target_page = by_path.get(resolve_markdown_target(page, target))
         if target_page is not None:
@@ -843,10 +869,11 @@ class WikiRepository:
 
     def find(self, page_id: str) -> WikiPageRecord:
         pages, _ = self.read_all()
-        for page in pages:
-            if page.id == page_id:
-                return page
-        raise WikiNotFound(page_id)
+        by_id, by_path = _page_lookup_maps(pages)
+        page = by_id.get(page_id) or by_path.get(page_id)
+        if page is None:
+            raise WikiNotFound(page_id)
+        return page
 
     def write_page(self, page: WikiPageRecord) -> None:
         path = self.root / page.path
@@ -962,6 +989,7 @@ sources:
 concepts: [ada.concept.functions]
 prerequisites: [ada.concept.functions]
 tags: [python, recursion]
+aliases: []
 created_at: 2026-12-07T10:00:00Z
 updated_at: 2026-12-07T10:00:00Z
 ---
@@ -979,6 +1007,8 @@ updated_at: 2026-12-07T10:00:00Z
 - `sources` carries evidence: source, page, quote, and normalised bounding box.
 - `prerequisites` is an optional list of concept ids shown on the progress
   views. Mastery is not propagated along these edges.
+- `aliases` is an optional list of prior page ids and paths. Generated source
+  pages use it to resolve old links and IDs after a course move.
 - `created_at` and `updated_at` are optional Atlas extensions used by stale-draft
   lint; unknown keys are preserved.
 - Internal links use `[[page-id]]`. Relative Markdown links to `.md` files also
@@ -1038,8 +1068,7 @@ updated_at: 2026-12-07T10:00:00Z
         moment = now or utcnow()
         pages, invalid = self.read_all()
         active_pages = [page for page in pages if page.status != "withdrawn"]
-        page_by_id = {page.id: page for page in pages}
-        page_by_path = {page.path: page for page in pages}
+        page_by_id, page_by_path = _page_lookup_maps(pages)
         findings: list[dict[str, Any]] = []
 
         for item in invalid:
@@ -1060,8 +1089,9 @@ updated_at: 2026-12-07T10:00:00Z
                 target = str(link["target"])
                 target_id: str | None = None
                 if link["kind"] == "wiki":
-                    if target in page_by_id:
-                        target_id = target
+                    target_page = page_by_id.get(target)
+                    if target_page is not None:
+                        target_id = target_page.id
                     else:
                         findings.append(
                             {
@@ -1175,7 +1205,7 @@ class WikiService:
 
     async def _sync(self, session: AsyncSession, *, commit: bool = True) -> None:
         pages, _ = self.repository.read_all()
-        page_by_path = {page.path: page for page in pages}
+        page_by_id, page_by_path = _page_lookup_maps(pages)
         existing = {row.id: row for row in await session.scalars(select(WikiPageRow))}
         for page in pages:
             row = existing.pop(page.id, None)
@@ -1200,9 +1230,7 @@ class WikiService:
                 target = str(link["target"])
                 target_page: WikiPageRecord | None
                 if link["kind"] == "wiki":
-                    target_page = next(
-                        (candidate for candidate in pages if candidate.id == target), None
-                    )
+                    target_page = page_by_id.get(target)
                 else:
                     target_page = page_by_path.get(resolve_markdown_target(page, target))
                 session.add(
@@ -1255,8 +1283,13 @@ class WikiService:
         *,
         actor: str,
         action: str,
+        remove_path: str | None = None,
     ) -> tuple[dict[str, Any], str | None]:
         ensure_valid_page(page)
+        if remove_path is not None and remove_path != page.path:
+            previous = self.repository.root / remove_path
+            if previous.is_file():
+                previous.unlink()
         self.repository.write_page(page)
         current, _ = self.repository.read_all()
         self.repository.generate_support_files(
@@ -1448,6 +1481,7 @@ class WikiService:
             evidence = source_page_evidence(source, pages)
             expected_pages = extractable_pages(pages)
             moment = utcnow()
+            remove_path: str | None = None
             if existing is None:
                 slug = self._unique_slug(source.course, "source", source.title, all_pages)
                 page_id = page_id_for(source.course, "source", slug)
@@ -1456,11 +1490,38 @@ class WikiService:
                 created_at = moment
                 action = "create"
             else:
-                page_id = existing.id
-                path = existing.path
                 frontmatter = dict(existing.frontmatter)
                 created_at = existing.created_at or moment
-                action = "withdraw" if sensitive and existing.status != "withdrawn" else "update"
+                if existing.course != source.course:
+                    base_slug = existing.id.split(".", 2)[2]
+                    slug = self._unique_slug_from_base(
+                        source.course,
+                        "source",
+                        base_slug,
+                        all_pages,
+                        exclude_id=existing.id,
+                    )
+                    page_id = page_id_for(source.course, "source", slug)
+                    path = page_path_for(source.course, "source", slug)
+                    aliases = list(existing.aliases)
+                    for alias in (existing.id, existing.path):
+                        if alias not in aliases:
+                            aliases.append(alias)
+                    aliases = [
+                        alias for alias in dict.fromkeys(aliases) if alias not in (page_id, path)
+                    ]
+                    if aliases:
+                        frontmatter["aliases"] = aliases
+                    else:
+                        frontmatter.pop("aliases", None)
+                    remove_path = existing.path
+                    action = "move"
+                else:
+                    page_id = existing.id
+                    path = existing.path
+                    action = (
+                        "withdraw" if sensitive and existing.status != "withdrawn" else "update"
+                    )
 
             source_format = format_for_media_type(source.media_type)
             frontmatter.update(
@@ -1510,6 +1571,7 @@ class WikiService:
                 candidate,
                 actor=actor,
                 action=action,
+                remove_path=remove_path,
             )
             return candidate, report, commit
 
@@ -2023,7 +2085,8 @@ class WikiService:
     async def get_page(self, page_id: str) -> tuple[WikiPageRecord, dict[str, str]]:
         async with self._lock:
             pages, _ = self.repository.read_all()
-            page = next((candidate for candidate in pages if candidate.id == page_id), None)
+            by_id, by_path = _page_lookup_maps(pages)
+            page = by_id.get(page_id) or by_path.get(page_id)
             if page is None or page.status == "withdrawn":
                 raise WikiNotFound(page_id)
             return page, page_link_map(page, pages)
@@ -2187,8 +2250,23 @@ class WikiService:
         title: str,
         pages: list[WikiPageRecord],
     ) -> str:
-        base = slugify(title)
-        used = {page.id for page in pages}
+        return self._unique_slug_from_base(
+            course,
+            page_type,
+            slugify(title),
+            pages,
+        )
+
+    def _unique_slug_from_base(
+        self,
+        course: str,
+        page_type: str,
+        base: str,
+        pages: list[WikiPageRecord],
+        *,
+        exclude_id: str | None = None,
+    ) -> str:
+        used = {page.id for page in pages if page.id != exclude_id}
         candidate = base
         suffix = 2
         while page_id_for(course, page_type, candidate) in used:
@@ -2234,6 +2312,7 @@ def page_dict(
         "concepts": page.concepts,
         "prerequisites": page.prerequisites,
         "tags": page.tags,
+        "aliases": page.aliases,
         "created_at": isoformat(page.created_at),
         "updated_at": isoformat(page.updated_at),
     }

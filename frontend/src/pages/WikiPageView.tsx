@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import Markdown from "react-markdown";
-import { Link, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import remarkGfm from "remark-gfm";
 
 import {
@@ -40,6 +40,7 @@ function markdownWithWikiLinks(body: string): string {
 
 export function WikiPageView() {
   const { t, i18n } = useTranslation();
+  const navigate = useNavigate();
   const { pageId = "" } = useParams();
   const [page, setPage] = useState<WikiPage | null>(null);
   const [history, setHistory] = useState<WikiHistoryItem[]>([]);
@@ -75,12 +76,17 @@ export function WikiPageView() {
       setTags(pageBody.page.tags.join(", "));
       setConcepts(pageBody.page.concepts.join(", "));
       setError(null);
+      if (pageBody.page.id !== pageId) {
+        navigate(`/wiki/${encodeURIComponent(pageBody.page.id)}`, {
+          replace: true,
+        });
+      }
     } catch (caught) {
       setError(translateApiError(caught, t, "wiki.page.loadFailed"));
     } finally {
       setLoading(false);
     }
-  }, [pageId, t]);
+  }, [navigate, pageId, t]);
 
   useEffect(() => {
     void load();
@@ -400,7 +406,19 @@ export function WikiPageView() {
                     return <>{children}</>;
                   }
                   if (href.startsWith("/wiki/")) {
-                    return <Link to={href}>{children}</Link>;
+                    const rawTarget = href.slice("/wiki/".length);
+                    let target = rawTarget;
+                    try {
+                      target = decodeURIComponent(rawTarget);
+                    } catch {
+                      target = rawTarget;
+                    }
+                    const resolved = page.links[target] ?? target;
+                    return (
+                      <Link to={`/wiki/${encodeURIComponent(resolved)}`}>
+                        {children}
+                      </Link>
+                    );
                   }
                   const targetId = page.links[href];
                   if (targetId) {

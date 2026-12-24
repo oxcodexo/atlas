@@ -1,6 +1,6 @@
 # ADR-0015: Chat-first study loop; study app as library and operations
 
-- Status: Accepted; amended 2026-12-19 by ADR-0016 (built-in dashboard widget sandbox origin; MCP Apps and custom plugin UI remain rejected); amended 2026-12-21 by the library management redesign (Archive is replaced by the reversible Trash/Restore lifecycle); amended 2026-12-23 for per-item permanent source deletion with a citation guard and guarded source metadata editing with sensitivity synchronization
+- Status: Accepted; amended 2026-12-19 by ADR-0016 (built-in dashboard widget sandbox origin; MCP Apps and custom plugin UI remain rejected); amended 2026-12-21 by the library management redesign (Archive is replaced by the reversible Trash/Restore lifecycle); amended 2026-12-23 for per-item permanent source deletion with a citation guard and guarded source metadata editing with sensitivity synchronization; amended 2026-12-24 for course-change wiki source page moves and alias redirects
 - Date: 2026-12-15
 - Amends: ADR-0008 (two-surface UI), ADR-0012 (scoped MCP bundles and write guard), ADR-0013 (assessment read scope guard)
 
@@ -84,18 +84,21 @@ chat in React, or depend on custom Control UI plugin UI in v1.
   a version; the document's own generated page is excluded. Historical quiz
   attempts and review citations remain stored and render unavailable citations.
   Permanent deletion is audited.
-- **Source metadata editing** updates title, kind, and sensitivity across all
-  document versions without changing stored bytes, hash, format, or version.
+- **Source metadata editing** updates title, course, kind, and sensitivity across
+  all document versions without changing stored bytes, hash, format, or version.
   Trashed sources are read-only. Title/kind edits refresh the generated wiki
-  source page in place (course moves and wiki aliases follow in the course
-  editing ticket). Sensitivity changes require a local-only confirmation and
-  explicit API acknowledgement; tightening withdraws the generated page and
-  removes embeddings, while loosening republishes and queues embedding indexing.
-  Local-only search behavior for sensitive sources is unchanged, and every
-  successful edit is audited with actor and before/after values. Wiki
-  synchronization failures fail closed with a `503` error and roll back the
-  edit; embedding refresh failures are logged and queued for background
-  backfill without losing the committed edit.
+  source page in place. Course edits move the source to the new tutor grouping
+  and move its generated wiki source page to the new course namespace, storing
+  prior page ids and paths in frontmatter `aliases` so lookups, relative and
+  wiki links, and old `/wiki/:pageId` URLs resolve or redirect to the moved page
+  across index rebuilds, restarts, and repeated moves. Sensitivity changes
+  require a local-only confirmation and explicit API acknowledgement; tightening
+  withdraws the generated page and removes embeddings, while loosening
+  republishes and queues embedding indexing. Local-only search behavior for
+  sensitive sources is unchanged, and every successful edit is audited with
+  actor and before/after values. Wiki synchronization failures fail closed with
+  a `503` error and roll back the edit; embedding refresh failures are logged and
+  queued for background backfill without losing the committed edit.
 - After a batch completes, show **"Ask ATLAS about these sources"** with a
   `?draft=` deep link to the ATLAS session. Do not push an unsolicited chat
   message.

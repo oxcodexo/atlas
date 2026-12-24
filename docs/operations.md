@@ -394,17 +394,25 @@ media type, version, and per-page extraction state.
   review citations remain stored and resolve with unavailable evidence instead
   of breaking. Purge failures leave the trashed document intact for retry, and
   successful purges write `source.purge` audit rows visible through System.
-- Editing metadata on an active source updates `title`, `kind`, and
+- Editing metadata on an active source updates `title`, `course`, `kind`, and
   `sensitivity` across every version of the document. Stored bytes, SHA-256
   hash, media format, and version number never change. Trashed sources reject
-  edits with `409 source.trashed`. Invalid title, kind, and sensitivity values
-  return explicit `source.invalid_*` errors, malformed payload shapes (unknown
-  fields or non-boolean acknowledgement) return the standard `validation_error`,
-  and a payload without title, kind, or sensitivity returns
-  `source.invalid_metadata`. Each successful
-  change writes a `source.metadata_update` audit row with actor and before/after
-  values, and a no-op edit writes none. Title and kind changes refresh the
-  generated wiki source page and evidence in place with the same page identity.
+  edits with `409 source.trashed`. Invalid title, course, kind, and sensitivity
+  values return explicit `source.invalid_*` errors, malformed payload shapes
+  (unknown fields or non-boolean acknowledgement) return the standard
+  `validation_error`, and a payload without title, course, kind, or sensitivity
+  returns `source.invalid_metadata`. Each successful change writes a
+  `source.metadata_update` audit row with actor and before/after values,
+  including course, and a no-op edit writes none. Title and kind changes refresh
+  the generated wiki source page and evidence in place with the same page
+  identity. A course change updates every version's tutor placement and moves
+  the generated wiki source page to `<course>/sources/` under the new course
+  namespace (collision-safe slug), preserving created time, status, evidence,
+  and Git history; prior page ids and paths are appended to the page's
+  frontmatter `aliases` so old links, lookup by alias id/path, and old
+  `/wiki/:pageId` URLs resolve or redirect to the current page across index
+  rebuilds, restarts, and repeated moves. The UI replaces an old
+  `/wiki/:pageId` URL with the canonical page id after alias resolution.
   A sensitivity change requires `sensitivity_acknowledged: true` or returns
   `422 source.sensitivity_ack_required`. Tightening to `personal` or `restricted`
   immediately withdraws the generated wiki page (keeping Markdown and Git
@@ -1136,7 +1144,8 @@ worker, and serves the built SPA on `127.0.0.1:8010`. Gateway and router point a
 a closed port on purpose; the smoke test asserts API, database, and worker
 health, login, session persistence, `/system`, ingestion-settings save/reload/
 reset, source citation fidelity across a language switch, source metadata
-editing with the sensitivity confirmation guard, and logout. It uses
+editing with the sensitivity confirmation guard and course-move wiki redirects,
+and logout. It uses
 the password `atlas-e2e-password` unless `ATLAS_E2E_PASSWORD` is set.
 
 ## Pinning and updates

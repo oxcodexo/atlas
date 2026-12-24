@@ -95,21 +95,25 @@ unavailable. Purge is audited and available per item only.
 
 **Source metadata edit** — The **Edit metadata** dialog on active source cards
 and the source viewer, backed by `PATCH /api/sources/{id}`. It changes `title`,
-`kind`, and `sensitivity` across every version of the document without touching
-stored bytes, SHA-256 hash, media format, or version number. Trashed sources are
-read-only and reject edits. Invalid title, kind, and sensitivity values use
-explicit `source.invalid_*` diagnostic codes, while malformed payload shapes use
-the standard `validation_error`; successful changes are audited with actor and
-before/after values. Title and kind edits refresh the generated **Wiki source page**,
-evidence, and badges in place with stable page identity. Sensitivity edits
-require a local-only confirmation in the UI and `sensitivity_acknowledged: true`
-in the request: tightening to `personal` or `restricted` withdraws the generated
-page in place and removes embeddings while preserving owner-local full-text
-search, and loosening to `course` republishes the page and queues embedding
-indexing. Wiki synchronization failures fail closed with
-`503 source.metadata_sync_failed` and roll back the edit; embedding refresh
-failures are logged and queued for background backfill without losing the
-committed edit.
+`course`, `kind`, and `sensitivity` across every version of the document without
+touching stored bytes, SHA-256 hash, media format, or version number. Trashed
+sources are read-only and reject edits. Invalid title, course, kind, and
+sensitivity values use explicit `source.invalid_*` diagnostic codes, while
+malformed payload shapes use the standard `validation_error`; successful changes
+are audited with actor and before/after values. Title and kind edits refresh the
+generated **Wiki source page**, evidence, and badges in place with stable page
+identity. A course edit moves the source to the new tutor's section and moves its
+generated wiki source page to the new course namespace, preserving creation time,
+status, evidence, and Git history (`--follow`); prior page ids and paths are
+stored as **Wiki page aliases** so old links, lookups, and `/wiki/:pageId` URLs
+redirect to the moved page. Sensitivity edits require a local-only confirmation
+in the UI and `sensitivity_acknowledged: true` in the request: tightening to
+`personal` or `restricted` withdraws the generated page in place and removes
+embeddings while preserving owner-local full-text search, and loosening to
+`course` republishes the page and queues embedding indexing. Wiki
+synchronization failures fail closed with `503 source.metadata_sync_failed` and
+roll back the edit; embedding refresh failures are logged and queued for
+background backfill without losing the committed edit.
 
 **Source batch** — One durable multi-file import request grouping per-file
 **batch items** under a default course and sensitivity. It survives reloads and
@@ -155,8 +159,18 @@ ingested `course`-sensitivity document. It carries a near-verbatim page-by-page
 extract and evidence records pointing at the exact converted page and bounding
 box. It is withdrawn with stable identity when the source moves to Trash or is
 tightened to `personal` or `restricted` sensitivity, and republished when
-restored or loosened back to `course`. It is distinct from a converted **Source
-page**.
+restored or loosened back to `course`. Changing the source's course moves the
+page into the new course namespace while preserving its evidence, history, and
+identity semantics, and records prior ids and paths as **Wiki page aliases**. It
+is distinct from a converted **Source page**.
+
+**Wiki page alias** — A prior page id or repo-relative path stored in a page's
+optional `aliases` frontmatter list. Course moves append the moved source page's
+previous id and path to `aliases`, retaining earlier aliases on repeated moves
+and removing the new current id/path if a move returns to an earlier namespace.
+Wiki lookup resolves alias ids and paths to the current page; relative and wiki
+links and old `/wiki/:pageId` URLs resolve or redirect to it, and aliases survive
+wiki index rebuilds and restarts because they live in committed Markdown.
 
 **Wiki index** — The database mirror of wiki frontmatter and links (page ID,
 course, type, title, origin, AI-generated flag, status, path, content hash). It

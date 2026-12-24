@@ -79,6 +79,29 @@ def test_prerequisites_are_limited_to_concept_pages_and_cannot_point_to_self() -
     assert "prerequisites are only allowed on concept pages" in errors
 
 
+def test_frontmatter_aliases_are_an_optional_list_of_strings() -> None:
+    base = {
+        "schema": "atlas/wiki/v1",
+        "id": "ada.source.structures",
+        "course": "ada",
+        "type": "source",
+        "title": "Structures",
+        "origin": "official",
+        "ai_generated": False,
+        "status": "approved",
+        "sources": [],
+        "concepts": [],
+        "tags": [],
+    }
+
+    assert validate_frontmatter({**base, "aliases": ["ada.source.old", "ada/sources/old.md"]}) == []
+    assert "aliases must be a list of strings" in validate_frontmatter(
+        {**base, "aliases": "ada.source.old"}
+    )
+    assert "aliases must be a list of strings" in validate_frontmatter({**base, "aliases": [1]})
+    assert "aliases must be a list of strings" in validate_frontmatter({**base, "aliases": [""]})
+
+
 async def test_creating_a_student_note_writes_frontmatter_indexes_and_a_git_commit(
     client: httpx.AsyncClient, login, settings
 ) -> None:

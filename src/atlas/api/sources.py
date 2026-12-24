@@ -69,6 +69,11 @@ class SourceMetadataUpdateRequest(BaseModel):
         description="Replacement source title; omit to keep the current value.",
         json_schema_extra={"type": "string", "minLength": 1, "maxLength": 300},
     )
+    course: Any = Field(
+        default=None,
+        description="Replacement course; omit to keep the current value.",
+        json_schema_extra={"type": "string", "enum": list(COURSE_CODES)},
+    )
     kind: Any = Field(
         default=None,
         description="Replacement document type; omit to keep the current value.",
@@ -85,6 +90,7 @@ class SourceMetadataUpdateRequest(BaseModel):
 @dataclass(frozen=True)
 class _MetadataUpdate:
     title: str
+    course: str
     kind: str
     sensitivity: str
     changed_fields: tuple[str, ...]
@@ -1049,13 +1055,13 @@ def _validated_metadata_update(
     versions: list[Source],
 ) -> _MetadataUpdate:
     supplied = payload.model_fields_set
-    requested_fields = supplied & {"title", "kind", "sensitivity"}
+    requested_fields = supplied & {"title", "course", "kind", "sensitivity"}
     if not requested_fields:
         raise ApiError(
             "source.invalid_metadata",
-            "Provide at least one of title, kind, or sensitivity.",
+            "Provide at least one of title, course, kind, or sensitivity.",
             status_code=422,
-            details={"fields": ["title", "kind", "sensitivity"]},
+            details={"fields": ["title", "course", "kind", "sensitivity"]},
         )
 
     title = source.title
@@ -1084,6 +1090,18 @@ def _validated_metadata_update(
                 max_length=300,
             )
         title = cleaned
+
+    course = source.course
+    if "course" in requested_fields:
+        value = payload.course
+        if not isinstance(value, str) or value not in COURSE_CODES:
+            raise _invalid_metadata_field(
+                "source.invalid_course",
+                "Unsupported course.",
+                "course",
+                allowed=list(COURSE_CODES),
+            )
+        course = value
 
     kind = source.kind
     if "kind" in requested_fields:
@@ -1125,6 +1143,7 @@ def _validated_metadata_update(
         field
         for field, value in (
             ("title", title),
+            ("course", course),
             ("kind", kind),
             ("sensitivity", sensitivity),
         )
@@ -1132,6 +1151,7 @@ def _validated_metadata_update(
     )
     return _MetadataUpdate(
         title=title,
+        course=course,
         kind=kind,
         sensitivity=sensitivity,
         changed_fields=changed_fields,
@@ -1275,11 +1295,13 @@ async def update_source_metadata(
 
     before = {
         "title": source.title,
+        "course": source.course,
         "kind": source.kind,
         "sensitivity": source.sensitivity,
     }
     after = {
         "title": update.title,
+        "course": update.course,
         "kind": update.kind,
         "sensitivity": update.sensitivity,
     }
@@ -1297,6 +1319,8 @@ async def update_source_metadata(
     for version in versions:
         if "title" in update.changed_fields:
             version.title = update.title
+        if "course" in update.changed_fields:
+            version.course = update.course
         if "kind" in update.changed_fields:
             version.kind = update.kind
         if "sensitivity" in update.changed_fields:

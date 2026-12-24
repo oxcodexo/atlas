@@ -243,6 +243,7 @@ class WikiGetOutput(_Output):
     concepts: list[str]
     prerequisites: list[str]
     tags: list[str]
+    aliases: list[str] = Field(default_factory=list)
     created_at: str | None = None
     updated_at: str | None = None
     citation_anchor: str

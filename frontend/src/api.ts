@@ -608,6 +608,7 @@ export async function reingestSource(sourceId: string): Promise<Source> {
 
 export interface UpdateSourceMetadataInput {
   title?: string;
+  course?: SourceCourse;
   kind?: SourceKind;
   sensitivity?: SourceSensitivity;
   sensitivity_acknowledged?: boolean;
@@ -838,6 +839,7 @@ export interface WikiPage extends WikiPageSummary {
   sources: WikiEvidence[];
   concepts: string[];
   tags: string[];
+  aliases?: string[];
   created_at: string | null;
   updated_at: string | null;
 }

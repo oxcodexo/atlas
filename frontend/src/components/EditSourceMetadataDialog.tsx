@@ -5,14 +5,17 @@ import { ShieldAlert } from "lucide-react";
 import {
   updateSourceMetadata,
   type Source,
+  type SourceCourse,
   type SourceKind,
   type SourceSensitivity,
   type UpdateSourceMetadataInput,
 } from "../api";
 import { translateApiError } from "../errors";
 import {
+  COURSE_CODES,
   KINDS,
   SENSITIVITIES,
+  courseDescription,
   kindLabel,
   sensitivityLabel,
 } from "../sources";
@@ -66,6 +69,7 @@ export function EditSourceMetadataDialog({
 }) {
   const { t } = useTranslation();
   const [title, setTitle] = useState(source.title);
+  const [course, setCourse] = useState<SourceCourse>(source.course);
   const [kind, setKind] = useState<SourceKind>(source.kind);
   const [sensitivity, setSensitivity] = useState<SourceSensitivity>(
     source.sensitivity,
@@ -80,14 +84,23 @@ export function EditSourceMetadataDialog({
       return;
     }
     setTitle(source.title);
+    setCourse(source.course);
     setKind(source.kind);
     setSensitivity(source.sensitivity);
     setAcknowledged(false);
     setError(null);
-  }, [open, source.id, source.kind, source.sensitivity, source.title]);
+  }, [
+    open,
+    source.id,
+    source.course,
+    source.kind,
+    source.sensitivity,
+    source.title,
+  ]);
 
   const transition = sensitivityTransition(source.sensitivity, sensitivity);
   const sensitivityChanged = transition !== null;
+  const courseChanged = course !== source.course;
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -109,6 +122,7 @@ export function EditSourceMetadataDialog({
     try {
       const input: UpdateSourceMetadataInput = {
         title: cleaned,
+        course,
         kind,
         sensitivity,
       };
@@ -159,6 +173,33 @@ export function EditSourceMetadataDialog({
                 setError(null);
               }}
             />
+          </div>
+
+          <div className="grid gap-1.5">
+            <Label htmlFor="metadata-course">{t("sources.course")}</Label>
+            <NativeSelect
+              id="metadata-course"
+              data-testid="metadata-course"
+              value={course}
+              onChange={(event) => {
+                setCourse(event.target.value as SourceCourse);
+                setError(null);
+              }}
+            >
+              {COURSE_CODES.map((option) => (
+                <option key={option} value={option}>
+                  {courseDescription(t, option)}
+                </option>
+              ))}
+            </NativeSelect>
+            {courseChanged ? (
+              <p
+                className="m-0 text-xs leading-relaxed text-muted-foreground"
+                data-testid="metadata-course-note"
+              >
+                {t("sources.metadataCourseNote")}
+              </p>
+            ) : null}
           </div>
 
           <div className="grid gap-1.5">

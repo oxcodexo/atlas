@@ -362,12 +362,17 @@ visibility and indexes. Trash and Restore are audited and visible through
 System.
 
 Active source cards and the source viewer offer **Edit metadata** for the title,
-document type, and sensitivity. Edits apply to every version of the document and
-never change the stored bytes, SHA-256 hash, media format, or version number.
-Title and document type changes refresh the generated wiki source page, its
-evidence, and its badges in place without changing page identity, and are
-audited with the actor and before/after values. Changing sensitivity requires a
-confirmation explaining the local-only boundary and an explicit acknowledgement
+course, document type, and sensitivity. Edits apply to every version of the
+document and never change the stored bytes, SHA-256 hash, media format, or
+version number. Title and document type changes refresh the generated wiki
+source page, its evidence, and its badges in place without changing page
+identity. Changing the course moves the source to the new tutor's section and
+moves its generated wiki source page into the new tutor namespace while keeping
+its identity semantics; prior page ids and paths are stored as frontmatter
+aliases so old wiki links, lookups, and `/wiki/:pageId` URLs redirect to the
+moved page across rebuilds, restarts, and repeated moves. Every successful edit
+is audited with the actor and before/after values. Changing sensitivity requires
+a confirmation explaining the local-only boundary and an explicit acknowledgement
 in the request: tightening to `personal` or `restricted` immediately withdraws
 the generated wiki page, removes chunk and page embeddings, and excludes the
 source from MCP and cloud surfaces while keeping owner-local full-text search;
@@ -591,8 +596,8 @@ create/edit/approve/search, review approve and request-changes flows, taking a
 quiz with deterministic feedback and attempt history, editing starter code and
 reading sanitized sandbox feedback, source citation fidelity across a language
 switch, separate source kind/format badges and filtering, source metadata editing
-with the sensitivity confirmation guard, hybrid search filters and citation deep
-links, and logout.
+with the sensitivity confirmation guard and course-move wiki redirects, hybrid
+search filters and citation deep links, and logout.
 
 ## API and security
 
