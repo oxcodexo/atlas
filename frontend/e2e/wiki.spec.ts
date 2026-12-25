@@ -404,6 +404,7 @@ test("deletes a wiki page, renders deleted links, and records the audit", async 
 
   await page.goto("/system");
   await expect(page.getByText("Recent audit events")).toBeVisible();
+  await expect(page.getByText("Wiki page deleted", { exact: true })).toBeVisible();
   await expect(
     page.getByText("wiki.page.delete", { exact: true }),
   ).toBeVisible();

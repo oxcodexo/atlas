@@ -2,6 +2,17 @@ import { useCallback, useEffect, useState } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
+import {
+  ArrowLeft,
+  CheckCircle2,
+  CircleX,
+  FileText,
+  FlaskConical,
+  Inbox,
+  MessageSquare,
+  RefreshCw,
+  SearchX,
+} from "lucide-react";
 
 import {
   decideReviewItem,
@@ -25,6 +36,17 @@ import {
 } from "../sources";
 import { statusLabel as wikiStatusLabel } from "../wiki";
 import { ShortAnswerReview } from "../components/ShortAnswerReview";
+import {
+  Badge,
+  type BadgeProps,
+} from "../components/ui/badge";
+import { Button } from "../components/ui/button";
+import { Card } from "../components/ui/card";
+import { Label } from "../components/ui/label";
+import { NativeSelect } from "../components/ui/native-select";
+import { EmptyState, ErrorState, LoadingState } from "../components/ui/state";
+import { Textarea } from "../components/ui/input";
+import { cn } from "../lib/utils";
 
 type Filter<T extends string> = T | "all";
 
@@ -43,17 +65,19 @@ const KINDS: ReviewKind[] = [
   "exam_simulation",
 ];
 
-const TIER_CLASS: Record<ReviewTier, string> = {
-  normal: "neutral",
-  "exam-critical": "fail",
+type ReviewBadgeVariant = NonNullable<BadgeProps["variant"]>;
+
+const STATUS_BADGE: Record<ReviewStatus, ReviewBadgeVariant> = {
+  pending: "warning",
+  approved: "success",
+  rejected: "destructive",
+  changes_requested: "warning",
+  withdrawn: "muted",
 };
 
-const STATUS_CLASS: Record<ReviewStatus, string> = {
-  pending: "pending",
-  approved: "ok",
-  rejected: "fail",
-  changes_requested: "degraded",
-  withdrawn: "degraded",
+const TIER_BADGE: Record<ReviewTier, ReviewBadgeVariant> = {
+  normal: "outline",
+  "exam-critical": "destructive",
 };
 
 const KIND_LABEL: Record<ReviewKind, string> = {
@@ -75,6 +99,20 @@ const DECISION_FAILED: Record<ReviewDecision, string> = {
   changes_requested: "review.requestChangesFailed",
 };
 
+const eyebrowClass =
+  "m-0 text-xs font-bold uppercase tracking-[0.18em] text-primary";
+const mutedClass = "m-0 text-sm leading-relaxed text-muted-foreground";
+const sectionTitleClass =
+  "m-0 text-sm font-semibold tracking-tight text-foreground";
+const metaLabelClass =
+  "text-[10px] font-semibold uppercase tracking-wide text-muted-foreground";
+const metaValueClass =
+  "m-0 break-words text-xs font-medium text-foreground";
+const filterLabelClass =
+  "grid gap-1.5 text-xs font-semibold text-muted-foreground";
+const linkClass =
+  "text-xs font-semibold text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2";
+
 function tierLabel(t: TFunction, tier: ReviewTier): string {
   return t(`review.tier.${tier}`);
 }
@@ -91,6 +129,20 @@ function auditLabel(t: TFunction, action: string): string {
   const key = `review.action.${action}`;
   const translated = t(key);
   return translated === key ? action : translated;
+}
+
+function StatusBadge({ status }: { status: ReviewStatus }) {
+  const { t } = useTranslation();
+  return (
+    <Badge variant={STATUS_BADGE[status]} className="shrink-0">
+      {statusLabel(t, status)}
+    </Badge>
+  );
+}
+
+function TierBadge({ tier }: { tier: ReviewTier }) {
+  const { t } = useTranslation();
+  return <Badge variant={TIER_BADGE[tier]}>{tierLabel(t, tier)}</Badge>;
 }
 
 export function ApprovalsPage() {
@@ -222,221 +274,287 @@ export function ApprovalsPage() {
     !detail.evidence.satisfied;
 
   return (
-    <section className="page-section" data-testid="review-page">
-      <header className="page-heading">
-        <div>
-          <p className="eyebrow">{t("review.eyebrow")}</p>
-          <h1>{t("review.title")}</h1>
-          <p className="muted">{t("review.lead")}</p>
+    <section className="grid gap-6" data-testid="review-page">
+      <header className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+        <div className="min-w-0 max-w-3xl space-y-2">
+          <p className={eyebrowClass}>{t("review.eyebrow")}</p>
+          <h1 className="m-0 text-3xl font-bold tracking-tight text-foreground sm:text-4xl">
+            {t("review.title")}
+          </h1>
+          <p className={mutedClass}>{t("review.lead")}</p>
         </div>
-        <div className="wiki-actions">
-          <Link className="ghost" to="/system">
-            {t("review.backToSystem")}
-          </Link>
-          <button
+        <div className="flex flex-wrap items-center gap-2">
+          <Button asChild variant="outline" size="sm">
+            <Link to="/system">
+              <ArrowLeft aria-hidden="true" />
+              {t("review.backToSystem")}
+            </Link>
+          </Button>
+          <Button
             type="button"
-            className="ghost"
+            variant="outline"
+            size="sm"
             data-testid="review-seed"
             disabled={busy !== null}
             onClick={() => void handleSeed()}
           >
+            <FlaskConical aria-hidden="true" />
             {busy === "seed" ? t("review.seeding") : t("review.seed")}
-          </button>
-          <button type="button" className="ghost" onClick={() => void load()}>
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => void load()}
+          >
+            <RefreshCw aria-hidden="true" />
             {t("review.refresh")}
-          </button>
+          </Button>
         </div>
       </header>
 
-      <article className="panel review-filters">
-        <label>
-          {t("review.filters.kind")}
-          <select
-            data-testid="review-filter-kind"
-            value={kind}
-            onChange={(event) =>
-              setKind(event.target.value as Filter<ReviewKind>)
-            }
-          >
-            <option value="all">{t("review.filters.allKinds")}</option>
-            {KINDS.map((item) => (
-              <option key={item} value={item}>
-                {kindLabel(t, item)}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          {t("review.filters.tier")}
-          <select
-            data-testid="review-filter-tier"
-            value={tier}
-            onChange={(event) =>
-              setTier(event.target.value as Filter<ReviewTier>)
-            }
-          >
-            <option value="all">{t("review.filters.allTiers")}</option>
-            {TIERS.map((item) => (
-              <option key={item} value={item}>
-                {tierLabel(t, item)}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          {t("review.filters.status")}
-          <select
-            data-testid="review-filter-status"
-            value={status}
-            onChange={(event) =>
-              setStatus(event.target.value as Filter<ReviewStatus>)
-            }
-          >
-            <option value="all">{t("review.filters.allStatuses")}</option>
-            {STATUSES.map((item) => (
-              <option key={item} value={item}>
-                {statusLabel(t, item)}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          {t("review.filters.course")}
-          <select
-            data-testid="review-filter-course"
-            value={course}
-            onChange={(event) =>
-              setCourse(event.target.value as Filter<SourceCourse>)
-            }
-          >
-            <option value="all">{t("review.filters.allCourses")}</option>
-            {COURSE_CODES.map((item) => (
-              <option key={item} value={item}>
-                {courseDescription(t, item)}
-              </option>
-            ))}
-          </select>
-        </label>
-      </article>
+      <Card className="grid gap-3 p-4">
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          <label className={filterLabelClass}>
+            <span>{t("review.filters.kind")}</span>
+            <NativeSelect
+              data-testid="review-filter-kind"
+              value={kind}
+              onChange={(event) =>
+                setKind(event.target.value as Filter<ReviewKind>)
+              }
+            >
+              <option value="all">{t("review.filters.allKinds")}</option>
+              {KINDS.map((item) => (
+                <option key={item} value={item}>
+                  {kindLabel(t, item)}
+                </option>
+              ))}
+            </NativeSelect>
+          </label>
+          <label className={filterLabelClass}>
+            <span>{t("review.filters.tier")}</span>
+            <NativeSelect
+              data-testid="review-filter-tier"
+              value={tier}
+              onChange={(event) =>
+                setTier(event.target.value as Filter<ReviewTier>)
+              }
+            >
+              <option value="all">{t("review.filters.allTiers")}</option>
+              {TIERS.map((item) => (
+                <option key={item} value={item}>
+                  {tierLabel(t, item)}
+                </option>
+              ))}
+            </NativeSelect>
+          </label>
+          <label className={filterLabelClass}>
+            <span>{t("review.filters.status")}</span>
+            <NativeSelect
+              data-testid="review-filter-status"
+              value={status}
+              onChange={(event) =>
+                setStatus(event.target.value as Filter<ReviewStatus>)
+              }
+            >
+              <option value="all">{t("review.filters.allStatuses")}</option>
+              {STATUSES.map((item) => (
+                <option key={item} value={item}>
+                  {statusLabel(t, item)}
+                </option>
+              ))}
+            </NativeSelect>
+          </label>
+          <label className={filterLabelClass}>
+            <span>{t("review.filters.course")}</span>
+            <NativeSelect
+              data-testid="review-filter-course"
+              value={course}
+              onChange={(event) =>
+                setCourse(event.target.value as Filter<SourceCourse>)
+              }
+            >
+              <option value="all">{t("review.filters.allCourses")}</option>
+              {COURSE_CODES.map((item) => (
+                <option key={item} value={item}>
+                  {courseDescription(t, item)}
+                </option>
+              ))}
+            </NativeSelect>
+          </label>
+        </div>
+      </Card>
 
       {notice ? (
-        <p className="notice" data-testid="review-notice">
-          {notice}
+        <p
+          role="status"
+          className="m-0 flex items-start gap-2 rounded-lg border border-primary/40 bg-accent px-3 py-2 text-sm font-medium text-accent-foreground"
+          data-testid="review-notice"
+        >
+          <CheckCircle2
+            className="mt-0.5 size-4 shrink-0"
+            aria-hidden="true"
+          />
+          <span>{notice}</span>
         </p>
       ) : null}
-      {error ? <p className="form-error">{error}</p> : null}
+      {error ? <ErrorState message={error} testId="review-error" /> : null}
 
-      <div className="review-layout">
-        <article className="panel review-queue">
-          <div className="panel-heading">
-            <h2>{t("review.queue.title")}</h2>
-            <span className="muted">
+      <div className="grid items-start gap-4 lg:grid-cols-[minmax(16rem,22rem)_minmax(0,1fr)]">
+        <Card className="grid content-start gap-3 p-4 lg:sticky lg:top-4">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="m-0 text-base font-semibold tracking-tight text-foreground">
+              {t("review.queue.title")}
+            </h2>
+            <Badge variant="muted">
               {t("review.queue.count", { count: items.length })}
-            </span>
+            </Badge>
           </div>
+
           {loading ? (
-            <p className="muted">{t("review.loading")}</p>
+            <LoadingState
+              label={t("review.loading")}
+              testId="review-loading"
+              className="py-6"
+            />
           ) : items.length === 0 ? (
-            <p className="muted">{t("review.empty")}</p>
+            <EmptyState
+              title={t("review.empty")}
+              icon={SearchX}
+              testId="review-empty"
+              className="py-6"
+            />
           ) : (
-            <ul className="review-list" data-testid="review-items">
-              {items.map((item) => (
-                <li key={item.id}>
-                  <button
-                    type="button"
-                    className={`review-list-item${
-                      selectedId === item.id ? " selected" : ""
-                    }`}
-                    data-testid={`review-item-${item.id}`}
-                    onClick={() => setSelectedId(item.id)}
-                  >
-                    <span className="review-list-heading">
-                      <strong>{item.title}</strong>
-                      <span className={`badge ${STATUS_CLASS[item.status]}`}>
-                        {statusLabel(t, item.status)}
+            <ul
+              className="m-0 grid list-none gap-2 p-0"
+              data-testid="review-items"
+            >
+              {items.map((item) => {
+                const selected = selectedId === item.id;
+                return (
+                  <li key={item.id}>
+                    <button
+                      type="button"
+                      aria-pressed={selected}
+                      className={cn(
+                        "grid w-full cursor-pointer gap-1.5 rounded-lg border px-3 py-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
+                        selected
+                          ? "border-primary bg-accent text-accent-foreground shadow-sm"
+                          : "border-border bg-card text-foreground hover:border-primary/50 hover:bg-accent/50",
+                      )}
+                      data-testid={`review-item-${item.id}`}
+                      onClick={() => setSelectedId(item.id)}
+                    >
+                      <span className="flex items-start justify-between gap-2">
+                        <strong className="min-w-0 break-words text-sm font-semibold leading-snug text-foreground">
+                          {item.title}
+                        </strong>
+                        <StatusBadge status={item.status} />
                       </span>
-                    </span>
-                    <span className="badges">
-                      <span className={`badge ${TIER_CLASS[item.tier]}`}>
-                        {tierLabel(t, item.tier)}
+                      <span className="flex flex-wrap items-center gap-1">
+                        <TierBadge tier={item.tier} />
+                        <Badge variant="muted">
+                          {kindLabel(t, item.kind)}
+                        </Badge>
+                        <Badge variant="muted">
+                          {item.course.toUpperCase()}
+                        </Badge>
                       </span>
-                      <span className="badge neutral">
-                        {kindLabel(t, item.kind)}
+                      <span className="text-[11px] text-muted-foreground">
+                        {t("review.requestedBy", { name: item.requester })}
+                        {item.created_at
+                          ? ` · ${formatDate(item.created_at, i18n.language)}`
+                          : ""}
                       </span>
-                      <span className="badge neutral">
-                        {item.course.toUpperCase()}
-                      </span>
-                    </span>
-                    <span className="muted review-list-meta">
-                      {t("review.requestedBy", { name: item.requester })}
-                      {item.created_at
-                        ? ` · ${formatDate(item.created_at, i18n.language)}`
-                        : ""}
-                    </span>
-                  </button>
-                </li>
-              ))}
+                    </button>
+                  </li>
+                );
+              })}
             </ul>
           )}
-        </article>
+        </Card>
 
-        <article className="panel review-detail" data-testid="review-detail">
+        <Card
+          className="grid content-start gap-4 p-5"
+          data-testid="review-detail"
+        >
           {!detail ? (
-            <p className="muted">
-              {detailLoading ? t("review.detailLoading") : t("review.select")}
-            </p>
+            detailLoading ? (
+              <LoadingState
+                label={t("review.detailLoading")}
+                testId="review-detail-loading"
+              />
+            ) : (
+              <EmptyState
+                title={t("review.select")}
+                icon={Inbox}
+                testId="review-detail-empty"
+              />
+            )
           ) : (
             <>
-              <div className="panel-heading">
-                <div>
-                  <h2>{detail.title}</h2>
-                  <p className="muted review-target">
-                    {t("review.target")}: <code>{detail.target_id}</code>
+              <div className="flex flex-col gap-3 border-b border-border pb-4 sm:flex-row sm:items-start sm:justify-between">
+                <div className="min-w-0 space-y-1.5">
+                  <h2 className="m-0 break-words text-xl font-bold tracking-tight text-foreground">
+                    {detail.title}
+                  </h2>
+                  <p className="m-0 text-xs text-muted-foreground">
+                    {t("review.target")}:{" "}
+                    <code className="break-all rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground">
+                      {detail.target_id}
+                    </code>
                   </p>
                 </div>
                 {detail.kind === "wiki_page" ? (
-                  <Link to={`/wiki/${encodeURIComponent(detail.target_id)}`}>
-                    {t("review.openPage")}
-                  </Link>
+                  <Button
+                    asChild
+                    variant="outline"
+                    size="sm"
+                    className="self-start"
+                  >
+                    <Link to={`/wiki/${encodeURIComponent(detail.target_id)}`}>
+                      <FileText aria-hidden="true" />
+                      {t("review.openPage")}
+                    </Link>
+                  </Button>
                 ) : null}
               </div>
 
-              <div className="badges">
-                <span className={`badge ${STATUS_CLASS[detail.status]}`}>
-                  {statusLabel(t, detail.status)}
-                </span>
-                <span className={`badge ${TIER_CLASS[detail.tier]}`}>
-                  {tierLabel(t, detail.tier)}
-                </span>
-                <span className="badge neutral">
-                  {kindLabel(t, detail.kind)}
-                </span>
-                <span className="badge neutral">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <StatusBadge status={detail.status} />
+                <TierBadge tier={detail.tier} />
+                <Badge variant="muted">{kindLabel(t, detail.kind)}</Badge>
+                <Badge variant="muted">
                   {detail.course.toUpperCase()}
-                </span>
+                </Badge>
               </div>
 
-              <dl className="review-meta">
-                <div>
-                  <dt>{t("review.requester")}</dt>
-                  <dd>{detail.requester}</dd>
+              <dl className="m-0 grid grid-cols-2 gap-3 rounded-lg border border-border bg-muted/30 p-3 sm:grid-cols-3">
+                <div className="grid gap-0.5">
+                  <dt className={metaLabelClass}>{t("review.requester")}</dt>
+                  <dd className={metaValueClass}>{detail.requester}</dd>
                 </div>
-                <div>
-                  <dt>{t("review.assignee")}</dt>
-                  <dd>{detail.assignee ?? t("review.unassigned")}</dd>
+                <div className="grid gap-0.5">
+                  <dt className={metaLabelClass}>{t("review.assignee")}</dt>
+                  <dd className={metaValueClass}>
+                    {detail.assignee ?? t("review.unassigned")}
+                  </dd>
                 </div>
-                <div>
-                  <dt>{t("review.created")}</dt>
-                  <dd>
+                <div className="grid gap-0.5">
+                  <dt className={metaLabelClass}>{t("review.created")}</dt>
+                  <dd className={metaValueClass}>
                     {detail.created_at
                       ? formatDate(detail.created_at, i18n.language)
                       : "—"}
                   </dd>
                 </div>
                 {detail.decided_by ? (
-                  <div>
-                    <dt>{t("review.decidedBy")}</dt>
-                    <dd>
+                  <div className="grid gap-0.5">
+                    <dt className={metaLabelClass}>
+                      {t("review.decidedBy")}
+                    </dt>
+                    <dd className={metaValueClass}>
                       {detail.decided_by}
                       {detail.decided_at
                         ? ` · ${formatDate(detail.decided_at, i18n.language)}`
@@ -445,18 +563,21 @@ export function ApprovalsPage() {
                   </div>
                 ) : null}
                 {detail.commit ? (
-                  <div>
-                    <dt>{t("review.commit")}</dt>
-                    <dd>
-                      <code>{detail.commit.slice(0, 12)}</code>
+                  <div className="grid gap-0.5">
+                    <dt className={metaLabelClass}>{t("review.commit")}</dt>
+                    <dd className={metaValueClass}>
+                      <code className="font-mono">
+                        {detail.commit.slice(0, 12)}
+                      </code>
                     </dd>
                   </div>
                 ) : null}
               </dl>
 
               {detail.reason ? (
-                <p className="review-reason">
-                  <strong>{t("review.reasonRecorded")}</strong> {detail.reason}
+                <p className="m-0 border-l-4 border-border bg-muted/40 px-3 py-2 text-sm leading-relaxed text-foreground">
+                  <strong>{t("review.reasonRecorded")}</strong>{" "}
+                  {detail.reason}
                 </p>
               ) : null}
 
@@ -467,11 +588,15 @@ export function ApprovalsPage() {
                 />
               ) : (
                 <>
-                  <div className="review-metadata">
-                    <div>
-                      <span className="muted">{t("review.current")}</span>
-                      <strong>{detail.current?.title ?? "—"}</strong>
-                      <span className="muted">
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div className="grid gap-1 rounded-lg border border-border bg-muted/30 p-3">
+                      <span className={metaLabelClass}>
+                        {t("review.current")}
+                      </span>
+                      <strong className="break-words text-sm font-semibold text-foreground">
+                        {detail.current?.title ?? "—"}
+                      </strong>
+                      <span className="text-xs text-muted-foreground">
                         {detail.current?.status
                           ? wikiStatusLabel(t, detail.current.status)
                           : ""}
@@ -480,10 +605,14 @@ export function ApprovalsPage() {
                           : ""}
                       </span>
                     </div>
-                    <div>
-                      <span className="muted">{t("review.proposed")}</span>
-                      <strong>{detail.proposed?.title ?? "—"}</strong>
-                      <span className="muted">
+                    <div className="grid gap-1 rounded-lg border border-border bg-muted/30 p-3">
+                      <span className={metaLabelClass}>
+                        {t("review.proposed")}
+                      </span>
+                      <strong className="break-words text-sm font-semibold text-foreground">
+                        {detail.proposed?.title ?? "—"}
+                      </strong>
+                      <span className="text-xs text-muted-foreground">
                         {detail.proposed?.status
                           ? wikiStatusLabel(t, detail.proposed.status)
                           : ""}
@@ -494,35 +623,64 @@ export function ApprovalsPage() {
                     </div>
                   </div>
 
-                  <h3>{t("review.diff")}</h3>
-                  {detail.diff.length === 0 ? (
-                    <p className="muted">{t("review.diffEmpty")}</p>
-                  ) : (
-                    <div className="review-diff" data-testid="review-diff">
-                      {detail.diff.map((line, index) => (
-                        <div
-                          key={`${line.kind}-${line.old_line}-${line.new_line}-${index}`}
-                          className={`review-diff-line ${line.kind}`}
-                        >
-                          <span className="review-line-number">
-                            {line.old_line ?? ""}
-                          </span>
-                          <span className="review-line-number">
-                            {line.new_line ?? ""}
-                          </span>
-                          <span className="review-line-text">
-                            {line.text || " "}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
+                  <section className="grid gap-2">
+                    <h3 className={sectionTitleClass}>{t("review.diff")}</h3>
+                    {detail.diff.length === 0 ? (
+                      <p className="m-0 text-sm text-muted-foreground">
+                        {t("review.diffEmpty")}
+                      </p>
+                    ) : (
+                      <div
+                        className="overflow-x-auto rounded-lg border border-border bg-card font-mono text-xs"
+                        data-testid="review-diff"
+                      >
+                        {detail.diff.map((line, index) => (
+                          <div
+                            key={`${line.kind}-${line.old_line}-${line.new_line}-${index}`}
+                            className={cn(
+                              "grid min-w-[28rem] grid-cols-[3rem_3rem_minmax(0,1fr)]",
+                              line.kind === "added" && "bg-success-soft",
+                              line.kind === "removed" && "bg-destructive-soft",
+                              line.kind === "equal" && "text-muted-foreground",
+                            )}
+                          >
+                            <span className="select-none border-r border-border px-1.5 py-0.5 text-right text-muted-foreground">
+                              {line.old_line ?? ""}
+                            </span>
+                            <span className="select-none border-r border-border px-1.5 py-0.5 text-right text-muted-foreground">
+                              {line.new_line ?? ""}
+                            </span>
+                            <span className="whitespace-pre-wrap break-words px-2 py-0.5">
+                              {line.kind === "added" ? (
+                                <span
+                                  className="mr-1 text-success"
+                                  aria-hidden="true"
+                                >
+                                  +
+                                </span>
+                              ) : line.kind === "removed" ? (
+                                <span
+                                  className="mr-1 text-destructive"
+                                  aria-hidden="true"
+                                >
+                                  −
+                                </span>
+                              ) : null}
+                              {line.text || " "}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </section>
                 </>
               )}
 
-              <section className="review-evidence">
-                <h3>{t("review.evidence.title")}</h3>
-                <p className="muted">
+              <section className="grid gap-2 border-t border-border pt-4">
+                <h3 className={sectionTitleClass}>
+                  {t("review.evidence.title")}
+                </h3>
+                <p className="m-0 text-xs text-muted-foreground">
                   {t("review.evidence.summary", {
                     resolved: detail.evidence.resolved,
                     total: detail.evidence.total,
@@ -530,8 +688,8 @@ export function ApprovalsPage() {
                   })}
                 </p>
                 {detail.evidence.block_reason ? (
-                  <p className="form-error" data-testid="review-evidence-block">
-                    {t("review.evidence.blocked", {
+                  <ErrorState
+                    message={t("review.evidence.blocked", {
                       reason: translateCode(
                         detail.evidence.block_reason,
                         {},
@@ -540,34 +698,41 @@ export function ApprovalsPage() {
                         t,
                       ),
                     })}
-                  </p>
+                    testId="review-evidence-block"
+                  />
                 ) : null}
                 {detail.evidence.sources.length > 0 ? (
-                  <ul className="wiki-evidence">
+                  <ul className="m-0 grid list-none gap-2 p-0">
                     {detail.evidence.sources.map((source, index) => (
-                      <li key={`${source.source_id}-${source.page}-${index}`}>
-                        <div className="badges">
-                          <span
-                            className={`badge ${
-                              source.resolved ? "ok" : "down"
-                            }`}
+                      <li
+                        key={`${source.source_id}-${source.page}-${index}`}
+                        className="grid gap-1 rounded-lg border border-border bg-muted/30 px-3 py-2 text-sm"
+                      >
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <Badge
+                            variant={
+                              source.resolved ? "success" : "destructive"
+                            }
                           >
                             {source.resolved
                               ? t("review.evidence.resolved")
                               : t("review.evidence.unresolved")}
-                          </span>
+                          </Badge>
                           {source.kind ? (
-                            <span className="badge neutral">
+                            <Badge variant="muted">
                               {sourceKindLabel(t, source.kind)}
-                            </span>
+                            </Badge>
                           ) : null}
                           {source.citation_anchor ? (
-                            <Link to={source.citation_anchor}>
+                            <Link
+                              className={linkClass}
+                              to={source.citation_anchor}
+                            >
                               {t("review.evidence.open")}
                             </Link>
                           ) : null}
                         </div>
-                        <span className="muted">
+                        <span className="break-all text-xs text-muted-foreground">
                           {source.title ?? source.source_id}
                           {source.page ? ` · ${source.page}` : ""}
                         </span>
@@ -575,21 +740,31 @@ export function ApprovalsPage() {
                     ))}
                   </ul>
                 ) : (
-                  <p className="muted">{t("review.evidence.none")}</p>
+                  <p className="m-0 text-sm text-muted-foreground">
+                    {t("review.evidence.none")}
+                  </p>
                 )}
               </section>
 
-              <section className="review-audit">
-                <h3>{t("review.audit.title")}</h3>
+              <section className="grid gap-2 border-t border-border pt-4">
+                <h3 className={sectionTitleClass}>
+                  {t("review.audit.title")}
+                </h3>
                 {detail.audit.length === 0 ? (
-                  <p className="muted">{t("review.audit.empty")}</p>
+                  <p className="m-0 text-sm text-muted-foreground">
+                    {t("review.audit.empty")}
+                  </p>
                 ) : (
-                  <ol className="review-audit-list">
+                  <ol className="m-0 grid list-none gap-1.5 p-0 text-xs">
                     {detail.audit.map((entry, index) => (
-                      <li key={`${entry.action}-${index}`}>
-                        <strong>{auditLabel(t, entry.action)}</strong>
-                        <span className="muted">
-                          {" · "}
+                      <li
+                        key={`${entry.action}-${index}`}
+                        className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 rounded-md bg-muted/30 px-2.5 py-1.5"
+                      >
+                        <strong className="font-semibold text-foreground">
+                          {auditLabel(t, entry.action)}
+                        </strong>
+                        <span className="text-muted-foreground">
                           {entry.actor}
                           {entry.created_at
                             ? ` · ${formatDate(entry.created_at, i18n.language)}`
@@ -606,64 +781,83 @@ export function ApprovalsPage() {
               </section>
 
               {detail.status === "pending" ? (
-                <section className="review-decision">
-                  <label>
-                    {t("review.reason")}
-                    <textarea
+                <section className="grid gap-3 border-t border-border pt-4">
+                  <div className="grid gap-1.5">
+                    <Label htmlFor="review-reason">{t("review.reason")}</Label>
+                    <Textarea
+                      id="review-reason"
                       data-testid="review-reason"
                       rows={3}
                       value={reason}
                       placeholder={t("review.reasonPlaceholder")}
                       onChange={(event) => setReason(event.target.value)}
                     />
-                  </label>
+                  </div>
                   {approveBlocked ? (
-                    <p className="form-error" data-testid="review-approve-blocked">
+                    <p
+                      role="alert"
+                      className="m-0 rounded-lg border border-warning/40 bg-warning-soft px-3 py-2 text-sm text-warning"
+                      data-testid="review-approve-blocked"
+                    >
                       {t("review.approveBlocked")}
                     </p>
                   ) : null}
-                  {actionError ? <p className="form-error">{actionError}</p> : null}
-                  <div className="wiki-actions">
-                    <button
+                  {actionError ? (
+                    <ErrorState
+                      message={actionError}
+                      testId="review-action-error"
+                    />
+                  ) : null}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
                       type="button"
                       data-testid="review-approve"
                       disabled={busy !== null || approveBlocked}
+                      aria-busy={busy === "approved"}
                       onClick={() => void handleDecision("approved")}
                     >
+                      <CheckCircle2 aria-hidden="true" />
                       {busy === "approved"
                         ? t("review.approving")
                         : t("review.approve")}
-                    </button>
-                    <button
+                    </Button>
+                    <Button
                       type="button"
-                      className="ghost"
+                      variant="outline"
                       data-testid="review-request-changes"
                       disabled={busy !== null}
+                      aria-busy={busy === "changes_requested"}
                       onClick={() => void handleDecision("changes_requested")}
                     >
+                      <MessageSquare aria-hidden="true" />
                       {busy === "changes_requested"
                         ? t("review.requestingChanges")
                         : t("review.requestChanges")}
-                    </button>
-                    <button
+                    </Button>
+                    <Button
                       type="button"
-                      className="ghost"
+                      variant="destructive"
                       data-testid="review-reject"
                       disabled={busy !== null}
+                      aria-busy={busy === "rejected"}
                       onClick={() => void handleDecision("rejected")}
                     >
+                      <CircleX aria-hidden="true" />
                       {busy === "rejected"
                         ? t("review.rejecting")
                         : t("review.reject")}
-                    </button>
+                    </Button>
                   </div>
                 </section>
               ) : actionError ? (
-                <p className="form-error">{actionError}</p>
+                <ErrorState
+                  message={actionError}
+                  testId="review-action-error"
+                />
               ) : null}
             </>
           )}
-        </article>
+        </Card>
       </div>
     </section>
   );
