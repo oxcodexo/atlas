@@ -10,11 +10,13 @@ const VARIANT_STYLES: Record<
   { className: string; icon: LucideIcon }
 > = {
   success: {
-    className: "border-primary/40 bg-accent text-accent-foreground",
+    className:
+      "border-success/30 border-l-success bg-success-soft text-success",
     icon: CheckCircle2,
   },
   warning: {
-    className: "border-warning/40 bg-warning-soft text-warning",
+    className:
+      "border-warning/30 border-l-warning bg-warning-soft text-warning",
     icon: TriangleAlert,
   },
 };
@@ -42,12 +44,12 @@ export function Notice({
       role={role}
       data-testid={testId}
       className={cn(
-        "m-0 flex items-start gap-2 rounded-lg border px-3 py-2 text-xs font-medium",
+        "m-0 flex items-start gap-2.5 rounded-lg border border-l-4 px-3.5 py-2.5 text-sm font-medium leading-relaxed shadow-sm",
         config.className,
         className,
       )}
     >
-      <Icon className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+      <Icon className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
       <span>{children}</span>
     </div>
   );

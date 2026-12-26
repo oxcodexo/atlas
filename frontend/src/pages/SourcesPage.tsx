@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { Link, useSearchParams } from "react-router-dom";
 import {
   ChevronRight,
+  Eye,
   Pencil,
   Plus,
   RefreshCw,
@@ -25,11 +26,16 @@ import { PurgeSourceDialog } from "../components/PurgeSourceDialog";
 import { SourceBatchDialog } from "../components/SourceBatchDialog";
 import { TechnicalDetails } from "../components/TechnicalDetails";
 import { Badge } from "../components/ui/badge";
-import { Button } from "../components/ui/button";
+import { Button, buttonVariants } from "../components/ui/button";
 import { Card } from "../components/ui/card";
 import { Input } from "../components/ui/input";
 import { NativeSelect } from "../components/ui/native-select";
 import { EmptyState, ErrorState, LoadingState } from "../components/ui/state";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "../components/ui/tooltip";
 import { translateApiError } from "../errors";
 import { formatBytes, formatDate, formatNumber } from "../format";
 import { cn } from "../lib/utils";
@@ -760,43 +766,47 @@ function SourceCard({
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5 lg:justify-end">
-          <Button asChild variant="outline" size="sm">
-            <Link to={`/sources/${source.id}`}>{t("sources.open")}</Link>
-          </Button>
-          <Button
-            type="button"
+          <CardActionLink
+            to={`/sources/${source.id}`}
+            label={t("sources.open")}
+            testId={`source-open-${source.id}`}
+          >
+            <Eye aria-hidden="true" />
+          </CardActionLink>
+          <CardActionButton
+            label={t("sources.editMetadata")}
+            testId={`source-edit-${source.id}`}
             variant="ghost"
-            size="sm"
-            data-testid={`source-edit-${source.id}`}
             onClick={onEdit}
             disabled={busy}
+            busy={busy}
           >
             <Pencil aria-hidden="true" />
-            {t("sources.editMetadata")}
-          </Button>
-          <Button
-            type="button"
+          </CardActionButton>
+          <CardActionButton
+            label={t("sources.reingest")}
+            testId={`source-reingest-${source.id}`}
             variant="ghost"
-            size="sm"
-            data-testid={`source-reingest-${source.id}`}
             onClick={onReingest}
             disabled={busy || inFlight}
+            busy={busy}
           >
-            <RefreshCw aria-hidden="true" />
-            {busy ? "…" : t("sources.reingest")}
-          </Button>
-          <Button
-            type="button"
+            <RefreshCw
+              aria-hidden="true"
+              className={busy ? "motion-safe:animate-spin" : undefined}
+            />
+          </CardActionButton>
+          <CardActionButton
+            label={t("sources.moveToTrash")}
+            testId={`source-trash-${source.id}`}
             variant="ghost"
-            size="sm"
             className="text-destructive hover:text-destructive"
-            data-testid={`source-trash-${source.id}`}
             onClick={onTrash}
             disabled={busy}
+            busy={busy}
           >
             <Trash2 aria-hidden="true" />
-            {t("sources.moveToTrash")}
-          </Button>
+          </CardActionButton>
         </div>
       </div>
 
@@ -913,34 +923,105 @@ function TrashCard({
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5 lg:justify-end">
-          <Button asChild variant="outline" size="sm">
-            <Link to={`/sources/${source.id}`}>{t("sources.open")}</Link>
-          </Button>
-          <Button
-            type="button"
+          <CardActionLink
+            to={`/sources/${source.id}`}
+            label={t("sources.open")}
+            testId={`source-open-${source.id}`}
+          >
+            <Eye aria-hidden="true" />
+          </CardActionLink>
+          <CardActionButton
+            label={t("sources.restore")}
+            testId={`source-restore-${source.id}`}
             variant="secondary"
-            size="sm"
-            data-testid={`source-restore-${source.id}`}
             onClick={onRestore}
             disabled={busy}
+            busy={busy}
           >
             <RotateCcw aria-hidden="true" />
-            {t("sources.restore")}
-          </Button>
-          <Button
-            type="button"
+          </CardActionButton>
+          <CardActionButton
+            label={t("sources.deletePermanently")}
+            testId={`source-purge-${source.id}`}
             variant="ghost"
-            size="sm"
             className="text-destructive hover:text-destructive"
-            data-testid={`source-purge-${source.id}`}
             onClick={onPurge}
             disabled={busy}
+            busy={busy}
           >
             <Trash2 aria-hidden="true" />
-            {t("sources.deletePermanently")}
-          </Button>
+          </CardActionButton>
         </div>
       </div>
     </Card>
+  );
+}
+
+function CardActionLink({
+  to,
+  label,
+  testId,
+  children,
+}: {
+  to: string;
+  label: string;
+  testId: string;
+  children: ReactNode;
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Link
+          to={to}
+          className={buttonVariants({ variant: "outline", size: "icon" })}
+          aria-label={label}
+          data-testid={testId}
+        >
+          {children}
+        </Link>
+      </TooltipTrigger>
+      <TooltipContent>{label}</TooltipContent>
+    </Tooltip>
+  );
+}
+
+function CardActionButton({
+  label,
+  testId,
+  variant,
+  className,
+  onClick,
+  disabled,
+  busy,
+  children,
+}: {
+  label: string;
+  testId: string;
+  variant: "ghost" | "secondary";
+  className?: string;
+  onClick: () => void;
+  disabled: boolean;
+  busy: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          type="button"
+          variant={variant}
+          size="icon"
+          className={className}
+          aria-label={label}
+          aria-busy={busy || undefined}
+          data-testid={testId}
+          onClick={onClick}
+          disabled={disabled}
+        >
+          {children}
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent>{label}</TooltipContent>
+    </Tooltip>
   );
 }
