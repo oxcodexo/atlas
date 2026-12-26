@@ -20,6 +20,9 @@ frontend/node_modules/
 frontend/dist/
 frontend/playwright-report/
 frontend/test-results/
+# Playwright CLI writes snapshots, screenshots, and session state here.
+.playwright-cli/
+.playwright/
 # Manual golden-set runs stay local; the versioned sets themselves are committed.
 evals/*/runs/
 *.log
