@@ -11,6 +11,7 @@ import {
   RotateCcw,
   Search,
   Trash2,
+  X,
 } from "lucide-react";
 
 import {
@@ -38,6 +39,12 @@ import {
 } from "../components/ui/tooltip";
 import { translateApiError } from "../errors";
 import { formatBytes, formatDate, formatNumber } from "../format";
+import {
+  eyebrowClass,
+  hintClass,
+  mutedClass,
+  sectionTitleClass,
+} from "../lib/styles";
 import { cn } from "../lib/utils";
 import {
   COURSE_CODES,
@@ -69,6 +76,9 @@ const SOURCE_FILTER_KEYS = [
 ] as const;
 
 const COLLAPSED_TUTORS_STORAGE_KEY = "atlas-sources-collapsed-tutors";
+
+const filterLabelClass =
+  "grid min-w-0 gap-1.5 text-xs font-semibold text-muted-foreground";
 
 function readCollapsedTutors(): SourceCourse[] {
   try {
@@ -114,10 +124,11 @@ function FilterSelect({
   children: ReactNode;
 }) {
   return (
-    <label className="grid gap-1.5 text-xs font-semibold text-muted-foreground">
+    <label className={filterLabelClass}>
       <span>{label}</span>
       <NativeSelect
         data-testid={testId}
+        className="min-w-0"
         value={value}
         onChange={(event) => onChange(event.target.value)}
       >
@@ -346,18 +357,14 @@ export function SourcesPage() {
   }
 
   return (
-    <section className="grid gap-5">
+    <section className="grid min-w-0 gap-6">
       <header className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div className="min-w-0 max-w-3xl space-y-2">
-          <p className="m-0 text-xs font-bold uppercase tracking-[0.18em] text-primary">
-            {t("sources.eyebrow")}
-          </p>
-          <h1 className="m-0 text-3xl font-bold tracking-tight text-foreground sm:text-4xl">
+          <p className={eyebrowClass}>{t("sources.eyebrow")}</p>
+          <h1 className="m-0 text-3xl font-bold tracking-[-0.025em] text-foreground sm:text-4xl">
             {t("sources.title")}
           </h1>
-          <p className="m-0 text-sm leading-relaxed text-muted-foreground">
-            {t("sources.lead")}
-          </p>
+          <p className={mutedClass}>{t("sources.lead")}</p>
         </div>
         <Button
           type="button"
@@ -405,16 +412,24 @@ export function SourcesPage() {
       <div
         role="tablist"
         aria-label={t("sources.title")}
-        className="flex gap-1 rounded-lg border border-border bg-muted/40 p-1"
+        className="inline-flex w-fit max-w-full gap-1 rounded-lg border border-border bg-muted/60 p-1"
       >
         <Button
+          id="sources-tab-active"
           ref={activeTabRef}
           type="button"
           role="tab"
           size="sm"
-          variant={view === "active" ? "secondary" : "ghost"}
+          variant="ghost"
           aria-selected={view === "active"}
+          aria-controls="sources-panel-active"
           tabIndex={view === "active" ? 0 : -1}
+          className={cn(
+            "rounded-md",
+            view === "active"
+              ? "bg-card text-foreground shadow-sm ring-1 ring-border/80 hover:bg-card"
+              : "text-muted-foreground hover:bg-accent/60 hover:text-accent-foreground",
+          )}
           data-testid="sources-tab-active"
           onClick={() => setTab("active")}
           onKeyDown={(event) => handleTabKeyDown(event, "active")}
@@ -422,13 +437,21 @@ export function SourcesPage() {
           {t("sources.tabActive")}
         </Button>
         <Button
+          id="sources-tab-trash"
           ref={trashTabRef}
           type="button"
           role="tab"
           size="sm"
-          variant={view === "trash" ? "secondary" : "ghost"}
+          variant="ghost"
           aria-selected={view === "trash"}
+          aria-controls="sources-panel-trash"
           tabIndex={view === "trash" ? 0 : -1}
+          className={cn(
+            "rounded-md",
+            view === "trash"
+              ? "bg-card text-foreground shadow-sm ring-1 ring-border/80 hover:bg-card"
+              : "text-muted-foreground hover:bg-accent/60 hover:text-accent-foreground",
+          )}
           data-testid="sources-tab-trash"
           onClick={() => setTab("trash")}
           onKeyDown={(event) => handleTabKeyDown(event, "trash")}
@@ -438,8 +461,8 @@ export function SourcesPage() {
         </Button>
       </div>
 
-      <Card className="grid gap-4 p-4">
-        <div className="relative">
+      <Card className="grid min-w-0 gap-4 p-4 sm:p-5">
+        <div className="relative min-w-0">
           <Search
             className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
             aria-hidden="true"
@@ -455,7 +478,7 @@ export function SourcesPage() {
           />
         </div>
 
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+        <div className="grid min-w-0 gap-3 sm:grid-cols-2 lg:grid-cols-5">
           <FilterSelect
             label={t("sources.tutorFilter")}
             testId="sources-tutor-filter"
@@ -528,159 +551,190 @@ export function SourcesPage() {
         </div>
 
         {hasActiveFilters ? (
-          <div>
+          <div className="flex items-center border-t border-border pt-3">
             <Button
               type="button"
               variant="ghost"
               size="sm"
+              className="text-muted-foreground hover:text-foreground"
               data-testid="sources-clear-filters"
               onClick={clearFilters}
             >
+              <X aria-hidden="true" />
               {t("sources.clearFilters")}
             </Button>
           </div>
         ) : null}
       </Card>
 
-      {loading ? (
-        <LoadingState label={t("sources.loading")} testId="sources-loading" />
-      ) : null}
+      <div
+        id={`sources-panel-${view}`}
+        role="tabpanel"
+        aria-labelledby={
+          view === "active" ? "sources-tab-active" : "sources-tab-trash"
+        }
+        className="grid min-w-0 gap-5"
+      >
+        {loading ? (
+          <LoadingState
+            label={t("sources.loading")}
+            testId="sources-loading"
+          />
+        ) : null}
 
-      {error ? <ErrorState message={error} testId="sources-error" /> : null}
+        {error ? <ErrorState message={error} testId="sources-error" /> : null}
 
-      {!loading && sources.length === 0 && !error ? (
-        <EmptyState
-          title={
-            view === "trash"
-              ? t("sources.emptyTrashTitle")
-              : t("sources.emptyTitle")
-          }
-          description={
-            view === "trash" ? t("sources.emptyTrash") : t("sources.empty")
-          }
-          testId={view === "trash" ? "sources-trash-empty" : "sources-empty"}
-        />
-      ) : null}
+        {!loading && sources.length === 0 && !error ? (
+          <EmptyState
+            title={
+              view === "trash"
+                ? t("sources.emptyTrashTitle")
+                : t("sources.emptyTitle")
+            }
+            description={
+              view === "trash" ? t("sources.emptyTrash") : t("sources.empty")
+            }
+            testId={
+              view === "trash" ? "sources-trash-empty" : "sources-empty"
+            }
+          />
+        ) : null}
 
-      {!loading &&
-      sources.length > 0 &&
-      visibleSources.length === 0 ? (
-        <EmptyState
-          title={t("sources.emptyFilteredTitle")}
-          description={t("sources.emptyFiltered")}
-          testId="sources-empty-filtered"
-          action={
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              data-testid="sources-empty-clear"
-              onClick={clearFilters}
-            >
-              {t("sources.clearFilters")}
-            </Button>
-          }
-        />
-      ) : null}
+        {!loading &&
+        sources.length > 0 &&
+        visibleSources.length === 0 ? (
+          <EmptyState
+            title={t("sources.emptyFilteredTitle")}
+            description={t("sources.emptyFiltered")}
+            testId="sources-empty-filtered"
+            action={
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                data-testid="sources-empty-clear"
+                onClick={clearFilters}
+              >
+                {t("sources.clearFilters")}
+              </Button>
+            }
+          />
+        ) : null}
 
-      {!loading && view === "active" && groups.length > 0 ? (
-        <div className="grid gap-3">
-          <h2 className="m-0 text-base font-semibold text-foreground">
-            {t("sources.listTitle")}
-          </h2>
-          <div className="grid gap-3" data-testid="sources-groups">
-            {groups.map(({ course, items }) => {
-              const expanded = !collapsedTutors.includes(course);
-              return (
-                <Card
-                  key={course}
-                  className="overflow-hidden"
-                  data-testid={`sources-tutor-section-${course}`}
-                >
-                  <h2 className="m-0">
-                    <button
-                      type="button"
-                      className="flex w-full items-center gap-2 px-4 py-3 text-left transition-colors hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                      aria-expanded={expanded}
-                      aria-controls={`sources-tutor-panel-${course}`}
-                      data-testid={`sources-tutor-toggle-${course}`}
-                      onClick={() => toggleTutor(course)}
-                    >
-                      <ChevronRight
-                        className={cn(
-                          "size-4 shrink-0 text-muted-foreground transition-transform",
-                          expanded && "rotate-90",
-                        )}
-                        aria-hidden="true"
-                      />
-                      <span className="text-sm font-bold uppercase tracking-wide text-foreground">
-                        {course.toUpperCase()}
-                      </span>
-                      <span className="min-w-0 flex-1 truncate text-sm text-muted-foreground">
-                        {courseTitle(t, course)}
-                      </span>
-                      <Badge
-                        variant="muted"
-                        data-testid={`sources-tutor-count-${course}`}
+        {!loading && view === "active" && groups.length > 0 ? (
+          <div className="grid min-w-0 gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className={cn(sectionTitleClass, "text-lg")}>
+                {t("sources.listTitle")}
+              </h2>
+              <Badge variant="muted">
+                {formatNumber(visibleSources.length, i18n.language)}
+              </Badge>
+            </div>
+            <div className="grid min-w-0 gap-3" data-testid="sources-groups">
+              {groups.map(({ course, items }) => {
+                const expanded = !collapsedTutors.includes(course);
+                return (
+                  <Card
+                    key={course}
+                    className="min-w-0 overflow-hidden"
+                    data-testid={`sources-tutor-section-${course}`}
+                  >
+                    <h3 className="m-0">
+                      <button
+                        type="button"
+                        className="group flex w-full items-center gap-2.5 px-4 py-3 text-left transition-colors hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                        aria-expanded={expanded}
+                        aria-controls={
+                          expanded
+                            ? `sources-tutor-panel-${course}`
+                            : undefined
+                        }
+                        data-testid={`sources-tutor-toggle-${course}`}
+                        onClick={() => toggleTutor(course)}
                       >
-                        {t("sources.tutorCount", {
-                          count: items.length,
-                          formatted: formatNumber(
-                            items.length,
-                            i18n.language,
-                          ),
-                        })}
-                      </Badge>
-                    </button>
-                  </h2>
-                  {expanded ? (
-                    <div
-                      id={`sources-tutor-panel-${course}`}
-                      className="grid gap-3 border-t border-border p-4"
-                    >
-                      {items.length > 0 ? (
-                        items.map((source) => (
-                          <SourceCard
-                            key={source.id}
-                            source={source}
-                            busy={busyId === source.id}
-                            onReingest={() => void handleReingest(source)}
-                            onEdit={() => setMetadataTarget(source)}
-                            onTrash={() => void handleTrash(source)}
-                          />
-                        ))
-                      ) : (
-                        <p className="m-0 text-sm text-muted-foreground">
-                          {t("sources.tutorEmpty")}
-                        </p>
-                      )}
-                    </div>
-                  ) : null}
-                </Card>
-              );
-            })}
+                        <ChevronRight
+                          className={cn(
+                            "size-4 shrink-0 text-muted-foreground transition-transform duration-150 group-hover:text-foreground motion-reduce:transition-none",
+                            expanded && "rotate-90",
+                          )}
+                          aria-hidden="true"
+                        />
+                        <span className={cn(eyebrowClass, "shrink-0")}>
+                          {course.toUpperCase()}
+                        </span>
+                        <span className="min-w-0 flex-1 break-words text-sm leading-snug text-muted-foreground">
+                          {courseTitle(t, course)}
+                        </span>
+                        <Badge
+                          variant="muted"
+                          className="shrink-0"
+                          data-testid={`sources-tutor-count-${course}`}
+                        >
+                          {t("sources.tutorCount", {
+                            count: items.length,
+                            formatted: formatNumber(
+                              items.length,
+                              i18n.language,
+                            ),
+                          })}
+                        </Badge>
+                      </button>
+                    </h3>
+                    {expanded ? (
+                      <div
+                        id={`sources-tutor-panel-${course}`}
+                        className="grid min-w-0 gap-3 border-t border-border bg-muted/30 p-4"
+                      >
+                        {items.length > 0 ? (
+                          items.map((source) => (
+                            <SourceCard
+                              key={source.id}
+                              source={source}
+                              busy={busyId === source.id}
+                              onReingest={() => void handleReingest(source)}
+                              onEdit={() => setMetadataTarget(source)}
+                              onTrash={() => void handleTrash(source)}
+                            />
+                          ))
+                        ) : (
+                          <p className={mutedClass}>
+                            {t("sources.tutorEmpty")}
+                          </p>
+                        )}
+                      </div>
+                    ) : null}
+                  </Card>
+                );
+              })}
+            </div>
           </div>
-        </div>
-      ) : null}
+        ) : null}
 
-      {!loading && view === "trash" && visibleSources.length > 0 ? (
-        <div className="grid gap-3">
-          <h2 className="m-0 text-base font-semibold text-foreground">
-            {t("sources.trashListTitle")}
-          </h2>
-          <div className="grid gap-3" data-testid="sources-trash-list">
-            {visibleSources.map((source) => (
-              <TrashCard
-                key={source.id}
-                source={source}
-                busy={busyId === source.id}
-                onRestore={() => void handleRestore(source)}
-                onPurge={() => setPurgeTarget(source)}
-              />
-            ))}
+        {!loading && view === "trash" && visibleSources.length > 0 ? (
+          <div className="grid min-w-0 gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className={cn(sectionTitleClass, "text-lg")}>
+                {t("sources.trashListTitle")}
+              </h2>
+              <Badge variant="muted">
+                {formatNumber(visibleSources.length, i18n.language)}
+              </Badge>
+            </div>
+            <div className="grid min-w-0 gap-3" data-testid="sources-trash-list">
+              {visibleSources.map((source) => (
+                <TrashCard
+                  key={source.id}
+                  source={source}
+                  busy={busyId === source.id}
+                  onRestore={() => void handleRestore(source)}
+                  onPurge={() => setPurgeTarget(source)}
+                />
+              ))}
+            </div>
           </div>
-        </div>
-      ) : null}
+        ) : null}
+      </div>
     </section>
   );
 }
@@ -704,15 +758,15 @@ function SourceCard({
 
   return (
     <Card
-      className="p-4 shadow-none sm:p-5"
+      className="min-w-0 p-4 shadow-none sm:p-5"
       data-testid={`source-${source.id}`}
     >
-      <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+      <div className="flex min-w-0 flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
         <div className="min-w-0 space-y-2">
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
             <Link
               to={`/sources/${source.id}`}
-              className="break-words text-base font-semibold text-foreground underline-offset-4 transition-colors hover:text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+              className="min-w-0 break-words text-base font-bold leading-snug tracking-[-0.015em] text-foreground underline-offset-4 transition-colors [overflow-wrap:anywhere] hover:text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
             >
               {source.title}
             </Link>
@@ -743,7 +797,7 @@ function SourceCard({
               </Badge>
             ) : null}
           </div>
-          <p className="m-0 text-xs leading-relaxed text-muted-foreground">
+          <p className={cn(hintClass, "min-w-0")}>
             {courseDescription(t, source.course)}
             {" · "}
             {formatBytes(source.size_bytes, i18n.language, t)}
@@ -754,18 +808,32 @@ function SourceCard({
                 })}`
               : ""}
           </p>
-          <p className="m-0 text-xs text-muted-foreground">
-            <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1">
+            <code
+              className="inline-block min-w-0 max-w-full break-all rounded-md bg-muted px-1.5 py-0.5 font-mono text-[11px] leading-relaxed text-muted-foreground"
+              title={source.filename}
+            >
               {source.filename}
-            </code>{" "}
-            · SHA-256{" "}
-            <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
+            </code>
+            <span
+              className="text-xs text-muted-foreground"
+              aria-hidden="true"
+            >
+              ·
+            </span>
+            <span className="whitespace-nowrap text-xs text-muted-foreground">
+              SHA-256
+            </span>
+            <code
+              className="inline-block rounded-md bg-muted px-1.5 py-0.5 font-mono text-[11px] leading-relaxed text-muted-foreground"
+              title={source.sha256}
+            >
               {source.sha256.slice(0, 12)}…
             </code>
-          </p>
+          </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5 lg:justify-end">
+        <div className="flex shrink-0 flex-wrap items-center gap-1.5 lg:justify-end">
           <CardActionLink
             to={`/sources/${source.id}`}
             label={t("sources.open")}
@@ -800,7 +868,7 @@ function SourceCard({
             label={t("sources.moveToTrash")}
             testId={`source-trash-${source.id}`}
             variant="ghost"
-            className="text-destructive hover:text-destructive"
+            className="text-destructive hover:bg-destructive-soft hover:text-destructive"
             onClick={onTrash}
             disabled={busy}
             busy={busy}
@@ -811,17 +879,17 @@ function SourceCard({
       </div>
 
       {job ? (
-        <div className="mt-3 grid gap-1.5 border-t border-border pt-3">
+        <div className="mt-3 grid min-w-0 gap-1.5 border-t border-border pt-3">
           <div
             className="h-2 w-full overflow-hidden rounded-full bg-muted"
             aria-hidden="true"
           >
             <span
-              className="block h-full rounded-full bg-primary transition-[width]"
+              className="block h-full rounded-full bg-primary transition-[width] motion-reduce:transition-none"
               style={{ width: `${job.progress}%` }}
             />
           </div>
-          <span className="text-xs text-muted-foreground">
+          <span className={hintClass}>
             {t("sources.job", {
               status: jobStatusLabel(t, job.status),
               progress: formatNumber(job.progress, i18n.language),
@@ -855,15 +923,15 @@ function TrashCard({
 
   return (
     <Card
-      className="p-4 shadow-none sm:p-5"
+      className="min-w-0 p-4 shadow-none sm:p-5"
       data-testid={`source-${source.id}`}
     >
-      <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+      <div className="flex min-w-0 flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
         <div className="min-w-0 space-y-2">
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
             <Link
               to={`/sources/${source.id}`}
-              className="break-words text-base font-semibold text-foreground underline-offset-4 transition-colors hover:text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+              className="min-w-0 break-words text-base font-bold leading-snug tracking-[-0.015em] text-foreground underline-offset-4 transition-colors [overflow-wrap:anywhere] hover:text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
             >
               {source.title}
             </Link>
@@ -895,7 +963,7 @@ function TrashCard({
               v{formatNumber(source.version, i18n.language)}
             </Badge>
           </div>
-          <p className="m-0 text-xs leading-relaxed text-muted-foreground">
+          <p className={cn(hintClass, "min-w-0")}>
             {courseDescription(t, source.course)}
             {" · "}
             {formatBytes(source.size_bytes, i18n.language, t)}
@@ -911,18 +979,32 @@ function TrashCard({
                 })}`
               : ""}
           </p>
-          <p className="m-0 text-xs text-muted-foreground">
-            <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1">
+            <code
+              className="inline-block min-w-0 max-w-full break-all rounded-md bg-muted px-1.5 py-0.5 font-mono text-[11px] leading-relaxed text-muted-foreground"
+              title={source.filename}
+            >
               {source.filename}
-            </code>{" "}
-            · SHA-256{" "}
-            <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
+            </code>
+            <span
+              className="text-xs text-muted-foreground"
+              aria-hidden="true"
+            >
+              ·
+            </span>
+            <span className="whitespace-nowrap text-xs text-muted-foreground">
+              SHA-256
+            </span>
+            <code
+              className="inline-block rounded-md bg-muted px-1.5 py-0.5 font-mono text-[11px] leading-relaxed text-muted-foreground"
+              title={source.sha256}
+            >
               {source.sha256.slice(0, 12)}…
             </code>
-          </p>
+          </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5 lg:justify-end">
+        <div className="flex shrink-0 flex-wrap items-center gap-1.5 lg:justify-end">
           <CardActionLink
             to={`/sources/${source.id}`}
             label={t("sources.open")}
@@ -944,7 +1026,7 @@ function TrashCard({
             label={t("sources.deletePermanently")}
             testId={`source-purge-${source.id}`}
             variant="ghost"
-            className="text-destructive hover:text-destructive"
+            className="text-destructive hover:bg-destructive-soft hover:text-destructive"
             onClick={onPurge}
             disabled={busy}
             busy={busy}

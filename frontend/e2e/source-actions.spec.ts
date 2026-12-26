@@ -218,6 +218,7 @@ test("active source card actions are icon-only with tooltips and still work", as
   await expect(metadataDialog).toBeVisible();
   await page.getByTestId("metadata-cancel").click();
   await expect(metadataDialog).toHaveCount(0);
+  await expect(edit).toBeFocused();
 
   await reingest.click();
   await expect(reingest).toBeDisabled();

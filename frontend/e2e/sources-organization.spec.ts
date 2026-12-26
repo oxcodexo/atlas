@@ -174,6 +174,14 @@ test("Sources group by tutor, persist collapse state, filter from the URL, and r
   await mockSources(page);
 
   await page.goto("/sources");
+  await expect(page.getByRole("tabpanel")).toHaveAccessibleName("Active");
+  await expect(page.getByTestId("sources-tab-active")).toHaveAttribute(
+    "aria-controls",
+    "sources-panel-active",
+  );
+  await expect(
+    page.getByRole("heading", { level: 3, name: /ADA/ }),
+  ).toBeVisible();
   const sections = page.locator('[data-testid^="sources-tutor-section-"]');
   await expect(sections).toHaveCount(3);
   expect(
@@ -289,6 +297,7 @@ test("Sources group by tutor, persist collapse state, filter from the URL, and r
   expect(new URL(page.url()).search).toBe("");
   await page.getByTestId("sources-tab-trash").click();
   await expect(page).toHaveURL(/tab=trash/);
+  await expect(page.getByRole("tabpanel")).toHaveAccessibleName("Trash");
   await expect(page.getByTestId("sources-tab-trash")).toHaveAttribute(
     "aria-selected",
     "true",
@@ -705,4 +714,186 @@ test("Add sources dialog stages drag-and-dropped mixed files and fills mobile sc
   await page.getByRole("button", { name: "Close" }).click();
   await expect(dialog).toBeHidden();
   await expect(page.getByTestId("add-sources-button")).toBeFocused();
+});
+
+test("Sources cards and dialogs keep long content and keyboard focus contained on mobile", async ({
+  page,
+}) => {
+  const longTitle =
+    "Introduction aux structures de données et aux algorithmes avancés pour la révision finale";
+  const longFilename =
+    "introduction_to_algorithms_and_data_structures_lecture_notes_week_12_final_review_copy.pdf";
+  const longSource = {
+    ...baseSource,
+    id: "long-source",
+    document_id: "long-source-document",
+    course: "ada",
+    kind: "slides",
+    sensitivity: "course",
+    title: longTitle,
+    filename: longFilename,
+    format: "pdf",
+    sha256: "9".repeat(64),
+    status: "ready",
+  };
+  const longTrashed = {
+    ...longSource,
+    id: "long-trashed-source",
+    document_id: "long-trashed-document",
+    course: "turing",
+    kind: "exam",
+    title: "Ancien examen très long avec un titre qui doit se replier proprement",
+    sensitivity: "restricted",
+    trashed_at: "2026-12-20T10:00:00Z",
+    version: 2,
+  };
+  const longCitingPage = {
+    id: `ada.note.${"dependance-tres-longue-".repeat(4)}`,
+    title:
+      "Notes de dépendance avec un titre suffisamment long pour tester le retour à la ligne",
+    path: `ada/notes/${"segment-de-chemin-tres-long-".repeat(4)}.md`,
+    course: "ada",
+    type: "note",
+    status: "approved",
+  };
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await signIn(page);
+  await useEnglish(page);
+
+  await page.route(/\/api\/sources(\?.*)?$/, async (route) => {
+    if (route.request().method() !== "GET") {
+      await route.continue();
+      return;
+    }
+    const view = new URL(route.request().url()).searchParams.get("view");
+    await route.fulfill({
+      json: { items: view === "trash" ? [longTrashed] : [longSource] },
+    });
+  });
+  await page.route(/\/api\/sources\/batches(?:\?.*)?$/, async (route) => {
+    if (route.request().method() === "GET") {
+      await route.fulfill({ json: { items: [] } });
+      return;
+    }
+    await route.continue();
+  });
+  await page.route(
+    /\/api\/sources\/long-trashed-source\/purge$/,
+    async (route) => {
+      if (route.request().method() !== "POST") {
+        await route.continue();
+        return;
+      }
+      await route.fulfill({
+        status: 409,
+        json: {
+          error: {
+            code: "source.purge_blocked",
+            message: "This source is cited by other wiki pages.",
+            details: {
+              source_id: longTrashed.id,
+              document_id: longTrashed.document_id,
+              citing_pages: [longCitingPage],
+            },
+          },
+        },
+      });
+    },
+  );
+
+  async function expectContained(testId: string, viewportWidth: number) {
+    const report = await page.evaluate((id) => {
+      const element = document.querySelector(
+        `[data-testid="${id}"]`,
+      ) as HTMLElement | null;
+      const box = element?.getBoundingClientRect();
+      return {
+        documentOverflow:
+          document.documentElement.scrollWidth -
+          document.documentElement.clientWidth,
+        elementOverflow: element
+          ? element.scrollWidth - element.clientWidth
+          : null,
+        box: box
+          ? { left: box.left, right: box.right, width: box.width }
+          : null,
+      };
+    }, testId);
+    expect(report.documentOverflow, `${testId} page overflow`).toBeLessThanOrEqual(
+      1,
+    );
+    expect(report.elementOverflow, `${testId} element overflow`).not.toBeNull();
+    expect(
+      report.elementOverflow!,
+      `${testId} element overflow`,
+    ).toBeLessThanOrEqual(1);
+    expect(report.box, `${testId} box`).not.toBeNull();
+    expect(report.box!.left, `${testId} left edge`).toBeGreaterThanOrEqual(-1);
+    expect(
+      report.box!.right,
+      `${testId} right edge`,
+    ).toBeLessThanOrEqual(viewportWidth + 1);
+  }
+
+  await page.goto("/sources");
+  const card = page.getByTestId("source-long-source");
+  await expect(card).toBeVisible();
+  await expect(card).toContainText(longFilename);
+  const filenameBox = await card.locator("code").first().boundingBox();
+  const cardBox = await card.boundingBox();
+  expect(filenameBox).not.toBeNull();
+  expect(cardBox).not.toBeNull();
+  expect(filenameBox!.x).toBeGreaterThanOrEqual(cardBox!.x - 1);
+  expect(filenameBox!.x + filenameBox!.width).toBeLessThanOrEqual(
+    cardBox!.x + cardBox!.width + 1,
+  );
+  await expectContained("source-long-source", 390);
+
+  const edit = page.getByTestId("source-edit-long-source");
+  await edit.click();
+  const metadataDialog = page.getByTestId("edit-metadata-dialog");
+  await expect(metadataDialog).toBeVisible();
+  await expect(
+    page.getByRole("dialog", { name: "Edit source metadata" }),
+  ).toBeVisible();
+  await expect(page.getByTestId("metadata-title")).toBeFocused();
+  await expectContained("edit-metadata-dialog", 390);
+  await page.getByTestId("metadata-sensitivity").selectOption("restricted");
+  const warning = page.getByTestId("metadata-sensitivity-warning");
+  await expect(warning).toBeVisible();
+  const warningOverflow = await warning.evaluate(
+    (element) => element.scrollWidth - element.clientWidth,
+  );
+  expect(warningOverflow).toBeLessThanOrEqual(1);
+  await page.getByTestId("metadata-cancel").click();
+  await expect(metadataDialog).toHaveCount(0);
+  await expect(edit).toBeFocused();
+
+  await page.getByTestId("sources-tab-trash").click();
+  await expect(page).toHaveURL(/tab=trash/);
+  const trashedCard = page.getByTestId("source-long-trashed-source");
+  await expect(trashedCard).toBeVisible();
+  await expectContained("source-long-trashed-source", 390);
+
+  const purge = page.getByTestId("source-purge-long-trashed-source");
+  await purge.click();
+  const purgeDialog = page.getByTestId("purge-dialog");
+  await expect(purgeDialog).toBeVisible();
+  await expect(page.getByRole("alertdialog")).toBeVisible();
+  await expectContained("purge-dialog", 390);
+  await page.getByTestId("purge-dialog-confirm").click();
+  const conflict = page.getByTestId("purge-dialog-conflict");
+  await expect(conflict).toBeVisible();
+  await expect(
+    page.getByTestId(`purge-conflict-${longCitingPage.id}`),
+  ).toContainText(longCitingPage.title);
+  const conflictOverflow = await conflict.evaluate(
+    (element) => element.scrollWidth - element.clientWidth,
+  );
+  expect(conflictOverflow).toBeLessThanOrEqual(1);
+  await expectContained("purge-dialog", 390);
+  await page.getByTestId("purge-dialog-cancel").click();
+  await expect(purgeDialog).toHaveCount(0);
+  await expect(purge).toBeFocused();
 });

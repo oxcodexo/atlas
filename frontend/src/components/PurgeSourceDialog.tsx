@@ -20,6 +20,7 @@ import {
   AlertDialogTitle,
 } from "./ui/alert-dialog";
 import { Button } from "./ui/button";
+import { ErrorState } from "./ui/state";
 
 function citingPagesFrom(details: Record<string, unknown>): PurgeCitingPage[] {
   const raw = details.citing_pages;
@@ -96,18 +97,21 @@ export function PurgeSourceDialog({
         }
       }}
     >
-      <AlertDialogContent data-testid="purge-dialog">
+      <AlertDialogContent
+        className="grid-cols-1"
+        data-testid="purge-dialog"
+      >
         <AlertDialogHeader>
-          <AlertDialogTitle>
+          <AlertDialogTitle className="[overflow-wrap:anywhere]">
             {t("sources.purgeTitle", { title: source.title })}
           </AlertDialogTitle>
-          <AlertDialogDescription>
+          <AlertDialogDescription className="[overflow-wrap:anywhere]">
             {t("sources.purgeDescription")}
           </AlertDialogDescription>
         </AlertDialogHeader>
 
         <ul
-          className="m-0 grid list-disc gap-1.5 pl-5 text-sm text-muted-foreground"
+          className="m-0 grid min-w-0 list-disc gap-1.5 pl-5 text-sm text-muted-foreground [overflow-wrap:anywhere]"
           data-testid="purge-dialog-consequences"
         >
           <li>
@@ -133,27 +137,33 @@ export function PurgeSourceDialog({
           <li>{t("sources.purgeConsequencesEmbeddings")}</li>
           <li>{t("sources.purgeConsequencesWiki")}</li>
         </ul>
-        <p className="m-0 text-xs text-muted-foreground">
+        <p className="m-0 text-xs leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
           {t("sources.purgePerItemNote")}
         </p>
 
         {citingPages.length > 0 ? (
           <div
-            className="grid gap-2 rounded-lg border border-warning/50 bg-warning-soft/60 p-3 text-sm text-foreground"
+            className="grid min-w-0 gap-2 rounded-lg border border-l-4 border-warning/30 border-l-warning bg-warning-soft p-3.5 text-sm text-foreground shadow-sm"
             role="alert"
             data-testid="purge-dialog-conflict"
           >
-            <p className="m-0 flex items-center gap-2 font-semibold">
-              <AlertTriangle className="size-4 shrink-0 text-warning" aria-hidden="true" />
+            <p className="m-0 flex items-center gap-2 font-bold text-warning">
+              <AlertTriangle className="size-4 shrink-0" aria-hidden="true" />
               {t("sources.purgeBlockedTitle")}
             </p>
-            <p className="m-0 text-xs text-muted-foreground">
+            <p className="m-0 text-xs leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
               {t("sources.purgeBlockedLead")}
             </p>
-            <ul className="m-0 grid list-disc gap-1.5 pl-5">
+            <ul className="m-0 grid min-w-0 list-disc gap-1.5 pl-5 [overflow-wrap:anywhere]">
               {citingPages.map((page) => (
-                <li key={page.id} data-testid={`purge-conflict-${page.id}`}>
-                  <span className="font-medium">{page.title}</span>
+                <li
+                  key={page.id}
+                  className="min-w-0"
+                  data-testid={`purge-conflict-${page.id}`}
+                >
+                  <span className="font-semibold text-foreground">
+                    {page.title}
+                  </span>
                   <span className="block text-xs text-muted-foreground">
                     {t("sources.purgeConflictRef", {
                       id: page.id,
@@ -167,13 +177,7 @@ export function PurgeSourceDialog({
         ) : null}
 
         {error ? (
-          <p
-            className="m-0 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
-            role="alert"
-            data-testid="purge-dialog-error"
-          >
-            {error}
-          </p>
+          <ErrorState message={error} testId="purge-dialog-error" />
         ) : null}
 
         <AlertDialogFooter>

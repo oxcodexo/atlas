@@ -11,6 +11,7 @@ import {
   type UpdateSourceMetadataInput,
 } from "../api";
 import { translateApiError } from "../errors";
+import { hintClass } from "../lib/styles";
 import {
   COURSE_CODES,
   KINDS,
@@ -31,6 +32,7 @@ import {
 import { Input } from "./ui/input";
 import { Label } from "./ui/label";
 import { NativeSelect } from "./ui/native-select";
+import { ErrorState } from "./ui/state";
 
 type SensitivityTransition = "tighten" | "stay-local" | "loosen";
 
@@ -151,6 +153,7 @@ export function EditSourceMetadataDialog({
     >
       <DialogContent
         closeLabel={t("common.close")}
+        className="grid-cols-1"
         data-testid="edit-metadata-dialog"
       >
         <DialogHeader className="pr-8">
@@ -158,12 +161,16 @@ export function EditSourceMetadataDialog({
           <DialogDescription>{t("sources.metadataLead")}</DialogDescription>
         </DialogHeader>
 
-        <form className="grid gap-4" onSubmit={(event) => void handleSubmit(event)}>
-          <div className="grid gap-1.5">
+        <form
+          className="grid min-w-0 gap-4"
+          onSubmit={(event) => void handleSubmit(event)}
+        >
+          <div className="grid min-w-0 gap-1.5">
             <Label htmlFor="metadata-title">{t("sources.titleLabel")}</Label>
             <Input
               id="metadata-title"
               data-testid="metadata-title"
+              className="min-w-0"
               value={title}
               maxLength={300}
               required
@@ -175,11 +182,12 @@ export function EditSourceMetadataDialog({
             />
           </div>
 
-          <div className="grid gap-1.5">
+          <div className="grid min-w-0 gap-1.5">
             <Label htmlFor="metadata-course">{t("sources.course")}</Label>
             <NativeSelect
               id="metadata-course"
               data-testid="metadata-course"
+              className="min-w-0"
               value={course}
               onChange={(event) => {
                 setCourse(event.target.value as SourceCourse);
@@ -194,7 +202,7 @@ export function EditSourceMetadataDialog({
             </NativeSelect>
             {courseChanged ? (
               <p
-                className="m-0 text-xs leading-relaxed text-muted-foreground"
+                className={hintClass}
                 data-testid="metadata-course-note"
               >
                 {t("sources.metadataCourseNote")}
@@ -202,72 +210,79 @@ export function EditSourceMetadataDialog({
             ) : null}
           </div>
 
-          <div className="grid gap-1.5">
-            <Label htmlFor="metadata-kind">{t("sources.kind")}</Label>
-            <NativeSelect
-              id="metadata-kind"
-              data-testid="metadata-kind"
-              value={kind}
-              onChange={(event) => {
-                setKind(event.target.value as SourceKind);
-                setError(null);
-              }}
-            >
-              {KINDS.map((option) => (
-                <option key={option} value={option}>
-                  {kindLabel(t, option)}
-                </option>
-              ))}
-            </NativeSelect>
-          </div>
+          <div className="grid min-w-0 gap-4 sm:grid-cols-2">
+            <div className="grid min-w-0 gap-1.5">
+              <Label htmlFor="metadata-kind">{t("sources.kind")}</Label>
+              <NativeSelect
+                id="metadata-kind"
+                data-testid="metadata-kind"
+                className="min-w-0"
+                value={kind}
+                onChange={(event) => {
+                  setKind(event.target.value as SourceKind);
+                  setError(null);
+                }}
+              >
+                {KINDS.map((option) => (
+                  <option key={option} value={option}>
+                    {kindLabel(t, option)}
+                  </option>
+                ))}
+              </NativeSelect>
+            </div>
 
-          <div className="grid gap-1.5">
-            <Label htmlFor="metadata-sensitivity">
-              {t("sources.sensitivity")}
-            </Label>
-            <NativeSelect
-              id="metadata-sensitivity"
-              data-testid="metadata-sensitivity"
-              value={sensitivity}
-              onChange={(event) => {
-                const next = event.target.value as SourceSensitivity;
-                setSensitivity(next);
-                if (next === source.sensitivity) {
-                  setAcknowledged(false);
-                }
-                setError(null);
-              }}
-            >
-              {SENSITIVITIES.map((option) => (
-                <option key={option} value={option}>
-                  {sensitivityLabel(t, option)}
-                </option>
-              ))}
-            </NativeSelect>
+            <div className="grid min-w-0 gap-1.5">
+              <Label htmlFor="metadata-sensitivity">
+                {t("sources.sensitivity")}
+              </Label>
+              <NativeSelect
+                id="metadata-sensitivity"
+                data-testid="metadata-sensitivity"
+                className="min-w-0"
+                value={sensitivity}
+                onChange={(event) => {
+                  const next = event.target.value as SourceSensitivity;
+                  setSensitivity(next);
+                  if (next === source.sensitivity) {
+                    setAcknowledged(false);
+                  }
+                  setError(null);
+                }}
+              >
+                {SENSITIVITIES.map((option) => (
+                  <option key={option} value={option}>
+                    {sensitivityLabel(t, option)}
+                  </option>
+                ))}
+              </NativeSelect>
+            </div>
           </div>
 
           {sensitivityChanged ? (
             <div
-              className="grid gap-2 rounded-lg border border-warning/50 bg-warning-soft/60 p-3 text-sm text-foreground"
+              className="grid min-w-0 gap-2 rounded-lg border border-l-4 border-warning/30 border-l-warning bg-warning-soft p-3.5 text-sm text-foreground shadow-sm"
+              role="alert"
               data-testid="metadata-sensitivity-warning"
             >
-              <p className="m-0 flex items-center gap-2 font-semibold">
+              <p className="m-0 flex items-start gap-2 font-bold text-warning">
                 <ShieldAlert
-                  className="size-4 shrink-0 text-warning"
+                  className="mt-0.5 size-4 shrink-0"
                   aria-hidden="true"
                 />
-                {t("sources.metadataSensitivityTitle")}
+                <span className="min-w-0">
+                  {t("sources.metadataSensitivityTitle")}
+                </span>
               </p>
-              <p className="m-0 text-xs leading-relaxed text-muted-foreground">
+              <p className={hintClass}>
                 {t("sources.metadataSensitivityBoundary")}
               </p>
-              <p className="m-0 text-xs leading-relaxed text-muted-foreground">
+              <p className={hintClass}>
                 {transition ? t(SENSITIVITY_CONSEQUENCE_KEYS[transition]) : null}
               </p>
-              <label className="flex items-start gap-2 text-xs font-medium text-foreground">
+              <label className="flex cursor-pointer items-start gap-2 text-xs font-medium text-foreground">
                 <input
                   type="checkbox"
-                  className="mt-0.5 size-4 shrink-0 accent-primary"
+                  className="mt-0.5 size-4 shrink-0 cursor-pointer accent-primary"
                   data-testid="metadata-sensitivity-confirm"
                   checked={acknowledged}
                   onChange={(event) => {
@@ -275,19 +290,15 @@ export function EditSourceMetadataDialog({
                     setError(null);
                   }}
                 />
-                <span>{t("sources.metadataSensitivityAck")}</span>
+                <span className="min-w-0 break-words">
+                  {t("sources.metadataSensitivityAck")}
+                </span>
               </label>
             </div>
           ) : null}
 
           {error ? (
-            <p
-              className="m-0 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
-              role="alert"
-              data-testid="metadata-dialog-error"
-            >
-              {error}
-            </p>
+            <ErrorState message={error} testId="metadata-dialog-error" />
           ) : null}
 
           <DialogFooter>
