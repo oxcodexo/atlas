@@ -11,16 +11,29 @@ overrides, duplicate decisions, progress, retry flows, and stable test IDs.
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] On a desktop viewport, the staged review table and dialog show file,
+- [x] On a desktop viewport, the staged review table and dialog show file,
       title, document type, course, sensitivity, and remove controls visibly
       with no horizontal overflow (`scrollWidth <= clientWidth`).
-- [ ] Long filenames truncate with a tooltip/title exposing the full name; the
+- [x] Long filenames truncate with a tooltip/title exposing the full name; the
       title input takes flexible space; selects stay compact; remove is
       icon-only with accessible name and tooltip.
-- [ ] On a mobile viewport, staged files render as stacked cards with every
+- [x] On a mobile viewport, staged files render as stacked cards with every
       control reachable and no horizontal overflow.
-- [ ] Existing batch import behavior and test IDs are preserved, and new
+- [x] Existing batch import behavior and test IDs are preserved, and new
       Playwright e2e assertions cover desktop fit and mobile stacked layout.
-- [ ] Frontend locale parity, TypeScript, and Vite production build pass.
+- [x] Frontend locale parity, TypeScript, and Vite production build pass.
+
+## Comments
+
+- Implemented in `5162b6a` (`Fit staged source review with responsive table and cards`).
+- Widened the Add sources dialog, made the desktop staged table compact with a
+  flexible title input and compact selects, truncated filenames with a tooltip,
+  converted remove to an icon-only tooltip button with an accessible name, and
+  added a media-query switch to stacked staged-file cards on narrow screens.
+- Verification:
+  - `npm --prefix frontend run build` — locale parity (856 keys), `tsc --noEmit`,
+    and Vite production build pass after merging the latest integration branch.
+  - `cd frontend && npx playwright test e2e/source-batch.spec.ts` — 4 passed
+    (including desktop six-column fit and mobile stacked-card overflow checks).
