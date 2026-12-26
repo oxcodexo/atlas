@@ -1,4 +1,10 @@
-import { expect, test, type Page, type Route } from "@playwright/test";
+import {
+  expect,
+  test,
+  type Locator,
+  type Page,
+  type Route,
+} from "@playwright/test";
 
 import type {
   SourceBatch,
@@ -142,6 +148,71 @@ function errorBody(code: string) {
   return {
     error: { code, message: "Unexpected request in batch browser test." },
   };
+}
+
+async function mockEmptyLibrary(page: Page) {
+  await page.route(/\/api\/sources(\?.*)?$/, async (route) => {
+    if (route.request().method() === "GET") {
+      await route.fulfill({ json: { items: [] } });
+      return;
+    }
+    await route.fulfill({ status: 404, json: errorBody("http.not_found") });
+  });
+  await page.route(
+    /\/api\/sources\/batches(?:\/[^?]*)?(?:\?.*)?$/,
+    async (route) => {
+      if (route.request().method() === "GET") {
+        await route.fulfill({ json: { items: [] } });
+        return;
+      }
+      await route.fulfill({ status: 404, json: errorBody("http.not_found") });
+    },
+  );
+}
+
+async function assertNoHorizontalOverflow(page: Page, testIds: string[]) {
+  const report = await page.evaluate((ids) => {
+    const measure = (element: HTMLElement | null) =>
+      element
+        ? { scrollWidth: element.scrollWidth, clientWidth: element.clientWidth }
+        : null;
+    const result: Record<
+      string,
+      { scrollWidth: number; clientWidth: number } | null
+    > = {
+      document: measure(document.documentElement),
+    };
+    for (const id of ids) {
+      result[id] = measure(
+        document.querySelector(`[data-testid="${id}"]`) as HTMLElement | null,
+      );
+    }
+    return result;
+  }, testIds);
+  for (const [name, dimensions] of Object.entries(report)) {
+    expect(dimensions, `${name} should be present`).not.toBeNull();
+    expect(
+      dimensions!.scrollWidth,
+      `${name} should not overflow horizontally`,
+    ).toBeLessThanOrEqual(dimensions!.clientWidth + 1);
+  }
+}
+
+async function assertWithinBox(
+  locator: Locator,
+  container: { x: number; width: number },
+  label: string,
+) {
+  await expect(locator, `${label} should be visible`).toBeVisible();
+  const box = await locator.boundingBox();
+  expect(box, `${label} should have a box`).not.toBeNull();
+  expect(box!.x, `${label} should start inside the dialog`).toBeGreaterThanOrEqual(
+    container.x - 1,
+  );
+  expect(
+    box!.x + box!.width,
+    `${label} should end inside the dialog`,
+  ).toBeLessThanOrEqual(container.x + container.width + 1);
 }
 
 test("batch import detects metadata, applies overrides, tracks per-file progress, retries, and survives reload", async ({
@@ -774,4 +845,212 @@ test("batch duplicate hashes offer per-file skip and add-as-new-version choices 
     "Skipped",
   );
   expect(decisions).toHaveLength(2);
+});
+
+test("staged review fits all six columns on desktop without horizontal scrolling", async ({
+  page,
+}) => {
+  const longName =
+    "introduction_to_algorithms_and_data_structures_lecture_notes_week_12_final_review_copy.pdf";
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await signIn(page);
+  await useEnglish(page);
+  await mockEmptyLibrary(page);
+
+  await page.goto("/sources");
+  await page.getByTestId("add-sources-button").click();
+  const dialog = page.getByTestId("add-sources-dialog");
+  await expect(dialog).toBeVisible();
+
+  await page.getByTestId("batch-files-input").setInputFiles([
+    {
+      name: longName,
+      mimeType: "application/pdf",
+      buffer: Buffer.from("%PDF-1.4 long name"),
+    },
+    {
+      name: "ada_td.docx",
+      mimeType:
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      buffer: Buffer.from("docx bytes"),
+    },
+  ]);
+
+  const table = page.getByTestId("batch-staged-table");
+  await expect(table).toBeVisible();
+  const row = page.getByTestId("batch-staged-row-0");
+  await expect(row).toContainText(longName);
+
+  const filename = row.locator("code");
+  await expect(filename).toHaveAttribute("title", longName);
+  await expect
+    .poll(() =>
+      filename.evaluate((element) => element.scrollWidth > element.clientWidth),
+    )
+    .toBe(true);
+
+  await assertNoHorizontalOverflow(page, [
+    "add-sources-dialog",
+    "batch-staged",
+    "batch-staged-table",
+  ]);
+
+  const dialogBox = await dialog.boundingBox();
+  expect(dialogBox).not.toBeNull();
+  expect(dialogBox!.x).toBeGreaterThanOrEqual(0);
+  expect(dialogBox!.x + dialogBox!.width).toBeLessThanOrEqual(1280);
+
+  const headers = table.locator("thead th");
+  await expect(headers).toHaveCount(6);
+  for (let index = 0; index < 6; index += 1) {
+    await assertWithinBox(
+      headers.nth(index),
+      dialogBox!,
+      `table header ${index}`,
+    );
+  }
+
+  const controls: Array<[Locator, string]> = [
+    [filename, "filename"],
+    [page.getByTestId("batch-title-0"), "title input"],
+    [page.getByTestId("batch-kind-0"), "document type select"],
+    [page.getByTestId("batch-course-0"), "course select"],
+    [page.getByTestId("batch-sensitivity-0"), "sensitivity select"],
+    [page.getByTestId("batch-remove-0"), "remove button"],
+  ];
+  for (const [locator, label] of controls) {
+    await assertWithinBox(locator, dialogBox!, label);
+  }
+
+  const titleBox = await page.getByTestId("batch-title-0").boundingBox();
+  const kindBox = await page.getByTestId("batch-kind-0").boundingBox();
+  const courseBox = await page.getByTestId("batch-course-0").boundingBox();
+  const sensitivityBox = await page
+    .getByTestId("batch-sensitivity-0")
+    .boundingBox();
+  const removeBox = await page.getByTestId("batch-remove-0").boundingBox();
+  expect(titleBox).not.toBeNull();
+  expect(kindBox).not.toBeNull();
+  expect(courseBox).not.toBeNull();
+  expect(sensitivityBox).not.toBeNull();
+  expect(removeBox).not.toBeNull();
+  expect(titleBox!.width).toBeGreaterThan(kindBox!.width);
+  expect(titleBox!.width).toBeGreaterThan(courseBox!.width);
+  expect(titleBox!.width).toBeGreaterThan(sensitivityBox!.width);
+  for (const box of [kindBox!, courseBox!, sensitivityBox!]) {
+    expect(box.width).toBeLessThanOrEqual(180);
+  }
+  expect(removeBox!.width).toBeLessThanOrEqual(48);
+
+  const remove = page.getByTestId("batch-remove-0");
+  await expect(remove).toHaveAttribute(
+    "aria-label",
+    `Remove ${longName} from the batch`,
+  );
+  await expect(remove).toHaveText("");
+  await expect(remove.locator("svg")).toHaveCount(1);
+
+  await page.getByTestId("batch-title-0").focus();
+  await expect(page.getByRole("tooltip")).toHaveCount(0);
+  await remove.focus();
+  await expect(page.getByRole("tooltip")).toHaveText("Remove");
+  await page.getByTestId("batch-title-0").focus();
+  await expect(page.getByRole("tooltip")).toHaveCount(0);
+  await remove.hover();
+  await expect(page.getByRole("tooltip")).toHaveText("Remove");
+});
+
+test("staged review renders stacked cards on mobile without horizontal overflow", async ({
+  page,
+}) => {
+  const longName =
+    "introduction_to_algorithms_and_data_structures_lecture_notes_week_12_final_review_copy.pdf";
+  await page.setViewportSize({ width: 390, height: 844 });
+  await signIn(page);
+  await useEnglish(page);
+  await mockEmptyLibrary(page);
+
+  await page.goto("/sources");
+  await page.getByTestId("add-sources-button").click();
+  const dialog = page.getByTestId("add-sources-dialog");
+  await expect(dialog).toBeVisible();
+
+  await page.getByTestId("batch-files-input").setInputFiles([
+    {
+      name: longName,
+      mimeType: "application/pdf",
+      buffer: Buffer.from("%PDF-1.4 long name"),
+    },
+    {
+      name: "ada_td.docx",
+      mimeType:
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      buffer: Buffer.from("docx bytes"),
+    },
+  ]);
+
+  await expect(page.getByTestId("batch-staged-table")).toBeHidden();
+  const cards = page.getByTestId("batch-staged-cards");
+  await expect(cards).toBeVisible();
+
+  const first = page.getByTestId("batch-staged-row-0");
+  const second = page.getByTestId("batch-staged-row-1");
+  await expect(first).toBeVisible();
+  await expect(second).toBeVisible();
+  const firstBox = await first.boundingBox();
+  const secondBox = await second.boundingBox();
+  const dialogBox = await dialog.boundingBox();
+  expect(firstBox).not.toBeNull();
+  expect(secondBox).not.toBeNull();
+  expect(dialogBox).not.toBeNull();
+  expect(secondBox!.y).toBeGreaterThanOrEqual(firstBox!.y + firstBox!.height - 1);
+  expect(Math.abs(firstBox!.width - secondBox!.width)).toBeLessThanOrEqual(1);
+  expect(dialogBox!.x).toBeGreaterThanOrEqual(0);
+  expect(dialogBox!.x + dialogBox!.width).toBeLessThanOrEqual(390);
+
+  await assertNoHorizontalOverflow(page, [
+    "add-sources-dialog",
+    "batch-staged",
+    "batch-staged-cards",
+    "batch-staged-row-0",
+    "batch-staged-row-1",
+  ]);
+
+  const filename = first.locator("code");
+  await expect(filename).toHaveAttribute("title", longName);
+  for (const index of [0, 1]) {
+    const row = page.getByTestId(`batch-staged-row-${index}`);
+    for (const [locator, label] of [
+      [row.locator("code"), "filename"],
+      [page.getByTestId(`batch-title-${index}`), "title input"],
+      [page.getByTestId(`batch-kind-${index}`), "document type select"],
+      [page.getByTestId(`batch-course-${index}`), "course select"],
+      [
+        page.getByTestId(`batch-sensitivity-${index}`),
+        "sensitivity select",
+      ],
+      [page.getByTestId(`batch-remove-${index}`), "remove button"],
+    ] as Array<[Locator, string]>) {
+      await assertWithinBox(locator, dialogBox!, `row ${index} ${label}`);
+    }
+  }
+
+  await page.getByTestId("batch-title-0").fill("Mobile title");
+  await page.getByTestId("batch-kind-0").selectOption("exam");
+  await page.getByTestId("batch-course-0").selectOption("euler");
+  await page.getByTestId("batch-sensitivity-0").selectOption("personal");
+  await expect(page.getByTestId("batch-title-0")).toHaveValue("Mobile title");
+  await expect(page.getByTestId("batch-kind-0")).toHaveValue("exam");
+  await expect(page.getByTestId("batch-course-0")).toHaveValue("euler");
+  await expect(page.getByTestId("batch-sensitivity-0")).toHaveValue("personal");
+  await expect(page.getByTestId("batch-sensitivity-warning")).toBeVisible();
+
+  const remove = page.getByTestId("batch-remove-1");
+  await expect(remove).toHaveAttribute(
+    "aria-label",
+    "Remove ada_td.docx from the batch",
+  );
+  await expect(remove).toHaveText("");
+  await remove.click();
+  await expect(page.getByTestId("batch-staged-row-1")).toHaveCount(0);
 });
