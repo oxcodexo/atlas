@@ -1,6 +1,6 @@
 # ADR-0017: Tailwind v4 design system, sidebar shell, and theme strategy
 
-- Status: Accepted; amended 2026-12-26 (legacy hand-written stylesheet removed after all study-app pages migrated)
+- Status: Accepted; amended 2026-12-26 (legacy hand-written stylesheet removed after all study-app pages migrated; bold visual identity refresh)
 - Date: 2026-12-19
 - Relation: Builds on ADR-0008 (two-surface UI) and ADR-0015 (chat-first study loop); keeps the four study-app destinations, Wiki landing, separate logins, and Open ATLAS origin logic unchanged
 
@@ -39,11 +39,32 @@ must remain local-first: no CSS or component runtime is fetched from a CDN.
 - Light and dark themes are defined with CSS variable tokens on `:root` and
   `.dark`: background/foreground, card/popover, primary/secondary, muted,
   accent, destructive, warning/success, border/input/ring, and sidebar
-  surfaces. The palette evolves the ATLAS green accent into refined neutral
-  surfaces with crisp borders, comfortable compact density, and subtle
-  elevation in both themes.
+  surfaces. The 2026-12-26 refresh moves the identity from ATLAS green to a
+  bold blueprint-library palette: electric ultramarine primary
+  (`#2f3ac2` light, `#98a2ff` dark), saffron highlighter accents, cool paper
+  light surfaces (`#f1f3f9`) and deep ink-indigo dark surfaces (`#0c0f1f`),
+  crisp indigo-tinted borders, sharper `0.5rem` base radius, and compact
+  layered elevation. The sidebar is a deep ink spine in both themes
+  (`#141936` light, `#090b18` dark) with high-contrast text and active
+  navigation tokens. Success remains a distinct semantic green, separate from
+  the ultramarine primary.
+- Typography uses a system-only stack (`ui-sans-serif`, `system-ui`, platform
+  UI faces, `Segoe UI`, `Roboto`, `Helvetica Neue`, `Arial`, `Noto Sans`,
+  sans-serif) declared once as `--font-system` and mapped to Tailwind's
+  `--font-sans`; no bundled webfonts, `@font-face` rules, or CDN requests are
+  allowed. Hierarchy is carried by weight, tight negative tracking on headings,
+  balanced wrapping, and larger, bolder card/dialog/section titles rather than
+  by extra font families.
+- Both themes keep readable token contrast (normal text at least 4.5:1,
+  focus rings clearly visible against background, card, and sidebar surfaces),
+  and shared base rules add visible `:focus-visible` outlines, highlighter
+  selection color, and `prefers-reduced-motion` handling.
 - Semantic tokens drive every component and page; no legacy page classes or
-  variables remain.
+  variables remain. Shared primitives under `frontend/src/components/ui/` and
+  shared feedback components (`notice`, `state`, `LoadingScreen`) plus
+  `lib/styles.ts` carry the refreshed button, card, badge, form, dialog,
+  sheet, menu, tab, tooltip, notice, and loading/empty/error treatments through
+  tokens and utilities; the refresh adds no page-specific CSS.
 
 ### Shell and navigation
 
