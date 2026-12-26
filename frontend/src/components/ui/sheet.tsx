@@ -17,7 +17,7 @@ const SheetOverlay = React.forwardRef<
   <SheetPrimitive.Overlay
     ref={ref}
     className={cn(
-      "fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px]",
+      "fixed inset-0 z-50 bg-scrim backdrop-blur-[3px]",
       className,
     )}
     {...props}
@@ -26,7 +26,7 @@ const SheetOverlay = React.forwardRef<
 SheetOverlay.displayName = SheetPrimitive.Overlay.displayName;
 
 const sheetVariants = cva(
-  "fixed z-50 flex flex-col gap-4 bg-sidebar text-sidebar-foreground shadow-[var(--shadow-overlay)] focus:outline-none",
+  "fixed z-50 flex flex-col gap-4 overscroll-contain bg-sidebar text-sidebar-foreground shadow-[var(--shadow-overlay)] focus:outline-none",
   {
     variants: {
       side: {
@@ -59,7 +59,7 @@ const SheetContent = React.forwardRef<
       {...props}
     >
       {children}
-      <SheetPrimitive.Close className="absolute right-3 top-3 rounded-md p-1.5 text-sidebar-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-sidebar">
+      <SheetPrimitive.Close className="absolute right-3 top-3 rounded-lg p-1.5 text-sidebar-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-sidebar">
         <X className="size-4" aria-hidden="true" />
         <span className="sr-only">{closeLabel}</span>
       </SheetPrimitive.Close>
@@ -98,7 +98,10 @@ const SheetTitle = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <SheetPrimitive.Title
     ref={ref}
-    className={cn("text-base font-semibold text-sidebar-foreground", className)}
+    className={cn(
+      "text-base font-bold tracking-[-0.015em] text-sidebar-foreground",
+      className,
+    )}
     {...props}
   />
 ));
