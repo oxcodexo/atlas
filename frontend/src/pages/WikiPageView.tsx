@@ -71,17 +71,17 @@ const linkClass =
   "inline-flex items-center gap-1 text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2";
 
 const markdownClass = [
-  "wiki-markdown text-sm leading-[1.65] text-foreground",
+  "wiki-markdown min-w-0 max-w-full text-sm leading-[1.65] text-foreground [overflow-wrap:anywhere]",
   "[&>:first-child]:mt-0 [&>:last-child]:mb-0",
   "[&_h1]:mt-6 [&_h1]:mb-2 [&_h1]:text-[1.7rem] [&_h1]:font-bold [&_h1]:leading-tight",
   "[&_h2]:mt-6 [&_h2]:mb-2 [&_h2]:text-[1.25rem] [&_h2]:font-semibold",
   "[&_h3]:mt-5 [&_h3]:mb-2 [&_h3]:text-base [&_h3]:font-semibold",
   "[&_p]:mb-3 [&_ul]:mb-3 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:mb-3 [&_ol]:list-decimal [&_ol]:pl-5 [&_li]:my-1",
   "[&_code]:rounded-md [&_code]:bg-muted [&_code]:px-1 [&_code]:py-0.5 [&_code]:text-[0.88em]",
-  "[&_pre]:mb-3 [&_pre]:overflow-x-auto [&_pre]:rounded-lg [&_pre]:bg-muted/60 [&_pre]:p-3",
-  "[&_pre_code]:bg-transparent [&_pre_code]:p-0",
+  "[&_pre]:mb-3 [&_pre]:max-w-full [&_pre]:overflow-x-auto [&_pre]:rounded-lg [&_pre]:bg-muted/60 [&_pre]:p-3",
+  "[&_pre_code]:whitespace-pre [&_pre_code]:bg-transparent [&_pre_code]:p-0",
   "[&_blockquote]:mb-3 [&_blockquote]:border-l-[3px] [&_blockquote]:border-primary [&_blockquote]:pl-4 [&_blockquote]:text-muted-foreground",
-  "[&_table]:mb-3 [&_table]:w-full [&_table]:border-collapse",
+  "[&_table]:mb-0 [&_table]:w-full [&_table]:border-collapse [&_table]:[overflow-wrap:normal]",
   "[&_th]:border [&_th]:border-border [&_th]:px-2 [&_th]:py-1.5 [&_th]:text-left",
   "[&_td]:border [&_td]:border-border [&_td]:px-2 [&_td]:py-1.5 [&_td]:text-left",
   "[&_a]:text-primary [&_a]:underline-offset-4 hover:[&_a]:underline",
@@ -325,8 +325,11 @@ export function WikiPageView() {
   const isEditing = (editing && editable) || proposing;
 
   return (
-    <section className="grid gap-5" data-testid="wiki-page">
-      <header className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+    <section
+      className="grid min-w-0 grid-cols-1 gap-5 [&>*]:min-w-0 [overflow-wrap:anywhere]"
+      data-testid="wiki-page"
+    >
+      <header className="flex min-w-0 flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
         <div className="min-w-0 space-y-2">
           <p className="m-0 flex flex-wrap items-center gap-2 text-xs font-bold uppercase tracking-[0.14em] text-primary">
             <Link to="/wiki" className={linkClass}>
@@ -441,7 +444,7 @@ export function WikiPageView() {
 
       {notice ? (
         <p
-          className="m-0 rounded-lg border border-primary/40 bg-accent px-3 py-2 text-sm font-medium text-accent-foreground"
+          className="m-0 min-w-0 rounded-lg border border-primary/40 bg-accent px-3 py-2 text-sm font-medium text-accent-foreground"
           role="status"
           data-testid="wiki-notice"
         >
@@ -452,7 +455,7 @@ export function WikiPageView() {
 
       {page.type === "source" ? (
         <div
-          className="flex items-start gap-2 rounded-lg border border-border bg-muted/50 px-3 py-2 text-sm text-muted-foreground"
+          className="flex min-w-0 items-start gap-2 rounded-lg border border-border bg-muted/50 px-3 py-2 text-sm text-muted-foreground"
           data-testid="wiki-source-managed"
         >
           <FileText
@@ -465,7 +468,7 @@ export function WikiPageView() {
 
       {page.status === "approved" ? (
         <p
-          className="m-0 rounded-lg border border-border bg-muted/50 px-3 py-2 text-sm text-muted-foreground"
+          className="m-0 min-w-0 rounded-lg border border-border bg-muted/50 px-3 py-2 text-sm text-muted-foreground"
           data-testid="wiki-readonly"
         >
           {t("wiki.page.approvedLocked")}
@@ -473,9 +476,9 @@ export function WikiPageView() {
       ) : null}
 
       {isEditing ? (
-        <Card className="p-5">
+        <Card className="min-w-0 p-5">
           <form
-            className="grid gap-4"
+            className="grid grid-cols-1 gap-4"
             onSubmit={(event) => {
               if (proposing) {
                 void handlePropose(event);
@@ -489,7 +492,7 @@ export function WikiPageView() {
                 {t("wiki.page.proposeHint")}
               </p>
             ) : null}
-            <div className="grid gap-1.5">
+            <div className="grid grid-cols-1 gap-1.5">
               <Label htmlFor="wiki-title-input">
                 {t("wiki.create.noteTitle")}
               </Label>
@@ -502,7 +505,7 @@ export function WikiPageView() {
                 onChange={(event) => setTitle(event.target.value)}
               />
             </div>
-            <div className="grid gap-1.5">
+            <div className="grid grid-cols-1 gap-1.5">
               <Label htmlFor="wiki-body-input">{t("wiki.create.body")}</Label>
               <Textarea
                 id="wiki-body-input"
@@ -512,8 +515,8 @@ export function WikiPageView() {
                 onChange={(event) => setBody(event.target.value)}
               />
             </div>
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div className="grid gap-1.5">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div className="grid grid-cols-1 gap-1.5">
                 <Label htmlFor="wiki-tags-input">{t("wiki.create.tags")}</Label>
                 <Input
                   id="wiki-tags-input"
@@ -522,7 +525,7 @@ export function WikiPageView() {
                   onChange={(event) => setTags(event.target.value)}
                 />
               </div>
-              <div className="grid gap-1.5">
+              <div className="grid grid-cols-1 gap-1.5">
                 <Label htmlFor="wiki-concepts-input">
                   {t("wiki.create.concepts")}
                 </Label>
@@ -556,11 +559,21 @@ export function WikiPageView() {
           </form>
         </Card>
       ) : (
-        <Card className="p-5 sm:p-6">
+        <Card className="min-w-0 max-w-full p-5 sm:p-6">
           <div className={markdownClass}>
             <Markdown
               remarkPlugins={[remarkGfm]}
               components={{
+                table({ children }) {
+                  return (
+                    <div
+                      className="wiki-table-scroll mb-3 max-w-full overflow-x-auto"
+                      data-testid="wiki-table-scroll"
+                    >
+                      <table>{children}</table>
+                    </div>
+                  );
+                },
                 a({ href, children }) {
                   if (!href) {
                     return <>{children}</>;
@@ -622,7 +635,7 @@ export function WikiPageView() {
       )}
 
       {evidenceItems.length > 0 ? (
-        <Card className="grid gap-3 p-5">
+        <Card className="grid min-w-0 grid-cols-1 gap-3 p-5">
           <div className="flex items-center gap-2">
             <h2 className="m-0 text-base font-semibold text-foreground">
               {t("wiki.page.evidence")}
@@ -638,13 +651,13 @@ export function WikiPageView() {
             />
           ) : null}
           <ul
-            className="m-0 grid list-none gap-3 p-0"
+            className="m-0 grid list-none grid-cols-1 gap-3 p-0"
             data-testid="wiki-evidence"
           >
             {evidenceItems.map((item, index) => (
               <li
                 key={`${item.source_id}-${item.page}-${index}`}
-                className="grid gap-2 rounded-lg border border-border bg-background/50 p-3"
+                className="grid min-w-0 grid-cols-1 gap-2 rounded-lg border border-border bg-background/50 p-3"
               >
                 <div className="flex flex-wrap items-center gap-2 text-xs">
                   <Badge variant="outline">
@@ -692,7 +705,7 @@ export function WikiPageView() {
         </Card>
       ) : evidence?.summary.missing_evidence &&
         evidence.summary.requires_evidence ? (
-        <Card className="grid gap-2 p-5">
+        <Card className="grid min-w-0 grid-cols-1 gap-2 p-5">
           <h2 className="m-0 text-base font-semibold text-foreground">
             {t("wiki.page.evidence")}
           </h2>
@@ -700,7 +713,7 @@ export function WikiPageView() {
         </Card>
       ) : null}
 
-      <Card className="grid gap-3 p-5" data-testid="wiki-history">
+      <Card className="grid min-w-0 grid-cols-1 gap-3 p-5" data-testid="wiki-history">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="m-0 flex items-center gap-2 text-base font-semibold text-foreground">
             <History className="size-4 text-primary" aria-hidden="true" />
@@ -720,11 +733,11 @@ export function WikiPageView() {
             {t("wiki.page.noHistory")}
           </p>
         ) : (
-          <ol className="m-0 grid list-none gap-2 p-0">
+          <ol className="m-0 grid list-none grid-cols-1 gap-2 p-0">
             {history.map((item) => (
               <li
                 key={item.commit}
-                className="flex flex-wrap items-start justify-between gap-3 rounded-lg border border-border bg-background/50 px-3 py-2"
+                className="flex min-w-0 flex-wrap items-start justify-between gap-3 rounded-lg border border-border bg-background/50 px-3 py-2"
               >
                 <div className="min-w-0 space-y-1">
                   <p className="m-0 break-words text-sm font-medium text-foreground">
@@ -757,7 +770,10 @@ export function WikiPageView() {
       </Card>
 
       {writeLint ? (
-        <Card className="grid gap-2 p-5" data-testid="wiki-write-lint">
+        <Card
+          className="grid min-w-0 grid-cols-1 gap-2 p-5"
+          data-testid="wiki-write-lint"
+        >
           <h2 className="m-0 text-base font-semibold text-foreground">
             {t("wiki.page.writeLint")}
           </h2>
@@ -767,14 +783,14 @@ export function WikiPageView() {
               warnings: writeLint.counts.warning,
             })}
           </p>
-          <ul className="m-0 grid list-none gap-2 p-0">
+          <ul className="m-0 grid list-none grid-cols-1 gap-2 p-0">
             {writeLint.findings.map((finding, index) => (
               <li
                 key={`${finding.code}-${index}`}
                 className={
                   finding.severity === "error"
-                    ? "grid gap-1 rounded-md border-l-4 border-l-destructive bg-background/50 px-3 py-2"
-                    : "grid gap-1 rounded-md border-l-4 border-l-warning bg-background/50 px-3 py-2"
+                    ? "grid min-w-0 grid-cols-1 gap-1 rounded-md border-l-4 border-l-destructive bg-background/50 px-3 py-2"
+                    : "grid min-w-0 grid-cols-1 gap-1 rounded-md border-l-4 border-l-warning bg-background/50 px-3 py-2"
                 }
               >
                 <div className="flex flex-wrap items-center gap-2">
