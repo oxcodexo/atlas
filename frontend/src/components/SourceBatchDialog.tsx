@@ -1,8 +1,13 @@
 import type { TFunction } from "i18next";
-import { useCallback, useEffect, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
-import { RefreshCw, UploadCloud } from "lucide-react";
+import { RefreshCw, UploadCloud, X } from "lucide-react";
 
 import {
   decideSourceBatchDuplicate,
@@ -49,6 +54,7 @@ import { Input } from "./ui/input";
 import { Label } from "./ui/label";
 import { NativeSelect } from "./ui/native-select";
 import { ErrorState } from "./ui/state";
+import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { TechnicalDetails } from "./TechnicalDetails";
 
 interface StagedFile {
@@ -100,6 +106,213 @@ function batchStatusLabel(t: TFunction, status: SourceBatchStatus): string {
   return hasTranslation(key) ? t(key) : status;
 }
 
+const DESKTOP_STAGED_QUERY = "(min-width: 1024px)";
+
+function subscribeDesktopStagedLayout(callback: () => void) {
+  const mediaQuery = window.matchMedia(DESKTOP_STAGED_QUERY);
+  mediaQuery.addEventListener("change", callback);
+  return () => mediaQuery.removeEventListener("change", callback);
+}
+
+function getDesktopStagedLayoutSnapshot() {
+  return window.matchMedia(DESKTOP_STAGED_QUERY).matches;
+}
+
+function getDesktopStagedLayoutServerSnapshot() {
+  return true;
+}
+
+function useDesktopStagedLayout() {
+  return useSyncExternalStore(
+    subscribeDesktopStagedLayout,
+    getDesktopStagedLayoutSnapshot,
+    getDesktopStagedLayoutServerSnapshot,
+  );
+}
+
+function StagedFilename({ name }: { name: string }) {
+  return (
+    <code
+      className="block min-w-0 max-w-full flex-1 truncate rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground"
+      title={name}
+    >
+      {name}
+    </code>
+  );
+}
+
+function StagedRemoveButton({
+  filename,
+  index,
+  onRemove,
+}: {
+  filename: string;
+  index: number;
+  onRemove: () => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          className="size-8 shrink-0 text-destructive hover:bg-destructive/10 hover:text-destructive"
+          aria-label={t("sources.batchRemoveAria", { filename })}
+          data-testid={`batch-remove-${index}`}
+          onClick={onRemove}
+        >
+          <X aria-hidden="true" />
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent side="top">{t("sources.batchRemove")}</TooltipContent>
+    </Tooltip>
+  );
+}
+
+function StagedTitleInput({
+  row,
+  index,
+  onUpdate,
+  id,
+}: {
+  row: StagedFile;
+  index: number;
+  onUpdate: (patch: Partial<StagedFile>) => void;
+  id?: string;
+}) {
+  const { t } = useTranslation();
+  return (
+    <Input
+      id={id}
+      type="text"
+      value={row.title}
+      maxLength={300}
+      aria-label={t("sources.batchRowTitleAria", {
+        filename: row.file.name,
+      })}
+      data-testid={`batch-title-${index}`}
+      className="h-8 w-full min-w-0 px-2 text-sm"
+      onChange={(event) =>
+        onUpdate({
+          title: event.target.value,
+        })
+      }
+    />
+  );
+}
+
+function StagedKindSelect({
+  row,
+  index,
+  onUpdate,
+  id,
+}: {
+  row: StagedFile;
+  index: number;
+  onUpdate: (patch: Partial<StagedFile>) => void;
+  id?: string;
+}) {
+  const { t } = useTranslation();
+  return (
+    <NativeSelect
+      id={id}
+      value={row.kind}
+      aria-label={t("sources.batchRowKindAria", {
+        filename: row.file.name,
+      })}
+      data-testid={`batch-kind-${index}`}
+      className="h-8 w-full min-w-0 px-2 py-0 text-sm"
+      onChange={(event) =>
+        onUpdate({
+          kind: event.target.value as SourceKind,
+        })
+      }
+    >
+      {KINDS.map((item) => (
+        <option key={item} value={item}>
+          {kindLabel(t, item)}
+        </option>
+      ))}
+    </NativeSelect>
+  );
+}
+
+function StagedCourseSelect({
+  row,
+  index,
+  onUpdate,
+  id,
+}: {
+  row: StagedFile;
+  index: number;
+  onUpdate: (patch: Partial<StagedFile>) => void;
+  id?: string;
+}) {
+  const { t } = useTranslation();
+  return (
+    <NativeSelect
+      id={id}
+      value={row.course}
+      aria-label={t("sources.batchRowCourseAria", {
+        filename: row.file.name,
+      })}
+      data-testid={`batch-course-${index}`}
+      className="h-8 w-full min-w-0 px-2 py-0 text-sm"
+      onChange={(event) =>
+        onUpdate({
+          course: event.target.value as SourceCourse,
+          courseOverridden: true,
+        })
+      }
+    >
+      {COURSE_CODES.map((item) => (
+        <option key={item} value={item}>
+          {courseDescription(t, item)}
+        </option>
+      ))}
+    </NativeSelect>
+  );
+}
+
+function StagedSensitivitySelect({
+  row,
+  index,
+  onUpdate,
+  id,
+}: {
+  row: StagedFile;
+  index: number;
+  onUpdate: (patch: Partial<StagedFile>) => void;
+  id?: string;
+}) {
+  const { t } = useTranslation();
+  return (
+    <NativeSelect
+      id={id}
+      value={row.sensitivity}
+      aria-label={t("sources.batchRowSensitivityAria", {
+        filename: row.file.name,
+      })}
+      data-testid={`batch-sensitivity-${index}`}
+      className="h-8 w-full min-w-0 px-2 py-0 text-sm"
+      onChange={(event) =>
+        onUpdate({
+          sensitivity: event.target.value as SourceSensitivity,
+          sensitivityOverridden: true,
+        })
+      }
+    >
+      {SENSITIVITIES.map((item) => (
+        <option key={item} value={item}>
+          {sensitivityLabel(t, item)}
+        </option>
+      ))}
+    </NativeSelect>
+  );
+}
+
 export function SourceBatchDialog({
   open,
   onOpenChange,
@@ -110,6 +323,7 @@ export function SourceBatchDialog({
   onSourcesChanged: () => void | Promise<void>;
 }) {
   const { t } = useTranslation();
+  const desktopStaged = useDesktopStagedLayout();
   const [batches, setBatches] = useState<SourceBatch[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
@@ -322,7 +536,7 @@ export function SourceBatchDialog({
       <DialogContent
         closeLabel={t("common.close")}
         data-testid="add-sources-dialog"
-        className="max-h-[90vh] max-w-4xl overflow-y-auto p-5 max-sm:inset-0 max-sm:left-0 max-sm:top-0 max-sm:h-dvh max-sm:max-h-none max-sm:w-screen max-sm:max-w-none max-sm:translate-x-0 max-sm:translate-y-0 max-sm:rounded-none max-sm:border-0 max-sm:p-4 sm:p-6"
+        className="max-h-[90vh] w-[calc(100%-2rem)] max-w-6xl grid-cols-1 overflow-y-auto p-5 max-sm:inset-0 max-sm:left-0 max-sm:top-0 max-sm:h-dvh max-sm:max-h-none max-sm:w-screen max-sm:max-w-none max-sm:translate-x-0 max-sm:translate-y-0 max-sm:rounded-none max-sm:border-0 max-sm:p-4 sm:p-6"
       >
         <DialogHeader className="pr-8">
           <DialogTitle className="text-xl font-semibold text-foreground">
@@ -332,7 +546,7 @@ export function SourceBatchDialog({
         </DialogHeader>
 
         <div
-          className="grid gap-5"
+          className="grid min-w-0 grid-cols-1 gap-5"
           data-testid="source-batch-panel"
           onDragEnter={handleDragOver}
           onDragOver={handleDragOver}
@@ -340,7 +554,7 @@ export function SourceBatchDialog({
           onDrop={handleDrop}
         >
           <form
-            className="grid gap-4"
+            className="grid min-w-0 grid-cols-1 gap-4"
             onSubmit={(event) => void handleBatchImport(event)}
           >
             <div
@@ -436,160 +650,208 @@ export function SourceBatchDialog({
             ) : null}
 
             {staged.length > 0 ? (
-              <div className="grid gap-2" data-testid="batch-staged">
-                <div className="flex items-center justify-between gap-2">
+              <div className="grid min-w-0 gap-2" data-testid="batch-staged">
+                <div className="flex min-w-0 items-center justify-between gap-2">
                   <h3 className="m-0 text-sm font-semibold text-foreground">
                     {t("sources.batchStagedTitle")}
                   </h3>
                   <Badge variant="muted">{staged.length}</Badge>
                 </div>
-                <div className="overflow-x-auto rounded-lg border border-border">
-                  <table
-                    className="w-full border-collapse text-sm"
-                    data-testid="batch-staged-table"
+                {desktopStaged ? (
+                  <div className="min-w-0 overflow-hidden rounded-lg border border-border">
+                    <table
+                      className="w-full table-fixed border-collapse text-sm"
+                      data-testid="batch-staged-table"
+                    >
+                      <colgroup>
+                        <col className="w-[19%]" />
+                        <col />
+                        <col className="w-[8.5rem]" />
+                        <col className="w-[10rem]" />
+                        <col className="w-[8rem]" />
+                        <col className="w-11" />
+                      </colgroup>
+                      <thead>
+                        <tr className="bg-muted/50">
+                          <th
+                            scope="col"
+                            className="whitespace-nowrap px-2 py-2 text-left text-xs font-semibold text-muted-foreground"
+                          >
+                            {t("sources.file")}
+                          </th>
+                          <th
+                            scope="col"
+                            className="whitespace-nowrap px-2 py-2 text-left text-xs font-semibold text-muted-foreground"
+                          >
+                            {t("sources.titleLabel")}
+                          </th>
+                          <th
+                            scope="col"
+                            className="whitespace-nowrap px-2 py-2 text-left text-xs font-semibold text-muted-foreground"
+                          >
+                            {t("sources.kind")}
+                          </th>
+                          <th
+                            scope="col"
+                            className="whitespace-nowrap px-2 py-2 text-left text-xs font-semibold text-muted-foreground"
+                          >
+                            {t("sources.course")}
+                          </th>
+                          <th
+                            scope="col"
+                            className="whitespace-nowrap px-2 py-2 text-left text-xs font-semibold text-muted-foreground"
+                          >
+                            {t("sources.sensitivity")}
+                          </th>
+                          <th
+                            scope="col"
+                            className="px-1 py-2 text-right text-xs font-semibold text-muted-foreground"
+                          >
+                            <span className="sr-only">
+                              {t("sources.batchRemove")}
+                            </span>
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {staged.map((row, index) => {
+                          const update = (patch: Partial<StagedFile>) =>
+                            updateStagedRow(row.key, patch);
+                          return (
+                            <tr
+                              key={row.key}
+                              className="border-t border-border"
+                              data-testid={`batch-staged-row-${index}`}
+                            >
+                              <td className="min-w-0 px-2 py-1.5 align-middle">
+                                <StagedFilename name={row.file.name} />
+                              </td>
+                              <td className="min-w-0 px-2 py-1.5 align-middle">
+                                <StagedTitleInput
+                                  row={row}
+                                  index={index}
+                                  onUpdate={update}
+                                />
+                              </td>
+                              <td className="min-w-0 px-2 py-1.5 align-middle">
+                                <StagedKindSelect
+                                  row={row}
+                                  index={index}
+                                  onUpdate={update}
+                                />
+                              </td>
+                              <td className="min-w-0 px-2 py-1.5 align-middle">
+                                <StagedCourseSelect
+                                  row={row}
+                                  index={index}
+                                  onUpdate={update}
+                                />
+                              </td>
+                              <td className="min-w-0 px-2 py-1.5 align-middle">
+                                <StagedSensitivitySelect
+                                  row={row}
+                                  index={index}
+                                  onUpdate={update}
+                                />
+                              </td>
+                              <td className="px-1 py-1.5 text-right align-middle">
+                                <StagedRemoveButton
+                                  filename={row.file.name}
+                                  index={index}
+                                  onRemove={() => removeStagedRow(row.key)}
+                                />
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <div
+                    className="grid min-w-0 gap-2"
+                    data-testid="batch-staged-cards"
                   >
-                    <thead>
-                      <tr className="bg-muted/50">
-                        <th className="whitespace-nowrap px-3 py-2 text-left text-xs font-semibold text-muted-foreground">
-                          {t("sources.file")}
-                        </th>
-                        <th className="whitespace-nowrap px-3 py-2 text-left text-xs font-semibold text-muted-foreground">
-                          {t("sources.titleLabel")}
-                        </th>
-                        <th className="whitespace-nowrap px-3 py-2 text-left text-xs font-semibold text-muted-foreground">
-                          {t("sources.kind")}
-                        </th>
-                        <th className="whitespace-nowrap px-3 py-2 text-left text-xs font-semibold text-muted-foreground">
-                          {t("sources.course")}
-                        </th>
-                        <th className="whitespace-nowrap px-3 py-2 text-left text-xs font-semibold text-muted-foreground">
-                          {t("sources.sensitivity")}
-                        </th>
-                        <th className="px-3 py-2 text-left text-xs font-semibold text-muted-foreground">
-                          <span className="sr-only">
-                            {t("sources.batchRemove")}
-                          </span>
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {staged.map((row, index) => (
-                        <tr
+                    {staged.map((row, index) => {
+                      const update = (patch: Partial<StagedFile>) =>
+                        updateStagedRow(row.key, patch);
+                      return (
+                        <div
                           key={row.key}
-                          className="border-t border-border"
+                          className="grid min-w-0 gap-2 rounded-lg border border-border bg-card p-3"
                           data-testid={`batch-staged-row-${index}`}
                         >
-                          <td className="px-3 py-2 align-middle">
-                            <code className="whitespace-nowrap rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
-                              {row.file.name}
-                            </code>
-                          </td>
-                          <td className="px-3 py-2 align-middle">
-                            <Input
-                              type="text"
-                              value={row.title}
-                              maxLength={300}
-                              aria-label={t("sources.batchRowTitleAria", {
-                                filename: row.file.name,
-                              })}
-                              data-testid={`batch-title-${index}`}
-                              className="h-9 min-w-40 text-sm"
-                              onChange={(event) =>
-                                updateStagedRow(row.key, {
-                                  title: event.target.value,
-                                })
-                              }
+                          <div className="flex min-w-0 items-center justify-between gap-2">
+                            <StagedFilename name={row.file.name} />
+                            <StagedRemoveButton
+                              filename={row.file.name}
+                              index={index}
+                              onRemove={() => removeStagedRow(row.key)}
                             />
-                          </td>
-                          <td className="px-3 py-2 align-middle">
-                            <NativeSelect
-                              value={row.kind}
-                              aria-label={t("sources.batchRowKindAria", {
-                                filename: row.file.name,
-                              })}
-                              data-testid={`batch-kind-${index}`}
-                              className="h-9 min-w-32 text-sm"
-                              onChange={(event) =>
-                                updateStagedRow(row.key, {
-                                  kind: event.target.value as SourceKind,
-                                })
-                              }
-                            >
-                              {KINDS.map((item) => (
-                                <option key={item} value={item}>
-                                  {kindLabel(t, item)}
-                                </option>
-                              ))}
-                            </NativeSelect>
-                          </td>
-                          <td className="px-3 py-2 align-middle">
-                            <NativeSelect
-                              value={row.course}
-                              aria-label={t("sources.batchRowCourseAria", {
-                                filename: row.file.name,
-                              })}
-                              data-testid={`batch-course-${index}`}
-                              className="h-9 min-w-32 text-sm"
-                              onChange={(event) =>
-                                updateStagedRow(row.key, {
-                                  course: event.target.value as SourceCourse,
-                                  courseOverridden: true,
-                                })
-                              }
-                            >
-                              {COURSE_CODES.map((item) => (
-                                <option key={item} value={item}>
-                                  {courseDescription(t, item)}
-                                </option>
-                              ))}
-                            </NativeSelect>
-                          </td>
-                          <td className="px-3 py-2 align-middle">
-                            <NativeSelect
-                              value={row.sensitivity}
-                              aria-label={t(
-                                "sources.batchRowSensitivityAria",
-                                {
-                                  filename: row.file.name,
-                                },
-                              )}
-                              data-testid={`batch-sensitivity-${index}`}
-                              className="h-9 min-w-28 text-sm"
-                              onChange={(event) =>
-                                updateStagedRow(row.key, {
-                                  sensitivity: event.target
-                                    .value as SourceSensitivity,
-                                  sensitivityOverridden: true,
-                                })
-                              }
-                            >
-                              {SENSITIVITIES.map((item) => (
-                                <option key={item} value={item}>
-                                  {sensitivityLabel(t, item)}
-                                </option>
-                              ))}
-                            </NativeSelect>
-                          </td>
-                          <td className="px-3 py-2 align-middle">
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="sm"
-                              className="h-8 px-2 text-destructive hover:text-destructive"
-                              aria-label={t("sources.batchRemoveAria", {
-                                filename: row.file.name,
-                              })}
-                              data-testid={`batch-remove-${index}`}
-                              onClick={() => removeStagedRow(row.key)}
-                            >
-                              {t("sources.batchRemove")}
-                            </Button>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                          </div>
+                          <div className="grid min-w-0 gap-2 sm:grid-cols-2">
+                            <div className="grid min-w-0 gap-1 sm:col-span-2">
+                              <Label
+                                htmlFor={`batch-card-title-${index}`}
+                                className="text-[11px] font-medium text-muted-foreground"
+                              >
+                                {t("sources.titleLabel")}
+                              </Label>
+                              <StagedTitleInput
+                                row={row}
+                                index={index}
+                                onUpdate={update}
+                                id={`batch-card-title-${index}`}
+                              />
+                            </div>
+                            <div className="grid min-w-0 gap-1">
+                              <Label
+                                htmlFor={`batch-card-kind-${index}`}
+                                className="text-[11px] font-medium text-muted-foreground"
+                              >
+                                {t("sources.kind")}
+                              </Label>
+                              <StagedKindSelect
+                                row={row}
+                                index={index}
+                                onUpdate={update}
+                                id={`batch-card-kind-${index}`}
+                              />
+                            </div>
+                            <div className="grid min-w-0 gap-1">
+                              <Label
+                                htmlFor={`batch-card-course-${index}`}
+                                className="text-[11px] font-medium text-muted-foreground"
+                              >
+                                {t("sources.course")}
+                              </Label>
+                              <StagedCourseSelect
+                                row={row}
+                                index={index}
+                                onUpdate={update}
+                                id={`batch-card-course-${index}`}
+                              />
+                            </div>
+                            <div className="grid min-w-0 gap-1">
+                              <Label
+                                htmlFor={`batch-card-sensitivity-${index}`}
+                                className="text-[11px] font-medium text-muted-foreground"
+                              >
+                                {t("sources.sensitivity")}
+                              </Label>
+                              <StagedSensitivitySelect
+                                row={row}
+                                index={index}
+                                onUpdate={update}
+                                id={`batch-card-sensitivity-${index}`}
+                              />
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             ) : null}
 
