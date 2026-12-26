@@ -3,6 +3,7 @@ import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
 
 import { cn } from "../../lib/utils";
+import { useRestoreFocus } from "./use-restore-focus";
 
 const Dialog = DialogPrimitive.Root;
 const DialogTrigger = DialogPrimitive.Trigger;
@@ -46,7 +47,10 @@ const DialogContent = React.forwardRef<
     },
     ref,
   ) => {
-    const previouslyFocusedElement = React.useRef<HTMLElement | null>(null);
+    const autoFocusHandlers = useRestoreFocus(
+      onOpenAutoFocus,
+      onCloseAutoFocus,
+    );
 
     return (
       <DialogPortal>
@@ -57,25 +61,7 @@ const DialogContent = React.forwardRef<
             "fixed left-1/2 top-1/2 z-50 grid w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl border border-border bg-popover p-6 text-popover-foreground shadow-[var(--shadow-overlay)] focus:outline-none",
             className,
           )}
-          onOpenAutoFocus={(event) => {
-            const active = document.activeElement;
-            previouslyFocusedElement.current =
-              active instanceof HTMLElement && active !== document.body
-                ? active
-                : null;
-            onOpenAutoFocus?.(event);
-          }}
-          onCloseAutoFocus={(event) => {
-            onCloseAutoFocus?.(event);
-            if (event.defaultPrevented) {
-              return;
-            }
-            event.preventDefault();
-            const previous = previouslyFocusedElement.current;
-            if (previous?.isConnected) {
-              previous.focus();
-            }
-          }}
+          {...autoFocusHandlers}
           {...props}
         >
           {children}

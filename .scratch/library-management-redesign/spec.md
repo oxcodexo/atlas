@@ -212,9 +212,8 @@ study-app UI; no new MCP tools are exposed to agents.
 51. As the student, I want independent per-file progress, isolated failures and
     retries, and per-file duplicate Skip/Add-as-new-version choices in the
     dialog, so that nothing regresses from batch import.
-52. As the student, I want the completed dialog to offer "Ask ATLAS about these
-    sources" with the prefilled draft deep link, so that I can continue into
-    chat without an automatic message.
+52. As the student, I want completed batches hidden from the dialog after
+    completion, so that only batches still needing attention remain visible.
 53. As the student, I want the old single-file upload form removed from the
     page, so that there is no ambiguous second intake surface.
 54. As the student, I want source cards to keep the source viewer link, version
@@ -350,11 +349,12 @@ study-app UI; no new MCP tools are exposed to agents.
   (full-screen on mobile) wrapping the existing durable batch contract for one
   or many files: drag-and-drop, editable pre-upload table with defaults and
   per-file overrides, auto-detected title/kind, per-file progress, isolated
-  retry, per-file duplicate Skip/Add-as-new-version, and the completion
-  "Ask ATLAS about these sources" `?draft=` link. Remove the legacy single-file
-  upload form from the UI while keeping the backend endpoint. Source cards show
-  Edit and Move to Trash alongside the existing open, reingest, and version
-  flows.
+  retry, and per-file duplicate Skip/Add-as-new-version. Completed batches are
+  hidden from the dialog and no completion "Ask ATLAS about these sources"
+  `?draft=` link is rendered (the backend `draft_prompt` field remains for API
+  compatibility). Remove the legacy single-file upload form from the UI while
+  keeping the backend endpoint. Source cards show Edit and Move to Trash
+  alongside the existing open, reingest, and version flows.
 - **Wiki home organization:** Keep the existing merged search endpoint and its
   grouped Wiki page / Source passage results, filters, URL state, `<mark>`
   snippets, and citation links. Move note creation and concept drafting into
