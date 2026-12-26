@@ -13,6 +13,7 @@
   "nav.closeMenu": "Fermer le menu de navigation",
   "nav.menuDescription": "Naviguer entre Sources, Wiki, Système et Paramètres.",
   "shell.contextLabel": "Page actuelle",
+  "shell.skipToContent": "Aller au contenu principal",
   "shell.wikiPage": "Page Wiki",
   "shell.sourceViewer": "Lecteur de source",
   "theme.label": "Thème",

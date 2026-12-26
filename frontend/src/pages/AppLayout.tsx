@@ -90,13 +90,13 @@ function Brand({ onNavigate }: { onNavigate?: () => void }) {
       className="flex items-center gap-3 rounded-lg px-2 py-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-sidebar"
     >
       <span
-        className="grid size-9 shrink-0 place-items-center rounded-xl bg-primary text-sm font-extrabold text-primary-foreground shadow-sm"
+        className="grid size-9 shrink-0 place-items-center rounded-lg bg-primary text-sm font-extrabold text-primary-foreground shadow-sm ring-1 ring-inset ring-white/15"
         aria-hidden="true"
       >
         A
       </span>
       <span className="flex min-w-0 flex-col leading-tight">
-        <span className="text-sm font-bold tracking-wide text-sidebar-foreground">
+        <span className="text-sm font-extrabold tracking-[0.12em] text-sidebar-foreground">
           ATLAS
         </span>
         <span className="truncate text-xs text-sidebar-muted-foreground">
@@ -121,15 +121,25 @@ function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
             onClick={onNavigate}
             className={({ isActive }) =>
               cn(
-                "flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-sidebar",
+                "relative flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-semibold transition-[color,background-color,box-shadow] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-sidebar motion-reduce:transition-none",
                 isActive
-                  ? "bg-sidebar-accent text-sidebar-accent-foreground shadow-sm"
-                  : "text-sidebar-foreground/80 hover:bg-sidebar-accent/70 hover:text-sidebar-foreground",
+                  ? "bg-sidebar-accent text-sidebar-accent-foreground shadow-sm ring-1 ring-inset ring-white/10"
+                  : "text-sidebar-foreground/80 hover:bg-sidebar-accent/60 hover:text-sidebar-foreground",
               )
             }
           >
-            <Icon className="size-4 shrink-0" aria-hidden="true" />
-            <span>{t(item.labelKey)}</span>
+            {({ isActive }) => (
+              <>
+                {isActive ? (
+                  <span
+                    aria-hidden="true"
+                    className="absolute inset-y-2 left-0 w-1 rounded-r-full bg-sidebar-foreground"
+                  />
+                ) : null}
+                <Icon className="size-4 shrink-0" aria-hidden="true" />
+                <span className="truncate">{t(item.labelKey)}</span>
+              </>
+            )}
           </NavLink>
         );
       })}
@@ -142,7 +152,9 @@ function SidebarFooter() {
 
   return (
     <div className="mt-auto space-y-1 border-t border-sidebar-border px-3 pt-4 text-[11px] leading-relaxed text-sidebar-muted-foreground">
-      <p className="m-0">{t("app.phase")}</p>
+      <p className="m-0 font-medium text-sidebar-foreground/80">
+        {t("app.phase")}
+      </p>
       <p className="m-0">{t("app.localOnly")}</p>
     </div>
   );
@@ -163,6 +175,12 @@ export function AppLayout() {
 
   return (
     <div className="flex min-h-screen bg-background text-foreground">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:border focus:border-border focus:bg-card focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-foreground focus:shadow-[var(--shadow-overlay)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+      >
+        {t("shell.skipToContent")}
+      </a>
       <aside
         className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col gap-4 border-r border-sidebar-border bg-sidebar px-3 py-4 md:flex"
         data-testid="sidebar"
@@ -202,7 +220,7 @@ export function AppLayout() {
       </Sheet>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-30 flex h-14 items-center gap-2 border-b border-border bg-background/85 px-3 backdrop-blur supports-[backdrop-filter]:bg-background/75 sm:px-4 lg:px-6">
+        <header className="sticky top-0 z-30 flex h-14 items-center gap-0 border-b border-border bg-background/85 px-1.5 backdrop-blur supports-[backdrop-filter]:bg-background/75 sm:gap-2 sm:px-4 lg:px-6">
           <Button
             ref={mobileTriggerRef}
             type="button"
@@ -216,7 +234,7 @@ export function AppLayout() {
             <Menu aria-hidden="true" />
           </Button>
           <span
-            className="grid size-8 shrink-0 place-items-center rounded-lg bg-primary text-xs font-extrabold text-primary-foreground md:hidden"
+            className="hidden size-8 shrink-0 place-items-center rounded-lg bg-primary text-xs font-extrabold text-primary-foreground sm:grid md:hidden"
             aria-hidden="true"
           >
             A
@@ -226,22 +244,22 @@ export function AppLayout() {
             aria-hidden="true"
           />
           <div
-            className="flex min-w-0 items-center gap-2"
+            className="flex min-w-0 flex-1 items-center gap-2 md:flex-none"
             role="group"
             data-testid="page-context"
             aria-label={t("shell.contextLabel")}
           >
-            <span className="truncate text-sm font-semibold text-foreground">
+            <span className="min-w-0 break-words text-xs font-bold leading-tight tracking-[-0.01em] text-foreground min-[360px]:text-sm">
               {pageContext}
             </span>
           </div>
 
-          <div className="ml-auto flex items-center gap-1 sm:gap-2">
+          <div className="ml-auto flex shrink-0 items-center gap-0.5 sm:gap-2">
             <OpenAtlasLink
               testId="open-atlas"
               variant="default"
               size="sm"
-              className="whitespace-nowrap"
+              className="whitespace-nowrap px-1.5 sm:px-3"
             />
             <ThemeMenu />
             {user ? (
@@ -250,7 +268,11 @@ export function AppLayout() {
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-5 sm:px-6 sm:py-6 lg:px-8">
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className="mx-auto w-full max-w-6xl flex-1 scroll-mt-16 px-4 py-5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:px-6 sm:py-6 lg:px-8"
+        >
           <Outlet />
         </main>
       </div>

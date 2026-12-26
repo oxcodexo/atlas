@@ -52,6 +52,49 @@ test("the interface defaults to English and remembers French after reload", asyn
   ).toBeVisible();
   await expect(page.getByRole("link", { name: "Sources" })).toBeVisible();
 
+  await page.setViewportSize({ width: 320, height: 720 });
+  await expect(page.getByTestId("page-context")).toHaveText("Paramètres");
+  for (const testId of ["open-atlas", "theme-menu", "account-menu"]) {
+    await expect(page.getByTestId(testId)).toBeVisible();
+  }
+  const frenchMetrics = await page.evaluate(() => ({
+    scrollWidth: document.documentElement.scrollWidth,
+    clientWidth: document.documentElement.clientWidth,
+  }));
+  expect(frenchMetrics.scrollWidth).toBeLessThanOrEqual(
+    frenchMetrics.clientWidth,
+  );
+  const frenchContextFits = await page
+    .getByTestId("page-context")
+    .evaluate((element) => {
+      const label = element.firstElementChild ?? element;
+      return label.scrollWidth <= label.clientWidth;
+    });
+  expect(frenchContextFits).toBe(true);
+
+  await page.goto("/");
+  await expect(page.getByTestId("page-context")).toHaveText(
+    "Tableau de bord",
+  );
+  const movedMetrics = await page.evaluate(() => ({
+    scrollWidth: document.documentElement.scrollWidth,
+    clientWidth: document.documentElement.clientWidth,
+  }));
+  expect(movedMetrics.scrollWidth).toBeLessThanOrEqual(movedMetrics.clientWidth);
+  const movedContextFits = await page
+    .getByTestId("page-context")
+    .evaluate((element) => {
+      const label = element.firstElementChild ?? element;
+      return label.scrollWidth <= label.clientWidth;
+    });
+  expect(movedContextFits).toBe(true);
+
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.goto("/settings");
+  await expect(
+    page.getByRole("heading", { name: "Paramètres" }),
+  ).toBeVisible();
+
   await page.getByRole("radio", { name: "Anglais" }).click();
   await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
   await page.reload();

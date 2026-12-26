@@ -26,14 +26,16 @@ export function AccountMenu({ username, onLogout }: AccountMenuProps) {
           type="button"
           variant="ghost"
           size="sm"
-          className="gap-2 px-2"
+          className="size-9 gap-2 px-0 sm:w-auto sm:px-2"
           data-testid="account-menu"
           aria-label={t("account.menuLabel", { username })}
         >
-          <span className="grid size-7 place-items-center rounded-full bg-secondary text-secondary-foreground">
+          <span
+            className="grid size-7 shrink-0 place-items-center rounded-full bg-accent text-accent-foreground ring-1 ring-inset ring-primary/20"
+          >
             <User className="size-4" aria-hidden="true" />
           </span>
-          <span className="hidden max-w-24 truncate text-xs font-medium sm:inline">
+          <span className="hidden max-w-24 truncate text-xs font-semibold sm:inline">
             {username}
           </span>
         </Button>

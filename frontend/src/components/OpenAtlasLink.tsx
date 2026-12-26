@@ -1,5 +1,4 @@
 import { useTranslation } from "react-i18next";
-import { ExternalLink } from "lucide-react";
 
 import { studySessionUrl } from "../controlUi";
 import { cn } from "../lib/utils";
@@ -28,7 +27,6 @@ export function OpenAtlasLink({
         target="_blank"
         rel="noreferrer"
       >
-        <ExternalLink aria-hidden="true" />
         <span>{t("nav.openAtlas")}</span>
       </a>
     </Button>

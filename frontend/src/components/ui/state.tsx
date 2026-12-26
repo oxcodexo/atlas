@@ -35,13 +35,16 @@ export function ErrorState({
   message,
   className,
   testId,
+  id,
 }: {
   message: string;
   className?: string;
   testId?: string;
+  id?: string;
 }) {
   return (
     <div
+      id={id}
       role="alert"
       data-testid={testId}
       className={cn(
@@ -50,7 +53,7 @@ export function ErrorState({
       )}
     >
       <CircleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-      <span>{message}</span>
+      <span className="min-w-0 break-words">{message}</span>
     </div>
   );
 }
