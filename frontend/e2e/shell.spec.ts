@@ -147,6 +147,46 @@ test("a stored theme applies before the app bundle loads", async ({ page }) => {
   await expect(html).toHaveAttribute("data-resolved-theme", "dark");
 });
 
+test("a skip link moves keyboard focus to the main content", async ({
+  page,
+}) => {
+  await signIn(page);
+  await page.reload();
+  await expect(page.getByTestId("sidebar")).toBeVisible();
+
+  await page.keyboard.press("Tab");
+  const skipLink = page.getByRole("link", { name: "Skip to main content" });
+  await expect(skipLink).toBeFocused();
+  await expect(skipLink).toBeVisible();
+
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#main-content")).toBeFocused();
+});
+
+test("the compact top bar fits narrow viewports without overflow", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 720 });
+  await signIn(page);
+
+  await expect(page.getByTestId("page-context")).toHaveText("Wiki");
+  for (const testId of ["open-atlas", "theme-menu", "account-menu"]) {
+    await expect(page.getByTestId(testId)).toBeVisible();
+  }
+
+  const metrics = await page.evaluate(() => ({
+    scrollWidth: document.documentElement.scrollWidth,
+    clientWidth: document.documentElement.clientWidth,
+  }));
+  expect(metrics.scrollWidth).toBeLessThanOrEqual(metrics.clientWidth);
+
+  const fits = await page.getByTestId("page-context").evaluate((element) => {
+    const label = element.firstElementChild ?? element;
+    return label.scrollWidth <= label.clientWidth;
+  });
+  expect(fits).toBe(true);
+});
+
 test("the top bar Open ATLAS link follows the browser origin without a gateway token", async ({
   page,
 }) => {

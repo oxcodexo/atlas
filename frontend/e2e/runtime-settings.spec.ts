@@ -82,4 +82,18 @@ test("ingestion settings save, persist after reload, and reset", async ({ page }
   await expectChecked(formula, initialFormula);
   await expectChecked(fallback, initialFallback);
   await expect(source).toHaveText(initialSource);
+
+  await threshold.fill("2");
+  await expect(save).toBeEnabled();
+  await save.click();
+  const thresholdError = page.getByTestId(
+    "ingestion-field-error-quality_threshold",
+  );
+  await expect(thresholdError).toBeVisible();
+  await expect(threshold).toHaveAttribute("aria-invalid", "true");
+  await expect(threshold).toHaveAttribute(
+    "aria-describedby",
+    /ingestion-field-error-quality_threshold/,
+  );
+  await expect(threshold).toBeFocused();
 });

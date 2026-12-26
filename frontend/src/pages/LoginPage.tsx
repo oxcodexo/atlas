@@ -10,12 +10,14 @@ import { Button } from "../components/ui/button";
 import {
   Card,
   CardContent,
-  CardFooter,
   CardHeader,
 } from "../components/ui/card";
 import { Input } from "../components/ui/input";
 import { Label } from "../components/ui/label";
+import { ErrorState } from "../components/ui/state";
 import { translateApiError } from "../errors";
+import { eyebrowClass } from "../lib/styles";
+import { cn } from "../lib/utils";
 
 interface LoginLocationState {
   from?: string;
@@ -56,89 +58,106 @@ export function LoginPage() {
   }
 
   return (
-    <main className="relative grid min-h-screen overflow-hidden bg-background text-foreground">
+    <main className="relative flex min-h-screen flex-col overflow-hidden bg-background text-foreground">
       <div
-        className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top_left,var(--accent),transparent_46%)] opacity-80"
+        className="pointer-events-none absolute inset-0"
         aria-hidden="true"
-      />
-      <div className="absolute right-4 top-4 z-10">
-        <ThemeMenu />
+      >
+        <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_left,var(--accent),transparent_44%)] opacity-90" />
+        <div className="absolute inset-0 bg-[linear-gradient(to_right,var(--border)_1px,transparent_1px),linear-gradient(to_bottom,var(--border)_1px,transparent_1px)] bg-[size:32px_32px] opacity-40 [mask-image:radial-gradient(ellipse_at_center,black,transparent_72%)]" />
       </div>
-      <div className="relative z-0 flex min-h-screen items-center justify-center p-4 sm:p-8">
-        <section
-          className="w-full max-w-md"
-          aria-labelledby="login-title"
-        >
-          <Card className="border-border/80 shadow-[var(--shadow-overlay)]">
-            <CardHeader className="space-y-2 p-6 pb-4 sm:p-8 sm:pb-5">
-              <div
-                className="mb-2 grid size-12 place-items-center rounded-xl bg-primary text-lg font-extrabold text-primary-foreground shadow-sm"
-                aria-hidden="true"
-              >
-                A
-              </div>
-              <p className="text-xs font-bold uppercase tracking-[0.18em] text-primary">
-                {t("login.eyebrow")}
-              </p>
-              <h1
-                id="login-title"
-                className="text-3xl font-bold tracking-tight text-foreground"
-              >
-                ATLAS
-              </h1>
-              <p className="max-w-sm text-sm leading-relaxed text-muted-foreground">
-                {t("login.lead")}
-              </p>
-            </CardHeader>
-            <CardContent className="p-6 pt-2 sm:p-8 sm:pt-4">
-              <form onSubmit={handleSubmit} className="grid gap-4">
-                <div className="grid gap-2">
-                  <Label htmlFor="login-username">
-                    {t("login.username")}
-                  </Label>
-                  <Input
-                    id="login-username"
-                    name="username"
-                    autoComplete="username"
-                    value={username}
-                    onChange={(event) => setUsername(event.target.value)}
-                    required
-                  />
-                </div>
-                <div className="grid gap-2">
-                  <Label htmlFor="login-password">
-                    {t("login.password")}
-                  </Label>
-                  <Input
-                    id="login-password"
-                    name="password"
-                    type="password"
-                    autoComplete="current-password"
-                    value={password}
-                    onChange={(event) => setPassword(event.target.value)}
-                    required
-                  />
-                </div>
-                {error ? (
-                  <p
-                    className="rounded-md border border-destructive/40 bg-destructive-soft px-3 py-2 text-sm text-destructive"
-                    role="alert"
+      <div className="relative z-10 flex justify-end px-4 pt-4 sm:px-6 sm:pt-5">
+        <ThemeMenu className="border border-border/80 bg-card/85 shadow-sm backdrop-blur hover:bg-accent" />
+      </div>
+      <div className="relative z-10 flex flex-1 items-center justify-center px-4 pb-8 pt-4 sm:px-6 sm:pb-10">
+        <section className="w-full max-w-4xl" aria-labelledby="login-title">
+          <Card className="overflow-hidden border-border/80 p-0 shadow-[var(--shadow-overlay)]">
+            <div className="grid md:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)]">
+              <CardHeader className="relative m-0 flex flex-col justify-between gap-8 border-b border-sidebar-border bg-sidebar p-6 text-sidebar-foreground sm:p-8 md:border-b-0 md:border-r">
+                <div className="space-y-3">
+                  <div className="flex items-center gap-3">
+                    <span
+                      className="grid size-11 shrink-0 place-items-center rounded-lg bg-primary text-base font-extrabold text-primary-foreground shadow-sm ring-1 ring-inset ring-white/15"
+                      aria-hidden="true"
+                    >
+                      A
+                    </span>
+                    <p
+                      className={cn(
+                        eyebrowClass,
+                        "text-sidebar-muted-foreground",
+                      )}
+                    >
+                      {t("login.eyebrow")}
+                    </p>
+                  </div>
+                  <h1
+                    id="login-title"
+                    className="m-0 text-4xl font-black tracking-[-0.04em] text-sidebar-foreground sm:text-5xl"
                   >
-                    {error}
+                    ATLAS
+                  </h1>
+                  <p className="m-0 max-w-sm text-sm leading-relaxed text-sidebar-foreground/85">
+                    {t("login.lead")}
                   </p>
-                ) : null}
-                <Button type="submit" className="mt-1 w-full" disabled={submitting}>
-                  {submitting ? t("login.submitting") : t("login.submit")}
-                </Button>
-              </form>
-            </CardContent>
-            <CardFooter className="items-start gap-2 border-t border-border/70 px-6 py-4 text-xs leading-relaxed text-muted-foreground sm:px-8">
-              <ShieldCheck
-                className="mt-0.5 size-4 shrink-0 text-primary"
-                aria-hidden="true"
-              />
-              <p className="m-0">{t("login.hint")}</p>
-            </CardFooter>
+                </div>
+                <div className="flex items-start gap-2.5 border-t border-sidebar-border pt-4 text-xs leading-relaxed text-sidebar-muted-foreground">
+                  <ShieldCheck
+                    className="mt-0.5 size-4 shrink-0 text-sidebar-foreground/80"
+                    aria-hidden="true"
+                  />
+                  <p className="m-0">{t("login.hint")}</p>
+                </div>
+              </CardHeader>
+              <CardContent className="flex flex-col justify-center p-6 sm:p-8">
+                <form onSubmit={handleSubmit} className="grid gap-4">
+                  <div className="grid gap-2">
+                    <Label htmlFor="login-username">
+                      {t("login.username")}
+                    </Label>
+                    <Input
+                      id="login-username"
+                      name="username"
+                      autoComplete="username"
+                      autoCapitalize="none"
+                      spellCheck={false}
+                      value={username}
+                      onChange={(event) => setUsername(event.target.value)}
+                      aria-invalid={error ? true : undefined}
+                      aria-describedby={error ? "login-error" : undefined}
+                      required
+                    />
+                  </div>
+                  <div className="grid gap-2">
+                    <Label htmlFor="login-password">
+                      {t("login.password")}
+                    </Label>
+                    <Input
+                      id="login-password"
+                      name="password"
+                      type="password"
+                      autoComplete="current-password"
+                      value={password}
+                      onChange={(event) => setPassword(event.target.value)}
+                      aria-invalid={error ? true : undefined}
+                      aria-describedby={error ? "login-error" : undefined}
+                      required
+                    />
+                  </div>
+                  {error ? (
+                    <ErrorState id="login-error" message={error} />
+                  ) : null}
+                  <Button
+                    type="submit"
+                    className="mt-1 h-11 w-full"
+                    disabled={submitting}
+                    aria-busy={submitting}
+                  >
+                    {submitting ? t("login.submitting") : t("login.submit")}
+                  </Button>
+                </form>
+              </CardContent>
+            </div>
           </Card>
         </section>
       </div>

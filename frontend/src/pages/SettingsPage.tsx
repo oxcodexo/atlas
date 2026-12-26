@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Languages,
@@ -20,7 +20,12 @@ import { useAuth } from "../auth";
 import { translateApiError, translateCode } from "../errors";
 import { formatNumber } from "../format";
 import { SUPPORTED_LANGUAGES, type Language } from "../i18n";
-import { eyebrowClass, hintClass, mutedClass } from "../lib/styles";
+import {
+  eyebrowClass,
+  hintClass,
+  mutedClass,
+  sectionTitleClass,
+} from "../lib/styles";
 import { cn } from "../lib/utils";
 import { Button } from "../components/ui/button";
 import { Card } from "../components/ui/card";
@@ -124,8 +129,8 @@ function SettingMeta<T extends boolean | number>({
 
   return (
     <dl className="m-0 grid grid-cols-2 gap-x-4 gap-y-2 rounded-lg border border-border bg-muted/30 p-3 text-xs sm:grid-cols-4">
-      <div className="grid gap-0.5">
-        <dt className="text-muted-foreground">
+      <div className="grid min-w-0 gap-0.5">
+        <dt className="break-words text-muted-foreground">
           {t("settings.ingestion.effective")}
         </dt>
         <dd
@@ -135,8 +140,8 @@ function SettingMeta<T extends boolean | number>({
           {display(setting.effective)}
         </dd>
       </div>
-      <div className="grid gap-0.5">
-        <dt className="text-muted-foreground">
+      <div className="grid min-w-0 gap-0.5">
+        <dt className="break-words text-muted-foreground">
           {t("settings.ingestion.default")}
         </dt>
         <dd
@@ -146,8 +151,8 @@ function SettingMeta<T extends boolean | number>({
           {display(setting.default)}
         </dd>
       </div>
-      <div className="grid gap-0.5">
-        <dt className="text-muted-foreground">
+      <div className="grid min-w-0 gap-0.5">
+        <dt className="break-words text-muted-foreground">
           {t("settings.ingestion.resetValue")}
         </dt>
         <dd
@@ -157,8 +162,8 @@ function SettingMeta<T extends boolean | number>({
           {display(setting.reset_value)}
         </dd>
       </div>
-      <div className="grid gap-0.5">
-        <dt className="text-muted-foreground">
+      <div className="grid min-w-0 gap-0.5">
+        <dt className="break-words text-muted-foreground">
           {t("settings.ingestion.source")}
         </dt>
         <dd
@@ -187,6 +192,24 @@ export function SettingsPage() {
   const [ingestionError, setIngestionError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [notice, setNotice] = useState<"saved" | "reset" | null>(null);
+  const thresholdRef = useRef<HTMLInputElement>(null);
+  const formulaRef = useRef<HTMLButtonElement>(null);
+  const fallbackRef = useRef<HTMLButtonElement>(null);
+
+  const dirty =
+    snapshot !== null && draft !== null && isDirty(snapshot, draft);
+
+  useEffect(() => {
+    if (!dirty) {
+      return;
+    }
+    function handleBeforeUnload(event: BeforeUnloadEvent) {
+      event.preventDefault();
+      event.returnValue = "";
+    }
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return () => window.removeEventListener("beforeunload", handleBeforeUnload);
+  }, [dirty]);
 
   useEffect(() => {
     let cancelled = false;
@@ -233,6 +256,16 @@ export function SettingsPage() {
     }
   }
 
+  function focusField(name: string) {
+    if (name === "quality_threshold") {
+      thresholdRef.current?.focus();
+    } else if (name === "formula_enrichment") {
+      formulaRef.current?.focus();
+    } else if (name === "llamaparse_fallback_enabled") {
+      fallbackRef.current?.focus();
+    }
+  }
+
   function updateDraft(patch: Partial<IngestionDraft>) {
     setDraft((current) => (current === null ? current : { ...current, ...patch }));
     setNotice(null);
@@ -251,10 +284,11 @@ export function SettingsPage() {
       setFieldErrors({
         quality_threshold: {
           code: "settings.field.number",
-          message: "Expected a number between 0 and 1.",
+          message: t("settings.field.number", { minimum, maximum }),
           params: { minimum, maximum },
         },
       });
+      focusField("quality_threshold");
       return;
     }
 
@@ -271,7 +305,14 @@ export function SettingsPage() {
       if (caught instanceof ApiError && caught.code === "settings.invalid") {
         const fields = caught.details.fields;
         if (fields && typeof fields === "object") {
-          setFieldErrors(fields as FieldErrors);
+          const nextFields = fields as FieldErrors;
+          setFieldErrors(nextFields);
+          const firstInvalid = Object.keys(nextFields).find(
+            (name) => name in nextFields,
+          );
+          if (firstInvalid) {
+            focusField(firstInvalid);
+          }
         }
       }
       setIngestionError(
@@ -308,6 +349,8 @@ export function SettingsPage() {
     }
     return (
       <ErrorState
+        id={`ingestion-field-error-${name}`}
+        testId={`ingestion-field-error-${name}`}
         message={translateCode(
           fieldError.code,
           fieldError.params,
@@ -318,32 +361,28 @@ export function SettingsPage() {
     );
   }
 
-  const dirty =
-    snapshot !== null && draft !== null && isDirty(snapshot, draft);
   const bounds =
     snapshot === null ? { minimum: 0, maximum: 1 } : thresholdBounds(snapshot);
   const ingestion = snapshot?.ingestion;
 
   return (
-    <section className="grid gap-6">
+    <section className="grid min-w-0 grid-cols-1 gap-6">
       <header className="min-w-0 max-w-3xl space-y-2">
         <p className={eyebrowClass}>{t("settings.eyebrow")}</p>
-        <h1 className="m-0 text-3xl font-bold tracking-tight text-foreground sm:text-4xl">
+        <h1 className="m-0 break-words text-3xl font-extrabold tracking-[-0.03em] text-foreground sm:text-4xl">
           {t("settings.title")}
         </h1>
         <p className={mutedClass}>{t("settings.lead")}</p>
       </header>
 
-      <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,0.85fr)_minmax(0,1.4fr)]">
-        <Card className="grid content-start gap-4 p-5">
-          <div className="flex items-start gap-3">
-            <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-accent text-accent-foreground">
+      <div className="grid min-w-0 grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,0.85fr)_minmax(0,1.4fr)]">
+        <Card className="grid min-w-0 grid-cols-1 content-start gap-4 p-5">
+          <div className="flex min-w-0 items-start gap-3">
+            <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-accent text-accent-foreground ring-1 ring-inset ring-primary/15">
               <Languages className="size-4" aria-hidden="true" />
             </span>
             <div className="min-w-0 space-y-1">
-              <h2 className="m-0 text-base font-semibold tracking-tight text-foreground">
-                {t("settings.profile")}
-              </h2>
+              <h2 className={sectionTitleClass}>{t("settings.profile")}</h2>
               <p className={hintClass}>{t("settings.languageHint")}</p>
             </div>
           </div>
@@ -355,7 +394,7 @@ export function SettingsPage() {
             </dd>
           </dl>
 
-          <fieldset className="m-0 grid min-w-0 gap-2 border-0 p-0">
+          <fieldset className="m-0 grid min-w-0 grid-cols-1 gap-2 border-0 p-0">
             <legend className="mb-2 p-0 text-sm font-semibold text-foreground">
               {t("settings.language")}
             </legend>
@@ -366,7 +405,7 @@ export function SettingsPage() {
                   <label
                     key={language}
                     className={cn(
-                      "flex cursor-pointer items-center gap-2.5 rounded-lg border px-3 py-2.5 text-sm font-semibold transition-colors",
+                      "flex min-w-0 cursor-pointer items-center gap-2.5 rounded-lg border px-3 py-2.5 text-sm font-semibold transition-[color,background-color,border-color] has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring has-[:focus-visible]:ring-offset-2 has-[:focus-visible]:ring-offset-background",
                       checked
                         ? "border-primary bg-accent text-accent-foreground"
                         : "border-border bg-card text-foreground hover:border-primary/50 hover:bg-accent/50",
@@ -382,7 +421,9 @@ export function SettingsPage() {
                       disabled={saving}
                       className={radioClass}
                     />
-                    <span>{t(LANGUAGE_LABEL_KEYS[language])}</span>
+                    <span className="min-w-0 truncate">
+                      {t(LANGUAGE_LABEL_KEYS[language])}
+                    </span>
                   </label>
                 );
               })}
@@ -406,15 +447,15 @@ export function SettingsPage() {
         </Card>
 
         <Card
-          className="grid content-start gap-4 p-5"
+          className="grid min-w-0 grid-cols-1 content-start gap-4 p-5"
           data-testid="settings-ingestion"
         >
-          <div className="flex items-start gap-3">
-            <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-accent text-accent-foreground">
+          <div className="flex min-w-0 items-start gap-3">
+            <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-accent text-accent-foreground ring-1 ring-inset ring-primary/15">
               <SlidersHorizontal className="size-4" aria-hidden="true" />
             </span>
             <div className="min-w-0 space-y-1">
-              <h2 className="m-0 text-base font-semibold tracking-tight text-foreground">
+              <h2 className={sectionTitleClass}>
                 {t("settings.ingestion.title")}
               </h2>
               <p className={hintClass}>{t("settings.ingestion.lead")}</p>
@@ -436,29 +477,43 @@ export function SettingsPage() {
 
           {ingestion && draft ? (
             <form
-              className="grid gap-4"
+              className="grid min-w-0 grid-cols-1 gap-4"
+              noValidate
               onSubmit={(event) => void handleIngestionSave(event)}
             >
-              <div className="grid gap-3 rounded-lg border border-border p-4">
+              <div className="grid min-w-0 grid-cols-1 gap-3 rounded-lg border border-border bg-muted/20 p-4">
                 <div className="flex items-start justify-between gap-4">
-                  <div className="grid gap-1">
+                  <div className="grid min-w-0 gap-1">
                     <Label
                       htmlFor="ingestion-formula-enrichment"
                       className="text-sm font-semibold"
                     >
                       {t("settings.ingestion.formulaEnrichment")}
                     </Label>
-                    <p className={hintClass}>
+                    <p
+                      id="ingestion-formula-enrichment-hint"
+                      className={hintClass}
+                    >
                       {t("settings.ingestion.formulaEnrichmentHint")}
                     </p>
                   </div>
                   <Switch
+                    ref={formulaRef}
                     id="ingestion-formula-enrichment"
+                    name="formula_enrichment"
                     data-testid="ingestion-formula-enrichment"
                     checked={draft.formula_enrichment}
                     onCheckedChange={(checked) =>
                       updateDraft({ formula_enrichment: checked })
                     }
+                    aria-invalid={
+                      fieldErrors.formula_enrichment ? true : undefined
+                    }
+                    aria-describedby={`ingestion-formula-enrichment-hint${
+                      fieldErrors.formula_enrichment
+                        ? " ingestion-field-error-formula_enrichment"
+                        : ""
+                    }`}
                   />
                 </div>
                 {renderFieldError("formula_enrichment")}
@@ -468,26 +523,39 @@ export function SettingsPage() {
                 />
               </div>
 
-              <div className="grid gap-3 rounded-lg border border-border p-4">
+              <div className="grid min-w-0 grid-cols-1 gap-3 rounded-lg border border-border bg-muted/20 p-4">
                 <div className="flex items-start justify-between gap-4">
-                  <div className="grid gap-1">
+                  <div className="grid min-w-0 gap-1">
                     <Label
                       htmlFor="ingestion-llamaparse-fallback-enabled"
                       className="text-sm font-semibold"
                     >
                       {t("settings.ingestion.llamaparseFallback")}
                     </Label>
-                    <p className={hintClass}>
+                    <p
+                      id="ingestion-llamaparse-fallback-enabled-hint"
+                      className={hintClass}
+                    >
                       {t("settings.ingestion.llamaparseFallbackHint")}
                     </p>
                   </div>
                   <Switch
+                    ref={fallbackRef}
                     id="ingestion-llamaparse-fallback-enabled"
+                    name="llamaparse_fallback_enabled"
                     data-testid="ingestion-llamaparse-fallback-enabled"
                     checked={draft.llamaparse_fallback_enabled}
                     onCheckedChange={(checked) =>
                       updateDraft({ llamaparse_fallback_enabled: checked })
                     }
+                    aria-invalid={
+                      fieldErrors.llamaparse_fallback_enabled ? true : undefined
+                    }
+                    aria-describedby={`ingestion-llamaparse-fallback-enabled-hint${
+                      fieldErrors.llamaparse_fallback_enabled
+                        ? " ingestion-field-error-llamaparse_fallback_enabled"
+                        : ""
+                    }`}
                   />
                 </div>
                 {renderFieldError("llamaparse_fallback_enabled")}
@@ -497,21 +565,27 @@ export function SettingsPage() {
                 />
               </div>
 
-              <div className="grid gap-3 rounded-lg border border-border p-4">
-                <div className="grid gap-1">
+              <div className="grid min-w-0 grid-cols-1 gap-3 rounded-lg border border-border bg-muted/20 p-4">
+                <div className="grid min-w-0 gap-1">
                   <Label
                     htmlFor="ingestion-quality-threshold"
                     className="text-sm font-semibold"
                   >
                     {t("settings.ingestion.qualityThreshold")}
                   </Label>
-                  <p className={hintClass}>
+                  <p
+                    id="ingestion-quality-threshold-hint"
+                    className={hintClass}
+                  >
                     {t("settings.ingestion.qualityThresholdHint")}
                   </p>
                 </div>
                 <Input
+                  ref={thresholdRef}
                   id="ingestion-quality-threshold"
+                  name="quality_threshold"
                   type="number"
+                  inputMode="decimal"
                   min={bounds.minimum}
                   max={bounds.maximum}
                   step={0.01}
@@ -520,6 +594,11 @@ export function SettingsPage() {
                   aria-invalid={
                     fieldErrors.quality_threshold ? true : undefined
                   }
+                  aria-describedby={`ingestion-quality-threshold-hint${
+                    fieldErrors.quality_threshold
+                      ? " ingestion-field-error-quality_threshold"
+                      : ""
+                  }`}
                   onChange={(event) =>
                     updateDraft({ quality_threshold: event.target.value })
                   }
@@ -559,6 +638,7 @@ export function SettingsPage() {
                 <Button
                   type="submit"
                   data-testid="ingestion-save"
+                  className="h-auto min-h-10 max-w-full whitespace-normal py-2 text-left"
                   disabled={!dirty || savingIngestion || resettingIngestion}
                   aria-busy={savingIngestion}
                 >
@@ -571,6 +651,7 @@ export function SettingsPage() {
                   type="button"
                   variant="outline"
                   data-testid="ingestion-reset"
+                  className="h-auto min-h-10 max-w-full whitespace-normal py-2 text-left"
                   onClick={() => void handleIngestionReset()}
                   // Invalid stored overrides are ignored by the resolver and are
                   // not visible as a database source, so Reset stays available to
