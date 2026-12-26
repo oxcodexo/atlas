@@ -35,29 +35,60 @@ const DialogContent = React.forwardRef<
   DialogContentProps
 >(
   (
-    { className, children, closeLabel, hideCloseButton = false, ...props },
+    {
+      className,
+      children,
+      closeLabel,
+      hideCloseButton = false,
+      onOpenAutoFocus,
+      onCloseAutoFocus,
+      ...props
+    },
     ref,
-  ) => (
-    <DialogPortal>
-      <DialogOverlay />
-      <DialogPrimitive.Content
-        ref={ref}
-        className={cn(
-          "fixed left-1/2 top-1/2 z-50 grid w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl border border-border bg-popover p-6 text-popover-foreground shadow-[var(--shadow-overlay)] focus:outline-none",
-          className,
-        )}
-        {...props}
-      >
-        {children}
-        {hideCloseButton ? null : (
-          <DialogPrimitive.Close className="absolute right-4 top-4 rounded-md p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2">
-            <X className="size-4" aria-hidden="true" />
-            <span className="sr-only">{closeLabel}</span>
-          </DialogPrimitive.Close>
-        )}
-      </DialogPrimitive.Content>
-    </DialogPortal>
-  ),
+  ) => {
+    const previouslyFocusedElement = React.useRef<HTMLElement | null>(null);
+
+    return (
+      <DialogPortal>
+        <DialogOverlay />
+        <DialogPrimitive.Content
+          ref={ref}
+          className={cn(
+            "fixed left-1/2 top-1/2 z-50 grid w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl border border-border bg-popover p-6 text-popover-foreground shadow-[var(--shadow-overlay)] focus:outline-none",
+            className,
+          )}
+          onOpenAutoFocus={(event) => {
+            const active = document.activeElement;
+            previouslyFocusedElement.current =
+              active instanceof HTMLElement && active !== document.body
+                ? active
+                : null;
+            onOpenAutoFocus?.(event);
+          }}
+          onCloseAutoFocus={(event) => {
+            onCloseAutoFocus?.(event);
+            if (event.defaultPrevented) {
+              return;
+            }
+            event.preventDefault();
+            const previous = previouslyFocusedElement.current;
+            if (previous?.isConnected) {
+              previous.focus();
+            }
+          }}
+          {...props}
+        >
+          {children}
+          {hideCloseButton ? null : (
+            <DialogPrimitive.Close className="absolute right-4 top-4 rounded-md p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2">
+              <X className="size-4" aria-hidden="true" />
+              <span className="sr-only">{closeLabel}</span>
+            </DialogPrimitive.Close>
+          )}
+        </DialogPrimitive.Content>
+      </DialogPortal>
+    );
+  },
 );
 DialogContent.displayName = DialogPrimitive.Content.displayName;
 

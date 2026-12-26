@@ -4,10 +4,15 @@ How to start, inspect, test, and troubleshoot the Phase 0 local stack. Product
 behavior is specified in `.scratch/atlas/spec.md`; architecture decisions are in
 `docs/adr/`.
 
-**Rollout status:** The chat-first study loop is landing ticket by ticket. The
-gateway tool policy is live; the study-app and chat workflows described below
-are the accepted target state tracked in
-[`.scratch/chat-first-study-loop/`](../.scratch/chat-first-study-loop/spec.md).
+**Rollout status:** The chat-first study loop and the library management
+redesign are implemented: the study app uses the Tailwind CSS v4 + Radix design
+system with a sidebar shell, light/dark/system themes, the complete source
+Trash/Restore/permanent-delete and metadata-edit lifecycle, wiki page deletion
+and course-move redirects, and the redesigned Sources, Wiki, System, Approvals,
+and Settings pages. The accepted target state is tracked in
+[`.scratch/chat-first-study-loop/spec.md`](../.scratch/chat-first-study-loop/spec.md)
+and
+[`.scratch/library-management-redesign/spec.md`](../.scratch/library-management-redesign/spec.md).
 
 ## Prerequisites
 
@@ -55,7 +60,11 @@ Operators who prefer French can switch under **Settings → Language**; the choi
 is stored on the account and survives reload and new sessions. Source text,
 Markdown, citations, filenames, and user-entered titles are never translated.
 **Settings → Ingestion** edits the three runtime ingestion options described
-below.
+below. The study app shell uses a left sidebar for Sources, Wiki, System, and
+Settings that collapses into a mobile drawer on narrow screens, with a compact
+top bar for page context, **Open ATLAS**, the theme menu, and the account menu.
+The light/dark/system theme follows the operating system by default and
+persists the chosen mode per browser, applying it before first paint.
 
 To change the password after first login:
 
@@ -348,6 +357,19 @@ them to `ATLAS_SOURCE_DIR` (the shared `sources` volume in Compose) and the
 worker reads the same path. The database stores the relative path, hash, size,
 media type, version, and per-page extraction state.
 
+The study app's **Sources** page groups active latest versions into collapsible
+tutor sections in the fixed order ADA, EULER, TURING, CODD, SHANNON, BERNERS,
+with counts and remembered collapse state; empty tutors stay hidden unless
+selected. The toolbar filters by title/filename metadata search and by tutor,
+document type, format, status, and sensitivity, storing the view in the URL. The
+**Add sources** dialog handles single or multi-file import with drag-and-drop,
+the pre-upload table, defaults and per-file overrides, independent per-file
+progress/retries, and duplicate **Skip** / **Add as new version** choices;
+completed batches are hidden and no completion link is rendered. The **Trash**
+tab lists one entry per trashed document with metadata, version information,
+**Restore**, and **Delete permanently**; there is no Empty Trash or bulk source
+action.
+
 - Single-file uploads cannot reuse existing bytes; the API returns
   `source.duplicate` with the existing source ID. Batch imports record
   content-hash duplicates as per-file `duplicate` rows instead; each file is
@@ -480,6 +502,13 @@ The Markdown wiki lives under `ATLAS_WIKI_DIR` (the `wiki` volume in Compose,
 mounted at `/data/wiki`). Markdown files are the source of truth; PostgreSQL
 holds a rebuildable browse and search index. The study service is the only
 writer and requires the `git` binary, which the runtime image installs.
+
+The study app's **Wiki** home leads with merged search and keeps URL-backed
+query/filter state, grouped Wiki page and Source passage results, browse filters,
+and an expandable lint summary. **New note** and **Draft concept** open dialogs
+instead of permanent forms. Wiki page views keep edit, propose, approve,
+deprecate, revert, evidence, and history, and offer Delete only for eligible page
+types after an impact dialog.
 
 ```text
 wiki/
@@ -1151,11 +1180,15 @@ cd frontend && npx playwright install chromium && npx playwright test
 The Playwright smoke test starts `scripts/e2e_server.py`, which launches a
 disposable PostgreSQL container, applies the real migrations, starts the real
 worker, and serves the built SPA on `127.0.0.1:8010`. Gateway and router point at
-a closed port on purpose; the smoke test asserts API, database, and worker
-health, login, session persistence, `/system`, ingestion-settings save/reload/
-reset, source citation fidelity across a language switch, source metadata
-editing with the sensitivity confirmation guard and course-move wiki redirects,
-and logout. It uses
+a closed port on purpose; the suite asserts API, database, and worker health,
+login, session persistence, the sidebar shell and mobile drawer, theme
+selection/persistence and Open ATLAS origins, `/system`, ingestion-settings
+save/reload/reset, Sources tutor organization and URL-backed filters, Add
+sources dialog and batch flows, source citation fidelity across a language
+switch, Trash/Restore and permanent deletion, source metadata editing with the
+sensitivity confirmation guard and course-move wiki redirects, wiki
+search-first home and create dialogs, wiki deletion with impact and
+deleted-link state, approvals and review flows, and logout. It uses
 the password `atlas-e2e-password` unless `ATLAS_E2E_PASSWORD` is set.
 
 ## Pinning and updates

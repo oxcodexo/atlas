@@ -1,6 +1,6 @@
 # ADR-0017: Tailwind v4 design system, sidebar shell, and theme strategy
 
-- Status: Accepted
+- Status: Accepted; amended 2026-12-26 (legacy hand-written stylesheet removed after all study-app pages migrated)
 - Date: 2026-12-19
 - Relation: Builds on ADR-0008 (two-surface UI) and ADR-0015 (chat-first study loop); keeps the four study-app destinations, Wiki landing, separate logins, and Open ATLAS origin logic unchanged
 
@@ -30,9 +30,9 @@ must remain local-first: no CSS or component runtime is fetched from a CDN.
   states so later page tickets compose the same vocabulary.
 - Keep the existing React, Vite, React Router, and react-i18next stack. Do not
   add a backend framework or change the API stack.
-- Retain the legacy page stylesheet temporarily behind `@layer components` so
-  pages not yet redesigned keep working while Tailwind utilities take
-  precedence. The legacy stylesheet is removed once every page has migrated.
+- The legacy hand-written page stylesheet was removed once every page
+  migrated. Pages and shared states (including the loading screen and source
+  viewer controls) compose Tailwind utilities and the local primitives only.
 
 ### Design tokens
 
@@ -42,8 +42,8 @@ must remain local-first: no CSS or component runtime is fetched from a CDN.
   surfaces. The palette evolves the ATLAS green accent into refined neutral
   surfaces with crisp borders, comfortable compact density, and subtle
   elevation in both themes.
-- Semantic tokens drive all new components, and the legacy variables map onto
-  them so older pages remain readable in dark mode until their redesign lands.
+- Semantic tokens drive every component and page; no legacy page classes or
+  variables remain.
 
 ### Shell and navigation
 
@@ -83,9 +83,11 @@ must remain local-first: no CSS or component runtime is fetched from a CDN.
   updating the other.
 - Radix primitives and lucide icons increase the frontend bundle, which is
   acceptable for a local-only SPA but worth revisiting if startup becomes slow.
-- The legacy stylesheet and its `@layer components` wrapper are transitional;
-  the final redesign ticket removes them and re-verifies the full UI in both
-  themes.
+- The legacy stylesheet and its `@layer components` wrapper were removed in
+  the final redesign ticket. The single application stylesheet now contains
+  only Tailwind, theme tokens, base focus/theme rules, and the pre-paint theme
+  contract; new UI extends tokens and shared primitives rather than adding
+  page-specific CSS.
 
 ## Alternatives considered
 

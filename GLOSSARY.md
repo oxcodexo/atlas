@@ -93,9 +93,10 @@ generated page is excluded), and retry succeeds after those citations are
 removed. Historical quiz attempts and review citations remain stored and resolve
 unavailable. Purge is audited and available per item only.
 
-**Source metadata edit** — The **Edit metadata** dialog on active source cards
-and the source viewer, backed by `PATCH /api/sources/{id}`. It changes `title`,
-`course`, `kind`, and `sensitivity` across every version of the document without
+**Source metadata** — The editable classification shown and changed in the
+**Edit metadata** dialog on active source cards and the source viewer, backed by
+`PATCH /api/sources/{id}`. It changes `title`, `course`, `kind`, and
+`sensitivity` across every version of the document without
 touching stored bytes, SHA-256 hash, media format, or version number. Trashed
 sources are read-only and reject edits. Invalid title, course, kind, and
 sensitivity values use explicit `source.invalid_*` diagnostic codes, while
@@ -118,8 +119,9 @@ background backfill without losing the committed edit.
 **Source batch** — One durable multi-file import request grouping per-file
 **batch items** under a default course and sensitivity. It survives reloads and
 derives completion from the items' linked sources and ingest jobs, including
-scheduled retries. A completed batch can offer a `?draft=` deep link into the
-ATLAS Study session without sending a chat message.
+scheduled retries. The batch API can return a `?draft=` deep link into the
+ATLAS Study session without sending a chat message; the Add sources dialog
+hides completed batches and does not render a completion link.
 
 **Batch item** — One file row in a source batch: filename, editable title, kind,
 course, and sensitivity, content hash, validation or ingestion error, duplicate

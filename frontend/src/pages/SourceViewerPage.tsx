@@ -540,12 +540,13 @@ export function SourceViewerPage() {
                       variant={active ? "secondary" : "ghost"}
                       size="sm"
                       className={cn(
-                        "page-link h-auto w-full justify-between gap-2 border text-left",
+                        "h-auto w-full justify-between gap-2 border text-left",
                         active
-                          ? "active border-primary bg-accent text-accent-foreground hover:bg-accent"
+                          ? "border-primary bg-accent text-accent-foreground hover:bg-accent"
                           : "border-transparent",
                       )}
                       data-testid={`viewer-page-${page.page_number}`}
+                      aria-current={active ? "page" : undefined}
                       onClick={() => selectPage(page.page_number)}
                     >
                       <span>
@@ -679,7 +680,10 @@ export function SourceViewerPage() {
                 <h2 className="m-0 text-sm font-semibold text-foreground">
                   {t("viewer.extractedText")}
                 </h2>
-                <pre className="extracted m-0 max-h-[36rem] overflow-auto whitespace-pre-wrap break-words rounded-lg border border-border bg-muted/40 p-4 font-mono text-xs leading-relaxed text-foreground">
+                <pre
+                  className="m-0 max-h-[36rem] overflow-auto whitespace-pre-wrap break-words rounded-lg border border-border bg-muted/40 p-4 font-mono text-xs leading-relaxed text-foreground"
+                  data-testid="viewer-extracted-text"
+                >
                   {selectedPage.markdown ||
                     selectedPage.text ||
                     t("viewer.emptyPage")}
@@ -690,7 +694,10 @@ export function SourceViewerPage() {
                 <h2 className="m-0 text-sm font-semibold text-foreground">
                   {t("viewer.blocks")}
                 </h2>
-                <ul className="block-list m-0 grid list-none gap-1.5 p-0">
+                <ul
+                  className="m-0 grid list-none gap-1.5 p-0"
+                  data-testid="viewer-block-list"
+                >
                   {selectedPage.blocks.length === 0 ? (
                     <li className="text-sm text-muted-foreground">
                       {t("viewer.noBlocks")}
@@ -702,7 +709,7 @@ export function SourceViewerPage() {
                         type="button"
                         variant="outline"
                         size="sm"
-                        className="block-link h-auto w-full items-start justify-start gap-2 whitespace-normal border-border bg-card p-2 text-left text-xs font-normal text-foreground hover:bg-accent"
+                        className="h-auto w-full items-start justify-start gap-2 whitespace-normal border-border bg-card p-2 text-left text-xs font-normal text-foreground hover:bg-accent"
                         onClick={() => selectBlock(block)}
                         disabled={block.bbox === null}
                       >

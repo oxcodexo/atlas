@@ -1,5 +1,5 @@
-import type { ReactNode } from "react";
-import { useCallback, useEffect, useState } from "react";
+import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useSearchParams } from "react-router-dom";
 import {
@@ -133,6 +133,8 @@ export function SourcesPage() {
   const [purgeTarget, setPurgeTarget] = useState<Source | null>(null);
   const [collapsedTutors, setCollapsedTutors] =
     useState<SourceCourse[]>(readCollapsedTutors);
+  const activeTabRef = useRef<HTMLButtonElement>(null);
+  const trashTabRef = useRef<HTMLButtonElement>(null);
 
   const q = searchParams.get("q") ?? "";
   const tutorFilter = readEnumFilter(
@@ -191,6 +193,26 @@ export function SourcesPage() {
         next.delete("tab");
       }
     });
+  }
+
+  function handleTabKeyDown(
+    event: ReactKeyboardEvent<HTMLButtonElement>,
+    currentView: "active" | "trash",
+  ) {
+    let nextView: "active" | "trash" | null = null;
+    if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+      nextView = currentView === "active" ? "trash" : "active";
+    } else if (event.key === "Home") {
+      nextView = "active";
+    } else if (event.key === "End") {
+      nextView = "trash";
+    }
+    if (!nextView) {
+      return;
+    }
+    event.preventDefault();
+    setTab(nextView);
+    (nextView === "active" ? activeTabRef : trashTabRef).current?.focus();
   }
 
   function setFilter(key: (typeof SOURCE_FILTER_KEYS)[number], value: string) {
@@ -380,24 +402,30 @@ export function SourcesPage() {
         className="flex gap-1 rounded-lg border border-border bg-muted/40 p-1"
       >
         <Button
+          ref={activeTabRef}
           type="button"
           role="tab"
           size="sm"
           variant={view === "active" ? "secondary" : "ghost"}
           aria-selected={view === "active"}
+          tabIndex={view === "active" ? 0 : -1}
           data-testid="sources-tab-active"
           onClick={() => setTab("active")}
+          onKeyDown={(event) => handleTabKeyDown(event, "active")}
         >
           {t("sources.tabActive")}
         </Button>
         <Button
+          ref={trashTabRef}
           type="button"
           role="tab"
           size="sm"
           variant={view === "trash" ? "secondary" : "ghost"}
           aria-selected={view === "trash"}
+          tabIndex={view === "trash" ? 0 : -1}
           data-testid="sources-tab-trash"
           onClick={() => setTab("trash")}
+          onKeyDown={(event) => handleTabKeyDown(event, "trash")}
         >
           <Trash2 aria-hidden="true" />
           {t("sources.tabTrash")}

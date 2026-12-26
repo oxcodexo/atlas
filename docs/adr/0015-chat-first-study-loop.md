@@ -99,9 +99,10 @@ chat in React, or depend on custom Control UI plugin UI in v1.
   actor and before/after values. Wiki synchronization failures fail closed with
   a `503` error and roll back the edit; embedding refresh failures are logged and
   queued for background backfill without losing the committed edit.
-- After a batch completes, show **"Ask ATLAS about these sources"** with a
-  `?draft=` deep link to the ATLAS session. Do not push an unsolicited chat
-  message.
+- After a batch completes, the batch API can return **"Ask ATLAS about these
+  sources"** state with a `?draft=` deep link to the ATLAS session without
+  pushing an unsolicited chat message. The redesigned Add sources dialog hides
+  completed batches and does not render a completion link.
 
 ### Quizzes
 

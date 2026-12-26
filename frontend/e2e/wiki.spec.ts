@@ -378,6 +378,11 @@ test("deletes a wiki page, renders deleted links, and records the audit", async 
   await page.getByTestId("wiki-delete").click();
   const dialog = page.getByTestId("wiki-delete-dialog");
   await expect(dialog).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByTestId("wiki-delete")).toBeFocused();
+  await page.getByTestId("wiki-delete").click();
+  await expect(dialog).toBeVisible();
   await expect(dialog).toContainText("Git history is the only way");
   await expect(
     dialog.getByTestId(`wiki-delete-incoming-${linkerId}`),

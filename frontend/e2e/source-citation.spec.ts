@@ -104,9 +104,10 @@ test("a citation link opens its page and source content survives a language swit
   await expect(highlight).toHaveAttribute("style", /top: 20%/);
   await expect(highlight).toHaveAttribute("style", /width: 50%/);
   await expect(highlight).toHaveAttribute("style", /height: 10%/);
-  await expect(
-    page.getByRole("button", { name: /Page 2/ }),
-  ).toHaveClass(/active/);
+  await expect(page.getByTestId("viewer-page-2")).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
 
   await page.goto(`/sources/${sourceId}?page=2&quote=contrainte`);
   await expect(page.getByTestId("bbox-highlight")).toBeVisible();
@@ -123,9 +124,10 @@ test("a citation link opens its page and source content survives a language swit
   const fidelityUrl = `/sources/${sourceId}?page=2&quote=${encodeURIComponent(quote)}`;
   await page.goto(fidelityUrl);
   await expect(page.getByTestId("source-quote-text")).toHaveText(quote);
-  const markdown = await page.locator("pre.extracted").textContent();
+  const markdown = await page.getByTestId("viewer-extracted-text").textContent();
   const sourceText = await page
-    .locator(".block-list button > span:last-child")
+    .getByTestId("viewer-block-list")
+    .locator("button > span:last-child")
     .textContent();
 
   await page.getByRole("link", { name: "Settings" }).click();
@@ -138,9 +140,11 @@ test("a citation link opens its page and source content survives a language swit
   await expect(page.getByRole("heading", { name: source.title })).toBeVisible();
   await expect(page.getByText(source.filename, { exact: false })).toBeVisible();
   await expect(page.getByTestId("source-quote-text")).toHaveText(quote);
-  await expect(page.locator("pre.extracted")).toHaveText(markdown ?? "");
+  await expect(page.getByTestId("viewer-extracted-text")).toHaveText(
+    markdown ?? "",
+  );
   await expect(
-    page.locator(".block-list button > span:last-child"),
+    page.getByTestId("viewer-block-list").locator("button > span:last-child"),
   ).toHaveText(sourceText ?? "");
   await expect(
     page.getByRole("heading", { name: "Texte extrait" }),

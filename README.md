@@ -13,11 +13,15 @@ durable worker, OpenClaw Gateway, 9Router, a React study app behind a local
 login, health and the model doctor on System, and Docling-backed ingestion and
 source viewing.
 
-**Rollout status:** The chat-first study loop is landing ticket by ticket. The
-ATLAS-only UI tool policy is live; the study-app navigation, batch import,
-merged search, chat quizzes, progress widget, and chat approvals described here
-are the accepted target state tracked in
-[`.scratch/chat-first-study-loop/`](.scratch/chat-first-study-loop/spec.md).
+**Rollout status:** The chat-first study loop and the library management
+redesign described here are implemented. The ATLAS-only UI tool policy is live,
+and the study app now runs on the Tailwind CSS v4 + Radix design system with a
+sidebar shell, light/dark/system themes, tutor-organized Sources, the unified
+Add sources dialog, source Trash/Restore/permanent deletion and metadata
+editing, wiki page deletion and course-move redirects, and redesigned Wiki,
+System, Approvals, and Settings pages. The accepted target state is tracked in
+[`.scratch/chat-first-study-loop/`](.scratch/chat-first-study-loop/spec.md) and
+[`.scratch/library-management-redesign/`](.scratch/library-management-redesign/spec.md).
 
 The full product specification lives in
 [`.scratch/atlas/spec.md`](.scratch/atlas/spec.md). Architecture decisions are
@@ -81,7 +85,11 @@ database, API, worker, gateway, and router health, run the model doctor, and
 reach **Approvals**; **Sources** and **Wiki** manage the library. The interface
 defaults to English; choose French under **Settings → Language**. The preference
 is stored with the account, applies without a reload, and never translates
-source text, citations, or document titles.
+source text, citations, or document titles. The study app uses a left sidebar
+for the four destinations—a mobile drawer on narrow screens—with a compact top
+bar for page context, **Open ATLAS**, the theme menu, and the account menu. The
+theme follows the operating system by default; the **Light / Dark / System**
+choice is stored per browser and applied before first paint.
 
 The first start builds the React bundle and runs `alembic upgrade head` in the
 one-shot `migrate` service before `study` and `worker` start. Re-running
@@ -329,17 +337,25 @@ From the study app: **System → Run doctor**.
 
 ### Sources and ingestion
 
-Open **Sources** to upload a PDF, DOCX, PPTX, Markdown, or image with a
-course, document type, sensitivity, and title. The **document type** is the
+Open **Sources** to see active documents grouped into the six tutor sections in
+fixed order (ADA, EULER, TURING, CODD, SHANNON, BERNERS), each with a count and
+remembered collapse state; empty tutors stay hidden unless selected. The toolbar
+filters by title/filename metadata search plus tutor, document type, format,
+status, and sensitivity, and stores the view in the URL. **Add sources** opens
+one dialog for one or many PDF, DOCX, PPTX, Markdown, or image files with
+drag-and-drop, a pre-upload table with auto-detected titles/kinds and
+course/document-type/sensitivity defaults plus per-file overrides, independent
+per-file progress and retries, and per-file duplicate **Skip** or **Add as new
+version** choices. There is no separate single-file upload form; the backend
+single-file endpoint remains compatible. The **document type** is the
 pedagogical kind: `slides`, `td` (tutorial/exercises), `exam`, `external`, or
 `notes`. It is separate from the **format** (`pdf`, `docx`, `pptx`, `md`,
 `image`, or `other`), which is derived from the recorded media type for display
 and filtering. Format is never an upload field and is not stored in the
-database. The Sources page shows
-both as separate badges and lets you filter by either; those filters combine
-with the **Active** and **Trash** tabs. Trash lists trashed documents as one
-entry per document with its metadata, version information, **Restore**, and
-**Delete permanently**.
+database; the page shows both as separate badges and filters by either. The
+**Active** and **Trash** tabs separate active material from trashed documents;
+Trash lists one entry per document with its metadata, version information,
+**Restore**, and **Delete permanently**.
 
 The file is hashed with SHA-256 and stored immutably in the shared `sources`
 volume. Single-file uploads reject the same bytes as a duplicate; batch imports
@@ -393,9 +409,14 @@ retrying succeeds after those citations are removed. Historical quiz attempts
 and review citations stay stored and render unavailable citations without
 errors. Permanent deletion is audited and visible in System.
 
-Wiki pages of type **note**, **concept**, **synthesis**, and **report** can be
-deleted from the Wiki page view. Before deletion, a confirmation dialog lists
-incoming links and pending review items; confirming removes the Markdown file
+The **Wiki** home leads with one prominent search box whose query and filters
+live in the URL, with results grouped into **Wiki pages** and **Source
+passages**; browse results filter by tutor, page type, and status, and lint is
+summarized in an expandable panel. **New note** and **Draft concept** open
+dialogs instead of occupying permanent index space. Wiki pages of type **note**,
+**concept**, **synthesis**, and **report** can be deleted from the page view.
+Before deletion, a confirmation dialog lists incoming links and pending review
+items; confirming removes the Markdown file
 and its index rows (links, evidence, embeddings, and concepts), withdraws
 pending review items, and commits the deletion to Git with actor metadata. Other
 pages keep their links, but incoming links to the deleted page render as
@@ -600,14 +621,17 @@ make e2e           # build SPA + Playwright browser suite
 `pgvector/pgvector:pg17` through testcontainers and applies the same Alembic
 migrations used in production. The Playwright browser suite starts its own
 disposable PostgreSQL container and the real FastAPI app, then verifies login
-and language persistence, the protected shell and `/system` health cards,
-ingestion-settings save/reload/reset, sensitivity badges, wiki
-create/edit/approve/search, review approve and request-changes flows, taking a
-quiz with deterministic feedback and attempt history, editing starter code and
-reading sanitized sandbox feedback, source citation fidelity across a language
-switch, separate source kind/format badges and filtering, source metadata editing
-with the sensitivity confirmation guard and course-move wiki redirects, hybrid
-search filters and citation deep links, and logout.
+and language persistence, the protected shell (sidebar navigation, mobile
+drawer, theme persistence, Open ATLAS origins), `/system` health cards,
+ingestion-settings save/reload/reset, Sources tutor grouping and URL-backed
+filters, the unified Add sources dialog and batch flows, source citation
+fidelity across a language switch, source Trash/Restore, permanent deletion
+with its citation guard, source metadata editing with the sensitivity
+confirmation guard and course-move wiki redirects, sensitivity badges, wiki
+search-first home and create dialogs, wiki create/edit/approve/search, wiki
+deletion with impact and deleted-link state, review approve and
+request-changes flows, saved quiz/attempt history and starter-code feedback,
+hybrid search filters and citation deep links, and logout.
 
 ## API and security
 

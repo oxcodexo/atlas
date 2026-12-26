@@ -316,6 +316,23 @@ test("Sources group by tutor, persist collapse state, filter from the URL, and r
   await expect(page).not.toHaveURL(/tab=trash/);
   await expect(page.getByTestId("source-org-ada-slides")).toBeVisible();
   await expect(page.getByTestId("source-org-trashed")).toHaveCount(0);
+  await page.getByTestId("sources-tab-active").focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(page).toHaveURL(/tab=trash/);
+  await expect(page.getByTestId("sources-tab-trash")).toBeFocused();
+  await expect(page.getByTestId("sources-tab-trash")).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await expect(page.getByTestId("source-org-trashed")).toBeVisible();
+  await page.keyboard.press("ArrowLeft");
+  await expect(page).not.toHaveURL(/tab=trash/);
+  await expect(page.getByTestId("sources-tab-active")).toBeFocused();
+  await expect(page.getByTestId("sources-tab-active")).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await expect(page.getByTestId("source-org-ada-slides")).toBeVisible();
 });
 
 test("a source moves to Trash from its card or viewer, appears in Trash, and restores", async ({
@@ -429,7 +446,7 @@ test("a source moves to Trash from its card or viewer, appears in Trash, and res
   await expect(page.getByTestId("viewer-version-file")).toHaveCount(0);
   await expect(page.getByTestId("viewer-create-version")).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Page 1" })).toBeVisible();
-  await expect(page.locator("pre.extracted")).toContainText(
+  await expect(page.getByTestId("viewer-extracted-text")).toContainText(
     "Contenu lisible.",
   );
 
@@ -676,6 +693,7 @@ test("Add sources dialog stages drag-and-dropped mixed files and fills mobile sc
 
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
+  await expect(page.getByTestId("add-sources-button")).toBeFocused();
 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByTestId("add-sources-button").click();
@@ -686,4 +704,5 @@ test("Add sources dialog stages drag-and-dropped mixed files and fills mobile sc
   expect(box?.height).toBeGreaterThanOrEqual(820);
   await page.getByRole("button", { name: "Close" }).click();
   await expect(dialog).toBeHidden();
+  await expect(page.getByTestId("add-sources-button")).toBeFocused();
 });

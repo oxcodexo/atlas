@@ -26,19 +26,47 @@ AlertDialogOverlay.displayName = AlertDialogPrimitive.Overlay.displayName;
 const AlertDialogContent = React.forwardRef<
   React.ComponentRef<typeof AlertDialogPrimitive.Content>,
   React.ComponentPropsWithoutRef<typeof AlertDialogPrimitive.Content>
->(({ className, ...props }, ref) => (
-  <AlertDialogPortal>
-    <AlertDialogOverlay />
-    <AlertDialogPrimitive.Content
-      ref={ref}
-      className={cn(
-        "fixed left-1/2 top-1/2 z-50 grid w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl border border-border bg-popover p-6 text-popover-foreground shadow-[var(--shadow-overlay)] focus:outline-none",
-        className,
-      )}
-      {...props}
-    />
-  </AlertDialogPortal>
-));
+>(
+  (
+    { className, onOpenAutoFocus, onCloseAutoFocus, ...props },
+    ref,
+  ) => {
+    const previouslyFocusedElement = React.useRef<HTMLElement | null>(null);
+
+    return (
+      <AlertDialogPortal>
+        <AlertDialogOverlay />
+        <AlertDialogPrimitive.Content
+          ref={ref}
+          className={cn(
+            "fixed left-1/2 top-1/2 z-50 grid w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl border border-border bg-popover p-6 text-popover-foreground shadow-[var(--shadow-overlay)] focus:outline-none",
+            className,
+          )}
+          onOpenAutoFocus={(event) => {
+            const active = document.activeElement;
+            previouslyFocusedElement.current =
+              active instanceof HTMLElement && active !== document.body
+                ? active
+                : null;
+            onOpenAutoFocus?.(event);
+          }}
+          onCloseAutoFocus={(event) => {
+            onCloseAutoFocus?.(event);
+            if (event.defaultPrevented) {
+              return;
+            }
+            event.preventDefault();
+            const previous = previouslyFocusedElement.current;
+            if (previous?.isConnected) {
+              previous.focus();
+            }
+          }}
+          {...props}
+        />
+      </AlertDialogPortal>
+    );
+  },
+);
 AlertDialogContent.displayName = AlertDialogPrimitive.Content.displayName;
 
 function AlertDialogHeader({
