@@ -44,8 +44,17 @@ import { Button } from "../components/ui/button";
 import { Card } from "../components/ui/card";
 import { Label } from "../components/ui/label";
 import { NativeSelect } from "../components/ui/native-select";
+import { Notice } from "../components/ui/notice";
 import { EmptyState, ErrorState, LoadingState } from "../components/ui/state";
 import { Textarea } from "../components/ui/input";
+import {
+  eyebrowClass,
+  metaLabelClass,
+  metaValueClass,
+  mutedClass,
+  sectionTitleClass,
+  textLinkClass,
+} from "../lib/styles";
 import { cn } from "../lib/utils";
 
 type Filter<T extends string> = T | "all";
@@ -99,19 +108,8 @@ const DECISION_FAILED: Record<ReviewDecision, string> = {
   changes_requested: "review.requestChangesFailed",
 };
 
-const eyebrowClass =
-  "m-0 text-xs font-bold uppercase tracking-[0.18em] text-primary";
-const mutedClass = "m-0 text-sm leading-relaxed text-muted-foreground";
-const sectionTitleClass =
-  "m-0 text-sm font-semibold tracking-tight text-foreground";
-const metaLabelClass =
-  "text-[10px] font-semibold uppercase tracking-wide text-muted-foreground";
-const metaValueClass =
-  "m-0 break-words text-xs font-medium text-foreground";
 const filterLabelClass =
   "grid gap-1.5 text-xs font-semibold text-muted-foreground";
-const linkClass =
-  "text-xs font-semibold text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2";
 
 function tierLabel(t: TFunction, tier: ReviewTier): string {
   return t(`review.tier.${tier}`);
@@ -126,9 +124,7 @@ function kindLabel(t: TFunction, kind: ReviewKind): string {
 }
 
 function auditLabel(t: TFunction, action: string): string {
-  const key = `review.action.${action}`;
-  const translated = t(key);
-  return translated === key ? action : translated;
+  return translateCode(`review.action.${action}`, undefined, action, t);
 }
 
 function StatusBadge({ status }: { status: ReviewStatus }) {
@@ -387,17 +383,9 @@ export function ApprovalsPage() {
       </Card>
 
       {notice ? (
-        <p
-          role="status"
-          className="m-0 flex items-start gap-2 rounded-lg border border-primary/40 bg-accent px-3 py-2 text-sm font-medium text-accent-foreground"
-          data-testid="review-notice"
-        >
-          <CheckCircle2
-            className="mt-0.5 size-4 shrink-0"
-            aria-hidden="true"
-          />
-          <span>{notice}</span>
-        </p>
+        <Notice role="status" testId="review-notice" className="text-sm">
+          {notice}
+        </Notice>
       ) : null}
       {error ? <ErrorState message={error} testId="review-error" /> : null}
 
@@ -725,7 +713,7 @@ export function ApprovalsPage() {
                           ) : null}
                           {source.citation_anchor ? (
                             <Link
-                              className={linkClass}
+                              className={textLinkClass}
                               to={source.citation_anchor}
                             >
                               {t("review.evidence.open")}
@@ -794,13 +782,14 @@ export function ApprovalsPage() {
                     />
                   </div>
                   {approveBlocked ? (
-                    <p
+                    <Notice
+                      variant="warning"
                       role="alert"
-                      className="m-0 rounded-lg border border-warning/40 bg-warning-soft px-3 py-2 text-sm text-warning"
-                      data-testid="review-approve-blocked"
+                      testId="review-approve-blocked"
+                      className="text-sm"
                     >
                       {t("review.approveBlocked")}
-                    </p>
+                    </Notice>
                   ) : null}
                   {actionError ? (
                     <ErrorState

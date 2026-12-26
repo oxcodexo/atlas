@@ -3,10 +3,15 @@ import { expect, test, type Locator } from "@playwright/test";
 const password = process.env.ATLAS_E2E_PASSWORD ?? "atlas-e2e-password";
 
 async function expectChecked(locator: Locator, checked: boolean): Promise<void> {
-  if (checked) {
-    await expect(locator).toBeChecked();
-  } else {
-    await expect(locator).not.toBeChecked();
+  await expect(locator).toHaveAttribute(
+    "aria-checked",
+    checked ? "true" : "false",
+  );
+}
+
+async function setChecked(locator: Locator, checked: boolean): Promise<void> {
+  if ((await locator.getAttribute("aria-checked")) !== String(checked)) {
+    await locator.click();
   }
 }
 
@@ -33,8 +38,10 @@ test("ingestion settings save, persist after reload, and reset", async ({ page }
   // starting state instead of assuming code defaults.
   await expect(threshold).not.toHaveValue("");
   const initialThreshold = await threshold.inputValue();
-  const initialFormula = await formula.isChecked();
-  const initialFallback = await fallback.isChecked();
+  const initialFormula =
+    (await formula.getAttribute("aria-checked")) === "true";
+  const initialFallback =
+    (await fallback.getAttribute("aria-checked")) === "true";
   const initialSource = (await source.textContent())?.trim() ?? "";
   expect(initialSource).not.toBe("");
 
@@ -45,16 +52,10 @@ test("ingestion settings save, persist after reload, and reset", async ({ page }
   await expect(save).toBeDisabled();
 
   await threshold.fill(targetThreshold);
-  if (targetFormula) {
-    await formula.check();
-  } else {
-    await formula.uncheck();
-  }
-  if (targetFallback) {
-    await fallback.check();
-  } else {
-    await fallback.uncheck();
-  }
+  await setChecked(formula, targetFormula);
+  await setChecked(fallback, targetFallback);
+  await expectChecked(formula, targetFormula);
+  await expectChecked(fallback, targetFallback);
   await expect(page.getByTestId("ingestion-dirty")).toBeVisible();
   await expect(save).toBeEnabled();
   await save.click();

@@ -1,5 +1,5 @@
 import type { TFunction } from "i18next";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 import {
@@ -9,7 +9,6 @@ import {
   ListChecks,
   RefreshCw,
   Router,
-  TriangleAlert,
 } from "lucide-react";
 
 import {
@@ -22,6 +21,7 @@ import {
   runDoctor,
   type AuditEntry,
   type BackupSnapshot,
+  type BackupStatus,
   type DoctorCheck,
   type DoctorSnapshot,
   type HealthSnapshot,
@@ -34,78 +34,131 @@ import { OpenAtlasLink } from "../components/OpenAtlasLink";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { Card } from "../components/ui/card";
+import { Notice } from "../components/ui/notice";
 import { EmptyState, ErrorState, LoadingState } from "../components/ui/state";
 import { isLoopbackOrigin } from "../controlUi";
 import { translateApiError, translateCode } from "../errors";
 import { formatBytes, formatDate, formatNumber } from "../format";
 import { hasTranslation } from "../i18n";
+import { eyebrowClass, hintClass, mutedClass } from "../lib/styles";
 import { cn } from "../lib/utils";
+import {
+  COURSE_CODES,
+  KINDS,
+  SENSITIVITIES,
+  SOURCE_FILTER_STATUSES,
+  courseDescription,
+  kindLabel,
+  sensitivityLabel,
+  statusLabel as sourceStatusLabel,
+} from "../sources";
+import {
+  WIKI_STATUSES,
+  WIKI_TYPES,
+  statusLabel as wikiStatusLabel,
+  typeLabel as wikiTypeLabel,
+} from "../wiki";
 
 const SERVICE_ORDER = ["api", "database", "worker", "gateway", "router"];
 
 const DOCTOR_CHECK_KEYS = ["chat", "tool_call", "json", "embedding", "dimension"];
 
-const STATUS_BADGE: Record<
-  ServiceStatus,
-  "success" | "warning" | "destructive"
-> = {
-  ok: "success",
-  degraded: "warning",
-  down: "destructive",
+type StatusStyle = {
+  badge: "success" | "warning" | "destructive";
+  banner: string;
+  border: string;
 };
 
-const STATUS_BANNER: Record<ServiceStatus, string> = {
-  ok: "border-success/40 bg-success-soft text-success",
-  degraded: "border-warning/40 bg-warning-soft text-warning",
-  down: "border-destructive/40 bg-destructive-soft text-destructive",
+const STATUS_STYLES: Record<ServiceStatus, StatusStyle> = {
+  ok: {
+    badge: "success",
+    banner: "border-success/40 bg-success-soft text-success",
+    border: "border-l-success",
+  },
+  degraded: {
+    badge: "warning",
+    banner: "border-warning/40 bg-warning-soft text-warning",
+    border: "border-l-warning",
+  },
+  down: {
+    badge: "destructive",
+    banner: "border-destructive/40 bg-destructive-soft text-destructive",
+    border: "border-l-destructive",
+  },
 };
 
-const STATUS_BORDER: Record<ServiceStatus, string> = {
-  ok: "border-l-success",
-  degraded: "border-l-warning",
-  down: "border-l-destructive",
-};
-
-const eyebrowClass =
-  "m-0 text-xs font-bold uppercase tracking-[0.18em] text-primary";
-const mutedClass = "m-0 text-sm leading-relaxed text-muted-foreground";
 const metaListClass =
   "m-0 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 border-t border-border pt-2.5 text-xs";
 const metaTermClass = "text-muted-foreground";
 const metaValueClass =
   "m-0 break-all text-right font-medium text-foreground";
 
+type AuditDetailRow = { label: string; value: string };
+
+function isOneOf<T extends string>(
+  values: readonly T[],
+  value: string,
+): value is T {
+  return (values as readonly string[]).includes(value);
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+function backupStatusTone(status: BackupStatus): ServiceStatus {
+  if (status === "succeeded") {
+    return "ok";
+  }
+  if (status === "failed") {
+    return "down";
+  }
+  return "degraded";
+}
+
 function auditActionLabel(t: TFunction, action: string): string {
-  const key = `system.audit.action.${action}`;
-  return hasTranslation(key) ? t(key) : action;
+  return translateCode(`system.audit.action.${action}`, undefined, action, t);
 }
 
 function auditFieldLabel(t: TFunction, field: string): string {
-  const key = `system.audit.field.${field}`;
-  return hasTranslation(key) ? t(key) : field;
+  return translateCode(`system.audit.field.${field}`, undefined, field, t);
+}
+
+function auditFieldValue(
+  t: TFunction,
+  field: string,
+  value: unknown,
+): string {
+  if (typeof value !== "string") {
+    return value === null || value === undefined ? "—" : String(value);
+  }
+  if (field === "course" && isOneOf(COURSE_CODES, value)) {
+    return courseDescription(t, value);
+  }
+  if (field === "kind" && isOneOf(KINDS, value)) {
+    return kindLabel(t, value);
+  }
+  if (field === "sensitivity" && isOneOf(SENSITIVITIES, value)) {
+    return sensitivityLabel(t, value);
+  }
+  return value;
 }
 
 function auditResourceTitle(details: Record<string, unknown>): string | null {
   if (typeof details.title === "string" && details.title.trim() !== "") {
     return details.title;
   }
+  const after = asRecord(details.after);
+  if (after && typeof after.title === "string" && after.title.trim() !== "") {
+    return after.title;
+  }
   const versions = details.versions;
   if (Array.isArray(versions) && versions.length > 0) {
-    const first = versions[0];
-    if (
-      typeof first === "object" &&
-      first !== null &&
-      "title" in first &&
-      typeof (first as { title?: unknown }).title === "string"
-    ) {
-      return (first as { title: string }).title;
-    }
-  }
-  const after = details.after;
-  if (typeof after === "object" && after !== null) {
-    const title = (after as Record<string, unknown>).title;
-    if (typeof title === "string" && title.trim() !== "") {
-      return title;
+    const first = asRecord(versions[0]);
+    if (first && typeof first.title === "string" && first.title.trim() !== "") {
+      return first.title;
     }
   }
   return null;
@@ -125,6 +178,175 @@ function auditChangedFields(
   return labels.length > 0 ? labels.join(", ") : null;
 }
 
+function auditDetailRows(
+  t: TFunction,
+  language: string,
+  action: string,
+  details: Record<string, unknown>,
+): AuditDetailRow[] {
+  const rows: AuditDetailRow[] = [];
+  function add(labelKey: string, value: string) {
+    if (value.trim() === "") {
+      return;
+    }
+    rows.push({ label: t(labelKey), value });
+  }
+
+  if (action === "source.metadata_update") {
+    const before = asRecord(details.before);
+    const after = asRecord(details.after);
+    const fields = Array.isArray(details.changed_fields)
+      ? details.changed_fields.filter(
+          (field): field is string => typeof field === "string",
+        )
+      : [];
+    if (before && after) {
+      for (const field of fields) {
+        rows.push({
+          label: auditFieldLabel(t, field),
+          value: `${auditFieldValue(t, field, before[field])} → ${auditFieldValue(t, field, after[field])}`,
+        });
+      }
+    }
+  } else if (action === "source.trash" || action === "source.restore") {
+    const versions = Array.isArray(details.versions) ? details.versions : [];
+    const statuses = versions.flatMap((value) => {
+      const version = asRecord(value);
+      if (!version || typeof version.status !== "string") {
+        return [];
+      }
+      const status = isOneOf(SOURCE_FILTER_STATUSES, version.status)
+        ? sourceStatusLabel(t, version.status)
+        : version.status;
+      return typeof version.version === "number"
+        ? [`v${formatNumber(version.version, language)} ${status}`]
+        : [status];
+    });
+    add("system.audit.detail.versionStatuses", statuses.join(" · "));
+    if (
+      action === "source.restore" &&
+      Array.isArray(details.requeued_source_ids)
+    ) {
+      add(
+        "system.audit.detail.requeued",
+        formatNumber(details.requeued_source_ids.length, language),
+      );
+    }
+  } else if (action === "source.purge") {
+    const countFields = [
+      ["versions_removed", "system.audit.detail.versionsRemoved"],
+      ["pages_removed", "system.audit.detail.pagesRemoved"],
+      ["chunks_removed", "system.audit.detail.chunksRemoved"],
+      ["embeddings_removed", "system.audit.detail.embeddingsRemoved"],
+    ] as const;
+    for (const [key, labelKey] of countFields) {
+      const count = details[key];
+      if (typeof count === "number") {
+        add(labelKey, formatNumber(count, language));
+      }
+    }
+    if (Array.isArray(details.stored_files) && details.stored_files.length > 0) {
+      const deleted = details.stored_files.filter(
+        (item) => asRecord(item)?.deleted === true,
+      ).length;
+      add(
+        "system.audit.detail.storedFiles",
+        t("system.audit.detail.storedFilesValue", {
+          deleted: formatNumber(deleted, language),
+          total: formatNumber(details.stored_files.length, language),
+        }),
+      );
+    }
+    const wikiPage = asRecord(details.wiki_page);
+    if (wikiPage) {
+      const pathValue =
+        typeof wikiPage.path === "string" && wikiPage.path
+          ? wikiPage.path
+          : typeof wikiPage.id === "string"
+            ? wikiPage.id
+            : "";
+      const commit =
+        typeof wikiPage.commit === "string"
+          ? wikiPage.commit.slice(0, 12)
+          : "";
+      if (pathValue) {
+        add(
+          "system.audit.detail.wikiPage",
+          commit ? `${pathValue} · ${commit}` : pathValue,
+        );
+      }
+    }
+  } else if (action === "wiki.page.delete") {
+    add(
+      "system.audit.detail.path",
+      typeof details.path === "string" ? details.path : "",
+    );
+    if (typeof details.course === "string") {
+      add(
+        "system.audit.detail.course",
+        isOneOf(COURSE_CODES, details.course)
+          ? courseDescription(t, details.course)
+          : details.course,
+      );
+    }
+    if (typeof details.type === "string") {
+      add(
+        "system.audit.detail.pageType",
+        isOneOf(WIKI_TYPES, details.type)
+          ? wikiTypeLabel(t, details.type)
+          : details.type,
+      );
+    }
+    if (typeof details.previous_status === "string") {
+      add(
+        "system.audit.detail.previousStatus",
+        isOneOf(WIKI_STATUSES, details.previous_status)
+          ? wikiStatusLabel(t, details.previous_status)
+          : details.previous_status,
+      );
+    }
+    if (typeof details.commit === "string") {
+      add("system.audit.detail.commit", details.commit.slice(0, 12));
+    }
+    if (Array.isArray(details.aliases)) {
+      add(
+        "system.audit.detail.aliases",
+        details.aliases
+          .filter((alias): alias is string => typeof alias === "string")
+          .join(", "),
+      );
+    }
+    if (Array.isArray(details.incoming_links)) {
+      const links = details.incoming_links.flatMap((item) => {
+        const link = asRecord(item);
+        if (!link) {
+          return [];
+        }
+        if (typeof link.title === "string" && link.title) {
+          return [link.title];
+        }
+        return typeof link.id === "string" && link.id ? [link.id] : [];
+      });
+      add("system.audit.detail.incomingLinks", links.join(", "));
+    }
+    if (Array.isArray(details.withdrawn_review_ids)) {
+      add(
+        "system.audit.detail.withdrawnReviews",
+        formatNumber(details.withdrawn_review_ids.length, language),
+      );
+    }
+  }
+
+  if (typeof details.reason === "string" && details.reason.trim() !== "") {
+    rows.push({
+      label: t("system.audit.detail.reason"),
+      value: details.reason,
+    });
+  }
+
+  return rows;
+}
+
 export function SystemPage() {
   const { t, i18n } = useTranslation();
   const [health, setHealth] = useState<HealthSnapshot | null>(null);
@@ -136,11 +358,13 @@ export function SystemPage() {
   const [runningDoctor, setRunningDoctor] = useState(false);
 
   const [backups, setBackups] = useState<BackupSnapshot | null>(null);
-  const [audit, setAudit] = useState<AuditEntry[]>([]);
+  const [backupsError, setBackupsError] = useState<string | null>(null);
+  const [audit, setAudit] = useState<AuditEntry[] | null>(null);
+  const [auditError, setAuditError] = useState<string | null>(null);
   const [usage, setUsage] = useState<UsageSummary | null>(null);
+  const [usageError, setUsageError] = useState<string | null>(null);
   const [pendingCount, setPendingCount] = useState<number | null>(null);
   const [pendingError, setPendingError] = useState<string | null>(null);
-  const [operationsError, setOperationsError] = useState<string | null>(null);
   const showRouter = isLoopbackOrigin();
 
   const load = useCallback(async () => {
@@ -166,19 +390,33 @@ export function SystemPage() {
   }, [t]);
 
   const loadOperations = useCallback(async () => {
-    try {
-      const [backupSnapshot, auditResponse, usageSnapshot] = await Promise.all([
-        getBackups(),
-        getAudit(10),
-        getUsage(30),
-      ]);
-      setBackups(backupSnapshot);
-      setAudit(auditResponse.items);
-      setUsage(usageSnapshot);
-      setOperationsError(null);
-    } catch (caught) {
-      setOperationsError(
-        translateApiError(caught, t, "system.operationsLoadFailed"),
+    const [backupResult, auditResult, usageResult] = await Promise.allSettled([
+      getBackups(),
+      getAudit(10),
+      getUsage(30),
+    ]);
+    if (backupResult.status === "fulfilled") {
+      setBackups(backupResult.value);
+      setBackupsError(null);
+    } else {
+      setBackupsError(
+        translateApiError(backupResult.reason, t, "system.backupsLoadFailed"),
+      );
+    }
+    if (auditResult.status === "fulfilled") {
+      setAudit(auditResult.value.items);
+      setAuditError(null);
+    } else {
+      setAuditError(
+        translateApiError(auditResult.reason, t, "system.auditLoadFailed"),
+      );
+    }
+    if (usageResult.status === "fulfilled") {
+      setUsage(usageResult.value);
+      setUsageError(null);
+    } else {
+      setUsageError(
+        translateApiError(usageResult.reason, t, "system.usageLoadFailed"),
       );
     }
   }, [t]);
@@ -220,8 +458,6 @@ export function SystemPage() {
       setRunningDoctor(false);
     }
   }
-
-  const operationsLoading = backups === null && operationsError === null;
 
   return (
     <section className="grid gap-6" data-testid="system-page">
@@ -315,15 +551,9 @@ export function SystemPage() {
           />
         ) : null}
 
-        <div className="flex items-start gap-2.5 rounded-lg border border-warning/40 bg-warning-soft px-3 py-2.5 text-xs leading-relaxed text-warning">
-          <TriangleAlert
-            className="mt-0.5 size-4 shrink-0"
-            aria-hidden="true"
-          />
-          <p className="m-0" data-testid="chat-cloud-warning">
-            {t("sensitivity.chatWarning")}
-          </p>
-        </div>
+        <Notice variant="warning" testId="chat-cloud-warning">
+          {t("sensitivity.chatWarning")}
+        </Notice>
       </Card>
 
       {loading && health === null ? (
@@ -333,34 +563,18 @@ export function SystemPage() {
 
       {health ? (
         <section className="grid gap-4" aria-label={t("system.title")}>
-          <div
-            role="status"
-            className={cn(
-              "flex flex-col gap-1.5 rounded-xl border px-4 py-3 text-sm sm:flex-row sm:items-center sm:justify-between",
-              STATUS_BANNER[health.overall_status],
-            )}
-            data-testid="health-overall"
+          <StatusBanner
+            tone={health.overall_status}
+            testId="health-overall"
+            metaTestId="health-timestamp"
+            meta={t("system.checkedAt", {
+              date: formatDate(health.checked_at, i18n.language),
+            })}
           >
-            <div className="flex items-center gap-2 font-semibold">
-              <span
-                className="size-2.5 shrink-0 rounded-full bg-current"
-                aria-hidden="true"
-              />
-              <span>
-                {t("system.overall", {
-                  status: t(`system.status.${health.overall_status}`),
-                })}
-              </span>
-            </div>
-            <span
-              className="text-xs opacity-80"
-              data-testid="health-timestamp"
-            >
-              {t("system.checkedAt", {
-                date: formatDate(health.checked_at, i18n.language),
-              })}
-            </span>
-          </div>
+            {t("system.overall", {
+              status: t(`system.status.${health.overall_status}`),
+            })}
+          </StatusBanner>
 
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
             {[
@@ -405,7 +619,7 @@ export function SystemPage() {
           <ErrorState message={doctorError} testId="doctor-error" />
         ) : null}
 
-        {doctor === null ? (
+        {doctor === null && doctorError === null ? (
           <LoadingState
             label={t("system.doctorLoading")}
             testId="doctor-loading"
@@ -421,38 +635,21 @@ export function SystemPage() {
 
         {doctor?.run ? (
           <>
-            <div
-              role="status"
-              className={cn(
-                "flex flex-col gap-1.5 rounded-xl border px-4 py-3 text-sm sm:flex-row sm:items-center sm:justify-between",
-                doctor.run.status === "passed"
-                  ? STATUS_BANNER.ok
-                  : STATUS_BANNER.down,
-              )}
+            <StatusBanner
+              tone={doctor.run.status === "passed" ? "ok" : "down"}
+              statusTestId="doctor-run-status"
+              metaTestId="doctor-run-timestamp"
+              meta={t("system.runAt", {
+                date: formatDate(doctor.run.finished_at, i18n.language),
+              })}
             >
-              <div className="flex items-center gap-2 font-semibold">
-                <span
-                  className="size-2.5 shrink-0 rounded-full bg-current"
-                  aria-hidden="true"
-                />
-                <strong data-testid="doctor-run-status">
-                  {t("system.lastDoctor", {
-                    status:
-                      doctor.run.status === "passed"
-                        ? t("system.doctorPassed")
-                        : t("system.doctorFailed"),
-                  })}
-                </strong>
-              </div>
-              <span
-                className="text-xs opacity-80"
-                data-testid="doctor-run-timestamp"
-              >
-                {t("system.runAt", {
-                  date: formatDate(doctor.run.finished_at, i18n.language),
-                })}
-              </span>
-            </div>
+              {t("system.lastDoctor", {
+                status:
+                  doctor.run.status === "passed"
+                    ? t("system.doctorPassed")
+                    : t("system.doctorFailed"),
+              })}
+            </StatusBanner>
 
             <div className="grid gap-4 md:grid-cols-2">
               <Card className="grid gap-2 p-4">
@@ -484,7 +681,7 @@ export function SystemPage() {
                     </dd>
                   </dl>
                 ) : (
-                  <p className="m-0 text-xs leading-relaxed text-muted-foreground">
+                  <p className={hintClass}>
                     {t("system.noPinned")}
                   </p>
                 )}
@@ -494,7 +691,7 @@ export function SystemPage() {
                 <h3 className="m-0 text-sm font-semibold text-foreground">
                   {t("system.summary")}
                 </h3>
-                <p className="m-0 text-xs leading-relaxed text-muted-foreground">
+                <p className={hintClass}>
                   {t("system.checksPassed", {
                     passed: formatNumber(
                       doctor.run.checks.filter(
@@ -508,7 +705,7 @@ export function SystemPage() {
                     ),
                   })}
                 </p>
-                <p className="m-0 text-xs leading-relaxed text-muted-foreground">
+                <p className={hintClass}>
                   {doctor.run.checks.some((check) => check.status === "fail")
                     ? t("system.fixFailures")
                     : t("system.allUsable")}
@@ -537,14 +734,14 @@ export function SystemPage() {
           <p className={mutedClass}>{t("system.backupsLead")}</p>
         </header>
 
-        {operationsError ? (
+        {backupsError ? (
           <ErrorState
-            message={operationsError}
+            message={backupsError}
             testId="system-operations-error"
           />
         ) : null}
 
-        {operationsLoading ? (
+        {backups === null && backupsError === null ? (
           <LoadingState
             label={t("system.backupsLoading")}
             testId="backups-loading"
@@ -560,38 +757,19 @@ export function SystemPage() {
 
         {backups?.latest ? (
           <>
-            <div
-              role="status"
-              className={cn(
-                "flex flex-col gap-1.5 rounded-xl border px-4 py-3 text-sm sm:flex-row sm:items-center sm:justify-between",
-                backups.latest.status === "succeeded"
-                  ? STATUS_BANNER.ok
-                  : backups.latest.status === "failed"
-                    ? STATUS_BANNER.down
-                    : STATUS_BANNER.degraded,
+            <StatusBanner
+              tone={backupStatusTone(backups.latest.status)}
+              statusTestId="backup-status"
+              metaTestId="backup-timestamp"
+              meta={formatDate(
+                backups.latest.finished_at ?? backups.latest.created_at,
+                i18n.language,
               )}
             >
-              <div className="flex items-center gap-2 font-semibold">
-                <span
-                  className="size-2.5 shrink-0 rounded-full bg-current"
-                  aria-hidden="true"
-                />
-                <strong data-testid="backup-status">
-                  {t("system.lastBackup", {
-                    status: t(`system.backupStatus.${backups.latest.status}`),
-                  })}
-                </strong>
-              </div>
-              <span
-                className="text-xs opacity-80"
-                data-testid="backup-timestamp"
-              >
-                {formatDate(
-                  backups.latest.finished_at ?? backups.latest.created_at,
-                  i18n.language,
-                )}
-              </span>
-            </div>
+              {t("system.lastBackup", {
+                status: t(`system.backupStatus.${backups.latest.status}`),
+              })}
+            </StatusBanner>
 
             <div className="grid gap-4 md:grid-cols-2">
               <Card className="grid gap-2 p-4">
@@ -657,11 +835,11 @@ export function SystemPage() {
                       <dd className={metaValueClass}>
                         <Badge
                           variant={
-                            backups.last_restore_test.status === "succeeded"
-                              ? "success"
-                              : backups.last_restore_test.status === "failed"
-                                ? "destructive"
-                                : "warning"
+                            STATUS_STYLES[
+                              backupStatusTone(
+                                backups.last_restore_test.status,
+                              )
+                            ].badge
                           }
                           data-testid="restore-test-status"
                         >
@@ -702,7 +880,7 @@ export function SystemPage() {
                     ) : null}
                   </>
                 ) : (
-                  <p className="m-0 text-xs leading-relaxed text-muted-foreground">
+                  <p className={hintClass}>
                     {t("system.restoreTestNone")}
                   </p>
                 )}
@@ -721,6 +899,9 @@ export function SystemPage() {
                 {t("system.usageTitle")}
               </h3>
             </div>
+            {usageError ? (
+              <ErrorState message={usageError} testId="usage-error" />
+            ) : null}
             {usage ? (
               <dl className="m-0 grid grid-cols-2 gap-3 text-xs sm:grid-cols-4">
                 <div className="grid gap-0.5">
@@ -757,7 +938,7 @@ export function SystemPage() {
                   </dd>
                 </div>
               </dl>
-            ) : operationsLoading ? (
+            ) : usageError === null ? (
               <LoadingState
                 label={t("system.usageLoading")}
                 testId="usage-loading"
@@ -774,32 +955,44 @@ export function SystemPage() {
                 {t("system.auditTitle")}
               </h3>
             </div>
-            {audit.length === 0 ? (
-              operationsLoading ? (
+            {auditError ? (
+              <ErrorState message={auditError} testId="system-audit-error" />
+            ) : null}
+            {audit === null ? (
+              auditError === null ? (
                 <LoadingState
                   label={t("system.auditLoading")}
                   testId="system-audit-loading"
                 />
-              ) : operationsError ? null : (
+              ) : null
+            ) : audit.length === 0 ? (
+              auditError === null ? (
                 <EmptyState
                   title={t("system.auditEmpty")}
                   testId="system-audit-empty"
                   className="py-6"
                 />
-              )
+              ) : null
             ) : (
               <ul
                 className="m-0 grid list-none gap-2 p-0"
                 data-testid="system-audit-list"
               >
                 {audit.map((entry) => {
+                  const details = entry.details ?? {};
                   const label = auditActionLabel(t, entry.action);
-                  const resource = auditResourceTitle(entry.details);
-                  const changed = auditChangedFields(t, entry.details);
+                  const resource = auditResourceTitle(details);
+                  const changed = auditChangedFields(t, details);
+                  const detailRows = auditDetailRows(
+                    t,
+                    i18n.language,
+                    entry.action,
+                    details,
+                  );
                   return (
                     <li
                       key={entry.id}
-                      className="grid gap-1 rounded-lg border border-border bg-background/50 px-3 py-2"
+                      className="grid gap-1.5 rounded-lg border border-border bg-background/50 px-3 py-2"
                       data-testid={`system-audit-entry-${entry.id}`}
                     >
                       <div className="flex flex-wrap items-center gap-1.5">
@@ -813,7 +1006,7 @@ export function SystemPage() {
                         ) : null}
                       </div>
                       {resource || changed ? (
-                        <p className="m-0 text-xs leading-relaxed text-muted-foreground">
+                        <p className={hintClass}>
                           {resource ? (
                             <span className="font-medium text-foreground">
                               {resource}
@@ -828,6 +1021,26 @@ export function SystemPage() {
                               })
                             : null}
                         </p>
+                      ) : null}
+                      {detailRows.length > 0 ? (
+                        <dl
+                          className="m-0 grid gap-1 text-[11px]"
+                          data-testid={`system-audit-details-${entry.id}`}
+                        >
+                          {detailRows.map((row, index) => (
+                            <div
+                              key={`${row.label}-${index}`}
+                              className="grid gap-x-3 gap-y-0.5 rounded-md bg-muted/40 px-2.5 py-1.5 sm:grid-cols-[minmax(6rem,auto)_minmax(0,1fr)]"
+                            >
+                              <dt className="font-medium text-muted-foreground">
+                                {row.label}
+                              </dt>
+                              <dd className="m-0 break-words text-foreground">
+                                {row.value}
+                              </dd>
+                            </div>
+                          ))}
+                        </dl>
                       ) : null}
                       <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-muted-foreground">
                         <span>{entry.actor}</span>
@@ -859,6 +1072,44 @@ export function SystemPage() {
   );
 }
 
+function StatusBanner({
+  tone,
+  testId,
+  statusTestId,
+  meta,
+  metaTestId,
+  children,
+}: {
+  tone: ServiceStatus;
+  testId?: string;
+  statusTestId?: string;
+  meta: string;
+  metaTestId: string;
+  children: ReactNode;
+}) {
+  return (
+    <div
+      role="status"
+      data-testid={testId}
+      className={cn(
+        "flex flex-col gap-1.5 rounded-xl border px-4 py-3 text-sm sm:flex-row sm:items-center sm:justify-between",
+        STATUS_STYLES[tone].banner,
+      )}
+    >
+      <div className="flex items-center gap-2 font-semibold">
+        <span
+          className="size-2.5 shrink-0 rounded-full bg-current"
+          aria-hidden="true"
+        />
+        <strong data-testid={statusTestId}>{children}</strong>
+      </div>
+      <span className="text-xs opacity-80" data-testid={metaTestId}>
+        {meta}
+      </span>
+    </div>
+  );
+}
+
 function ServiceCard({
   name,
   service,
@@ -876,7 +1127,7 @@ function ServiceCard({
     <Card
       className={cn(
         "grid content-start gap-2.5 border-l-4 p-4",
-        STATUS_BORDER[status],
+        STATUS_STYLES[status].border,
       )}
       data-testid={`service-${name}`}
     >
@@ -884,11 +1135,11 @@ function ServiceCard({
         <h3 className="m-0 text-sm font-semibold text-foreground">
           {t(`system.service.${name}`)}
         </h3>
-        <Badge variant={STATUS_BADGE[status]}>
+        <Badge variant={STATUS_STYLES[status].badge}>
           {t(`system.status.${status}`)}
         </Badge>
       </div>
-      <p className="m-0 text-xs leading-relaxed text-muted-foreground">
+      <p className={hintClass}>
         {detail}
       </p>
       <dl className={metaListClass}>
@@ -938,6 +1189,7 @@ function ServiceCard({
 function DoctorCheckCard({ check }: { check: DoctorCheck }) {
   const { t, i18n } = useTranslation();
   const passed = check.status === "pass";
+  const tone: ServiceStatus = passed ? "ok" : "down";
   const message = check.blocked
     ? check.code && hasTranslation(check.code)
       ? t("doctor.blocked", {
@@ -953,17 +1205,17 @@ function DoctorCheckCard({ check }: { check: DoctorCheck }) {
     <Card
       className={cn(
         "grid content-start gap-2.5 border-l-4 p-4",
-        passed ? "border-l-success" : "border-l-destructive",
+        STATUS_STYLES[tone].border,
       )}
       data-testid={`doctor-check-${check.key}`}
     >
       <div className="flex items-start justify-between gap-3">
         <h3 className="m-0 text-sm font-semibold text-foreground">{label}</h3>
-        <Badge variant={passed ? "success" : "destructive"}>
+        <Badge variant={STATUS_STYLES[tone].badge}>
           {passed ? t("system.check.pass") : t("system.check.fail")}
         </Badge>
       </div>
-      <p className="m-0 text-xs leading-relaxed text-muted-foreground">
+      <p className={hintClass}>
         {message}
       </p>
       {check.technical_detail ? (

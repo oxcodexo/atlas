@@ -408,6 +408,24 @@ test("deletes a wiki page, renders deleted links, and records the audit", async 
   await expect(
     page.getByText("wiki.page.delete", { exact: true }),
   ).toBeVisible();
+  const auditEntry = page
+    .locator('[data-testid^="system-audit-entry-"]')
+    .filter({ hasText: targetId });
+  await expect(auditEntry).toContainText(targetTitle);
+  await expect(auditEntry).toContainText("Path");
+  await expect(auditEntry).toContainText(
+    `ada/notes/${targetId.slice("ada.note.".length)}.md`,
+  );
+  await expect(auditEntry).toContainText("Course");
+  await expect(auditEntry).toContainText("Python Programming & Data Structures");
+  await expect(auditEntry).toContainText("Page type");
+  await expect(auditEntry).toContainText("Note");
+  await expect(auditEntry).toContainText("Previous status");
+  await expect(auditEntry).toContainText("Approved");
+  await expect(auditEntry).toContainText("Commit");
+  await expect(auditEntry).toContainText("Incoming links");
+  await expect(auditEntry).toContainText(linkerTitle);
+  await expect(auditEntry).toContainText("Withdrawn reviews");
 
   await page.goto("/system/approvals");
   await expect(

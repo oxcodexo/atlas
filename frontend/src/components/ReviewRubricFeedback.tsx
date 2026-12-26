@@ -2,6 +2,7 @@ import { useTranslation } from "react-i18next";
 
 import type { QuizJudgeCriterion } from "../api";
 import { formatNumber } from "../format";
+import { mutedClass } from "../lib/styles";
 import { ReviewCitationList } from "./ReviewCitations";
 import { Badge } from "./ui/badge";
 
@@ -32,7 +33,7 @@ export function ReviewRubricFeedback({
               })}
             </Badge>
           </div>
-          <p className="m-0 text-sm leading-relaxed text-muted-foreground">
+          <p className={mutedClass}>
             {criterion.feedback}
           </p>
           <ReviewCitationList citations={criterion.citations ?? []} />

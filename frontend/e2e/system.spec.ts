@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -21,6 +21,12 @@ async function useEnglish(page: Page) {
     await english.click();
     await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
   }
+}
+
+function auditDetail(entry: Locator, label: string): Locator {
+  return entry.locator(
+    `xpath=.//dt[normalize-space(.)="${label}"]/following-sibling::dd[1]`,
+  );
 }
 
 test("login lands on Wiki and the shell links to the stable loopback session", async ({
@@ -178,6 +184,365 @@ test("System merges operations, links Approvals, and shows the server pending co
   await expect(
     page.getByRole("heading", { name: "Approvals", exact: true }),
   ).toBeVisible();
+});
+
+test("System renders structured audit details for metadata, lifecycle, purge, and wiki deletion events", async ({
+  page,
+}) => {
+  const timestamp = "2026-12-24T10:00:00Z";
+  const auditItems = [
+    {
+      id: 101,
+      actor: "student",
+      action: "source.metadata_update",
+      target_type: "source",
+      target_id: "metadata-source",
+      details: {
+        source_id: "metadata-source",
+        document_id: "metadata-document",
+        versions: [
+          {
+            source_id: "metadata-source",
+            version: 1,
+            status: "ready",
+            title: "Old title",
+            filename: "old.pdf",
+          },
+        ],
+        before: {
+          title: "Old title",
+          course: "ada",
+          kind: "slides",
+          sensitivity: "course",
+        },
+        after: {
+          title: "New title",
+          course: "euler",
+          kind: "td",
+          sensitivity: "personal",
+        },
+        changed_fields: ["title", "course", "kind", "sensitivity"],
+      },
+      created_at: timestamp,
+    },
+    {
+      id: 102,
+      actor: "student",
+      action: "source.trash",
+      target_type: "source",
+      target_id: "lifecycle-source",
+      details: {
+        source_id: "lifecycle-source",
+        document_id: "lifecycle-document",
+        versions: [
+          {
+            source_id: "lifecycle-v2",
+            version: 2,
+            status: "ready",
+            title: "Cycle de vie",
+            filename: "cycle.pdf",
+          },
+          {
+            source_id: "lifecycle-v1",
+            version: 1,
+            status: "superseded",
+            title: "Cycle de vie",
+            filename: "cycle.pdf",
+          },
+        ],
+      },
+      created_at: timestamp,
+    },
+    {
+      id: 103,
+      actor: "student",
+      action: "source.restore",
+      target_type: "source",
+      target_id: "lifecycle-source",
+      details: {
+        source_id: "lifecycle-source",
+        document_id: "lifecycle-document",
+        versions: [
+          {
+            source_id: "lifecycle-v1",
+            version: 1,
+            status: "queued",
+            title: "Cycle de vie",
+            filename: "cycle.pdf",
+          },
+        ],
+        requeued_source_ids: ["lifecycle-v1"],
+      },
+      created_at: timestamp,
+    },
+    {
+      id: 104,
+      actor: "student",
+      action: "source.purge",
+      target_type: "source",
+      target_id: "purge-source",
+      details: {
+        source_id: "purge-source",
+        document_id: "purge-document",
+        versions: [
+          {
+            source_id: "purge-v1",
+            version: 1,
+            status: "ready",
+            title: "Purge candidate",
+            filename: "purge.pdf",
+          },
+        ],
+        versions_removed: 3,
+        pages_removed: 4,
+        chunks_removed: 8,
+        embeddings_removed: 8,
+        stored_files: [
+          {
+            sha256: "a".repeat(64),
+            path: "files/a.pdf",
+            shared: false,
+            deleted: true,
+          },
+          {
+            sha256: "b".repeat(64),
+            path: "files/b.pdf",
+            shared: true,
+            deleted: false,
+          },
+        ],
+        wiki_page: {
+          id: "turing.source.purge-candidate",
+          path: "turing/sources/purge-candidate.md",
+          commit: "a".repeat(40),
+          status: "deleted",
+        },
+      },
+      created_at: timestamp,
+    },
+    {
+      id: 105,
+      actor: "student",
+      action: "wiki.page.delete",
+      target_type: "wiki_page",
+      target_id: "ada.note.deleted-note",
+      details: {
+        page_id: "ada.note.deleted-note",
+        title: "Deleted note",
+        course: "ada",
+        type: "note",
+        path: "ada/notes/deleted-note.md",
+        previous_status: "approved",
+        commit: "b".repeat(40),
+        aliases: ["ada/notes/old-note.md"],
+        incoming_links: [
+          {
+            id: "ada.note.linker",
+            title: "Linking note",
+            targets: ["ada.note.deleted-note"],
+          },
+        ],
+        withdrawn_review_ids: ["review-1"],
+      },
+      created_at: timestamp,
+    },
+  ];
+
+  await signIn(page);
+  await useEnglish(page);
+  await page.route(/\/api\/system\/audit(\?.*)?$/, (route) =>
+    route.fulfill({ json: { items: auditItems } }),
+  );
+
+  await page.goto("/system");
+  const entries = page.locator('[data-testid^="system-audit-entry-"]');
+  await expect(entries).toHaveCount(auditItems.length);
+
+  const metadata = entries.filter({ hasText: "New title" });
+  await expect(metadata).toHaveCount(1);
+  await expect(metadata).toContainText("Source metadata updated");
+  await expect(metadata).toContainText("source.metadata_update");
+  await expect(metadata).toContainText(
+    "Changed: Title, Course, Document type, Sensitivity",
+  );
+  await expect(auditDetail(metadata, "Title")).toHaveText(
+    "Old title → New title",
+  );
+  await expect(auditDetail(metadata, "Course")).toHaveText(
+    "ADA — Python Programming & Data Structures → EULER — Applied Mathematics for AI",
+  );
+  await expect(auditDetail(metadata, "Document type")).toHaveText(
+    "Slides → Tutorial / exercises",
+  );
+  await expect(auditDetail(metadata, "Sensitivity")).toHaveText(
+    "Course → Personal",
+  );
+
+  const trash = entries.filter({ hasText: "source.trash" });
+  await expect(trash).toContainText("Source moved to Trash");
+  await expect(trash).toContainText("Cycle de vie");
+  await expect(auditDetail(trash, "Version statuses")).toHaveText(
+    "v2 Ready · v1 Superseded",
+  );
+
+  const restore = entries.filter({ hasText: "source.restore" });
+  await expect(restore).toContainText("Source restored");
+  await expect(auditDetail(restore, "Version statuses")).toHaveText(
+    "v1 Queued",
+  );
+  await expect(auditDetail(restore, "Requeued versions")).toHaveText("1");
+
+  const purge = entries.filter({ hasText: "Source deleted permanently" });
+  await expect(purge).toContainText("source.purge");
+  await expect(purge).toContainText("Purge candidate");
+  await expect(auditDetail(purge, "Versions removed")).toHaveText("3");
+  await expect(auditDetail(purge, "Pages removed")).toHaveText("4");
+  await expect(auditDetail(purge, "Chunks removed")).toHaveText("8");
+  await expect(auditDetail(purge, "Embeddings removed")).toHaveText("8");
+  await expect(auditDetail(purge, "Stored files")).toHaveText(
+    "1 of 2 deleted",
+  );
+  await expect(auditDetail(purge, "Wiki page")).toHaveText(
+    "turing/sources/purge-candidate.md · aaaaaaaaaaaa",
+  );
+
+  const wikiDelete = entries.filter({ hasText: "Deleted note" });
+  await expect(wikiDelete).toHaveCount(1);
+  await expect(wikiDelete).toContainText("Wiki page deleted");
+  await expect(wikiDelete).toContainText("wiki.page.delete");
+  await expect(auditDetail(wikiDelete, "Path")).toHaveText(
+    "ada/notes/deleted-note.md",
+  );
+  await expect(auditDetail(wikiDelete, "Course")).toHaveText(
+    "ADA — Python Programming & Data Structures",
+  );
+  await expect(auditDetail(wikiDelete, "Page type")).toHaveText("Note");
+  await expect(auditDetail(wikiDelete, "Previous status")).toHaveText(
+    "Approved",
+  );
+  await expect(auditDetail(wikiDelete, "Commit")).toHaveText("bbbbbbbbbbbb");
+  await expect(auditDetail(wikiDelete, "Aliases")).toHaveText(
+    "ada/notes/old-note.md",
+  );
+  await expect(auditDetail(wikiDelete, "Incoming links")).toHaveText(
+    "Linking note",
+  );
+  await expect(auditDetail(wikiDelete, "Withdrawn reviews")).toHaveText("1");
+});
+
+test("System shows empty backup, audit, and usage states", async ({ page }) => {
+  await signIn(page);
+  await useEnglish(page);
+  await page.route(/\/api\/system\/backups$/, (route) =>
+    route.fulfill({
+      json: {
+        configured: false,
+        latest: null,
+        items: [],
+        last_restore_test: null,
+        last_successful_restore_test: null,
+        restore_tests: [],
+        retention: { daily: 7, weekly: 4, monthly: 6 },
+      },
+    }),
+  );
+  await page.route(/\/api\/system\/audit(\?.*)?$/, (route) =>
+    route.fulfill({ json: { items: [] } }),
+  );
+  await page.route(/\/api\/system\/usage(\?.*)?$/, (route) =>
+    route.fulfill({
+      json: {
+        days: 30,
+        summary: {
+          calls: 0,
+          prompt_tokens: 0,
+          completion_tokens: 0,
+          total_tokens: 0,
+          average_latency_ms: 0,
+          estimated_cost_usd: null,
+        },
+        items: [],
+      },
+    }),
+  );
+
+  await page.goto("/system");
+  await expect(page.getByTestId("backups-empty")).toContainText(
+    "No backup has run yet.",
+  );
+  await expect(page.getByTestId("system-audit-empty")).toContainText(
+    "No audit events yet.",
+  );
+  await expect(page.getByTestId("usage-panel")).toContainText(
+    "not reported by the router",
+  );
+  await expect(page.getByTestId("backups-loading")).toHaveCount(0);
+  await expect(page.getByTestId("system-audit-loading")).toHaveCount(0);
+  await expect(page.getByTestId("usage-loading")).toHaveCount(0);
+});
+
+test("System shows an error state in each operations card", async ({ page }) => {
+  await signIn(page);
+  await useEnglish(page);
+  await page.route(/\/api\/system\/backups$/, (route) =>
+    route.fulfill({
+      status: 500,
+      json: {
+        error: {
+          code: "e2e.backups_unavailable",
+          message: "Backups backend unavailable.",
+        },
+      },
+    }),
+  );
+  await page.route(/\/api\/system\/audit(\?.*)?$/, (route) =>
+    route.fulfill({
+      status: 500,
+      json: {
+        error: {
+          code: "e2e.audit_unavailable",
+          message: "Audit backend unavailable.",
+        },
+      },
+    }),
+  );
+  await page.route(/\/api\/system\/usage(\?.*)?$/, (route) =>
+    route.fulfill({
+      status: 500,
+      json: {
+        error: {
+          code: "e2e.usage_unavailable",
+          message: "Usage backend unavailable.",
+        },
+      },
+    }),
+  );
+
+  await page.goto("/system");
+  await expect(page.getByTestId("backups-panel")).toContainText(
+    "Backups backend unavailable.",
+  );
+  await expect(page.getByTestId("system-operations-error")).toContainText(
+    "Backups backend unavailable.",
+  );
+  await expect(page.getByTestId("usage-panel")).toContainText(
+    "Usage backend unavailable.",
+  );
+  await expect(page.getByTestId("usage-error")).toContainText(
+    "Usage backend unavailable.",
+  );
+  await expect(page.getByTestId("audit-panel")).toContainText(
+    "Audit backend unavailable.",
+  );
+  await expect(page.getByTestId("system-audit-error")).toContainText(
+    "Audit backend unavailable.",
+  );
+  await expect(page.getByTestId("backups-loading")).toHaveCount(0);
+  await expect(page.getByTestId("usage-loading")).toHaveCount(0);
+  await expect(page.getByTestId("system-audit-loading")).toHaveCount(0);
+  await expect(page.getByTestId("backups-empty")).toHaveCount(0);
+  await expect(page.getByTestId("system-audit-empty")).toHaveCount(0);
+  await expect(page.getByTestId("system-quick-links")).toBeVisible();
 });
 
 test("legacy routes redirect or point to ATLAS chat", async ({ page }) => {

@@ -1,8 +1,6 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
-  CheckCircle2,
-  CircleAlert,
   Languages,
   RotateCcw,
   Save,
@@ -22,24 +20,21 @@ import { useAuth } from "../auth";
 import { translateApiError, translateCode } from "../errors";
 import { formatNumber } from "../format";
 import { SUPPORTED_LANGUAGES, type Language } from "../i18n";
+import { eyebrowClass, hintClass, mutedClass } from "../lib/styles";
 import { cn } from "../lib/utils";
 import { Button } from "../components/ui/button";
 import { Card } from "../components/ui/card";
 import { Input } from "../components/ui/input";
 import { Label } from "../components/ui/label";
+import { Notice } from "../components/ui/notice";
 import { ErrorState, LoadingState } from "../components/ui/state";
+import { Switch } from "../components/ui/switch";
 
 const LANGUAGE_LABEL_KEYS: Record<Language, string> = {
   en: "settings.english",
   fr: "settings.french",
 };
 
-const eyebrowClass =
-  "m-0 text-xs font-bold uppercase tracking-[0.18em] text-primary";
-const mutedClass = "m-0 text-sm leading-relaxed text-muted-foreground";
-const hintClass = "m-0 text-xs leading-relaxed text-muted-foreground";
-const checkboxClass =
-  "mt-0.5 size-4 shrink-0 cursor-pointer rounded border-0 bg-transparent p-0 accent-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:cursor-not-allowed disabled:opacity-50";
 const radioClass =
   "size-4 shrink-0 cursor-pointer rounded-full border-0 bg-transparent p-0 accent-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:cursor-not-allowed";
 
@@ -403,17 +398,9 @@ export function SettingsPage() {
             </p>
           ) : null}
           {saved ? (
-            <p
-              role="status"
-              className="m-0 flex items-start gap-2 rounded-lg border border-primary/40 bg-accent px-3 py-2 text-xs font-medium text-accent-foreground"
-              data-testid="settings-saved"
-            >
-              <CheckCircle2
-                className="mt-0.5 size-3.5 shrink-0"
-                aria-hidden="true"
-              />
-              <span>{t("settings.saved")}</span>
-            </p>
+            <Notice role="status" testId="settings-saved">
+              {t("settings.saved")}
+            </Notice>
           ) : null}
           {error ? <ErrorState message={error} testId="settings-error" /> : null}
         </Card>
@@ -465,17 +452,13 @@ export function SettingsPage() {
                       {t("settings.ingestion.formulaEnrichmentHint")}
                     </p>
                   </div>
-                  <input
+                  <Switch
                     id="ingestion-formula-enrichment"
-                    type="checkbox"
                     data-testid="ingestion-formula-enrichment"
                     checked={draft.formula_enrichment}
-                    onChange={(event) =>
-                      updateDraft({
-                        formula_enrichment: event.target.checked,
-                      })
+                    onCheckedChange={(checked) =>
+                      updateDraft({ formula_enrichment: checked })
                     }
-                    className={checkboxClass}
                   />
                 </div>
                 {renderFieldError("formula_enrichment")}
@@ -498,17 +481,13 @@ export function SettingsPage() {
                       {t("settings.ingestion.llamaparseFallbackHint")}
                     </p>
                   </div>
-                  <input
+                  <Switch
                     id="ingestion-llamaparse-fallback-enabled"
-                    type="checkbox"
                     data-testid="ingestion-llamaparse-fallback-enabled"
                     checked={draft.llamaparse_fallback_enabled}
-                    onChange={(event) =>
-                      updateDraft({
-                        llamaparse_fallback_enabled: event.target.checked,
-                      })
+                    onCheckedChange={(checked) =>
+                      updateDraft({ llamaparse_fallback_enabled: checked })
                     }
-                    className={checkboxClass}
                   />
                 </div>
                 {renderFieldError("llamaparse_fallback_enabled")}
@@ -557,43 +536,23 @@ export function SettingsPage() {
                 {t("settings.ingestion.explanation")}
               </p>
               {dirty ? (
-                <p
+                <Notice
+                  variant="warning"
                   role="status"
-                  className="m-0 flex items-start gap-2 rounded-lg border border-warning/40 bg-warning-soft px-3 py-2 text-xs font-medium text-warning"
-                  data-testid="ingestion-dirty"
+                  testId="ingestion-dirty"
                 >
-                  <CircleAlert
-                    className="mt-0.5 size-3.5 shrink-0"
-                    aria-hidden="true"
-                  />
-                  <span>{t("settings.ingestion.unsaved")}</span>
-                </p>
+                  {t("settings.ingestion.unsaved")}
+                </Notice>
               ) : null}
               {notice === "saved" ? (
-                <p
-                  role="status"
-                  className="m-0 flex items-start gap-2 rounded-lg border border-primary/40 bg-accent px-3 py-2 text-xs font-medium text-accent-foreground"
-                  data-testid="ingestion-saved"
-                >
-                  <CheckCircle2
-                    className="mt-0.5 size-3.5 shrink-0"
-                    aria-hidden="true"
-                  />
-                  <span>{t("settings.ingestion.saved")}</span>
-                </p>
+                <Notice role="status" testId="ingestion-saved">
+                  {t("settings.ingestion.saved")}
+                </Notice>
               ) : null}
               {notice === "reset" ? (
-                <p
-                  role="status"
-                  className="m-0 flex items-start gap-2 rounded-lg border border-primary/40 bg-accent px-3 py-2 text-xs font-medium text-accent-foreground"
-                  data-testid="ingestion-reset-done"
-                >
-                  <CheckCircle2
-                    className="mt-0.5 size-3.5 shrink-0"
-                    aria-hidden="true"
-                  />
-                  <span>{t("settings.ingestion.resetDone")}</span>
-                </p>
+                <Notice role="status" testId="ingestion-reset-done">
+                  {t("settings.ingestion.resetDone")}
+                </Notice>
               ) : null}
 
               <div className="flex flex-wrap items-center gap-2">

@@ -2,12 +2,9 @@ import { useTranslation } from "react-i18next";
 
 import type { ReviewStatus, ShortAnswerReviewProposal } from "../api";
 import { formatNumber } from "../format";
+import { metaLabelClass, metaValueClass, mutedClass } from "../lib/styles";
 import { ReviewCitationList } from "./ReviewCitations";
 import { ReviewRubricFeedback } from "./ReviewRubricFeedback";
-
-const metaLabelClass =
-  "text-[10px] font-semibold uppercase tracking-wide text-muted-foreground";
-const metaValueClass = "m-0 break-words text-xs font-medium text-foreground";
 
 export function ShortAnswerReview({
   proposal,
@@ -29,7 +26,7 @@ export function ShortAnswerReview({
       <h3 className="m-0 text-base font-semibold tracking-tight text-foreground">
         {t("review.shortAnswer.title")}
       </h3>
-      <p className="m-0 text-sm leading-relaxed text-muted-foreground">
+      <p className={mutedClass}>
         {status === "approved"
           ? t("review.shortAnswer.approvedNote")
           : status === "rejected"

@@ -3,10 +3,8 @@ import { Link } from "react-router-dom";
 
 import type { WikiResolvedEvidence } from "../api";
 import { translateCode } from "../errors";
+import { hintClass, textLinkClass } from "../lib/styles";
 import { Badge } from "./ui/badge";
-
-const linkClass =
-  "text-xs font-semibold text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2";
 
 export function ReviewCitationList({
   citations,
@@ -34,7 +32,7 @@ export function ReviewCitationList({
               {t("wiki.page.sourcePage", { page: citation.page ?? "?" })}
             </Badge>
             {citation.citation_anchor ? (
-              <Link className={linkClass} to={citation.citation_anchor}>
+              <Link className={textLinkClass} to={citation.citation_anchor}>
                 {t("review.citations.open")}
               </Link>
             ) : (
@@ -54,7 +52,7 @@ export function ReviewCitationList({
             </blockquote>
           ) : null}
           {citation.issues.length > 0 ? (
-            <p className="m-0 text-xs leading-relaxed text-muted-foreground">
+            <p className={hintClass}>
               {citation.issues
                 .map((issue) =>
                   translateCode(issue.code, issue.details, issue.message, t),
