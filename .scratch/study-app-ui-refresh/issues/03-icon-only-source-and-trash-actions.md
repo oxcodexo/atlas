@@ -10,15 +10,36 @@ cards.
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Active Source cards expose four icon-only actions (Open, Edit metadata,
+- [x] Active Source cards expose four icon-only actions (Open, Edit metadata,
       Reingest, Move to Trash) with accessible names and hover/focus tooltips
       in English and French.
-- [ ] Existing action test IDs, workflows, destructive styling, and
+- [x] Existing action test IDs, workflows, destructive styling, and
       busy/disabled states remain intact.
-- [ ] Trash cards expose icon-only Restore and Delete permanently actions with
+- [x] Trash cards expose icon-only Restore and Delete permanently actions with
       the same accessible-name and tooltip behavior.
-- [ ] Playwright e2e asserts the accessible names/tooltips and action behavior;
+- [x] Playwright e2e asserts the accessible names/tooltips and action behavior;
       existing source specs stay green.
-- [ ] Frontend locale parity, TypeScript, and Vite production build pass.
+- [x] Frontend locale parity, TypeScript, and Vite production build pass.
+
+## Comments
+
+- Implementation: `f531fce` — replaces Source card Open/Edit metadata/Reingest/
+  Move to Trash and Trash card Open/Restore/Delete permanently controls with
+  icon-only lucide buttons/links wrapped in the shared Radix tooltip primitive.
+  Accessible names and tooltip text reuse the existing `sources.*` translations;
+  existing test IDs and destructive/busy/disabled behavior are preserved, and
+  `source-open-{id}` was added for the Open action.
+- Added `frontend/e2e/source-actions.spec.ts` covering icon-only semantics,
+  accessible names, hover and keyboard-focus tooltips in English and French,
+  Open/Edit/Reingest/Trash/Restore/Purge workflows, destructive styling, and
+  busy/disabled states.
+- Verification:
+  - `npm --prefix frontend run build` passed (locale parity 856 keys,
+    `tsc --noEmit`, Vite production build).
+  - `npx playwright test e2e/source-actions.spec.ts` — 3 passed.
+  - `npx playwright test e2e/source-actions.spec.ts e2e/source-batch.spec.ts
+    e2e/source-citation.spec.ts e2e/source-format.spec.ts
+    e2e/source-metadata.spec.ts e2e/sensitivity.spec.ts
+    e2e/sources-organization.spec.ts` — 15 passed.
