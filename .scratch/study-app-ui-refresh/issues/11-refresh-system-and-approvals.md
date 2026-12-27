@@ -52,3 +52,9 @@ Preserve existing System and Approvals behavior, copy, and stable test IDs.
     validation focus/ARIA behavior.
   - Temporary Vite config, screenshots, browser artifacts, and dev server
     removed before commit.
+- Merged `feat/study-app-ui-refresh` in `0d76523` (`Merge branch
+  'feat/study-app-ui-refresh' into
+  ticket/11-refresh-system-and-approvals`), keeping both the new
+  `panelTitleClass` and the wrapped `sectionTitleClass` plus the refreshed
+  `TechnicalDetails`. Post-merge `npm --prefix frontend run build` passed and the
+  serialized Playwright run added `source-viewer` coverage (8 specs, 32 passed).
