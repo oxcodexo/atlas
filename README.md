@@ -35,19 +35,26 @@ recorded in [`docs/adr/`](docs/adr/), and the shared vocabulary is in
 | `study` | `http://127.0.0.1:8000` | FastAPI API and the built React study app |
 | `gateway` | `http://127.0.0.1:18789`, `http://127.0.0.1:18790` | OpenClaw Gateway / Control UI and isolated widget sandbox |
 | `router` | `http://127.0.0.1:20128` | 9Router dashboard and OpenAI-compatible API |
+| `caddy` | public TCP `80`, `443` (opt-in) | Caddy TLS edge for exact DuckDNS hostnames |
 | `db` | internal `data` network only | PostgreSQL 17 + pgvector |
 | `worker` | internal networks only | Postgres-backed job consumer and Docling ingestion |
 | `sandbox` | internal `sandbox` network only | Isolated runner for registered pytest code exercises |
 
-Only the loopback ports above are published. `db` and `worker` are never
-reachable from the host network. The worker joins the `edge` network without a
-published port so Docling can download its OCR models and LlamaParse can be
-reached when a key is configured. The `sandbox` runner has no internet access
-and is the only service with the Docker socket; it starts code-exercise
-containers with no network, a read-only root, tmpfs workspaces, and a non-root
-user. To reach the study app and Control UI from another device on a Tailscale
-tailnet, opt in with [Tailscale Serve](#remote-access-with-tailscale); no public
-port is opened.
+Application services publish only loopback ports; `db`, `worker`, and `sandbox`
+have no host ports. The worker joins the `edge` network without a published
+port so Docling can download its OCR models and LlamaParse can be reached when a
+key is configured. The `sandbox` runner has no internet access and is the only
+service with the Docker socket; it starts code-exercise containers with no
+network, a read-only root, tmpfs workspaces, and a non-root user.
+
+The optional Caddy edge publishes TCP 80/443 for a VPS deployment with a
+DuckDNS base name. It serves only `https://study.<base>.duckdns.org` (Study app
+and API plus public `/connect`), `https://mcp.<base>.duckdns.org/mcp`,
+`https://auth.<base>.duckdns.org`, `https://ctrl.<base>.duckdns.org`, and
+`https://sandbox.<base>.duckdns.org`; every other host and path returns 404 at
+the edge. `/mcp/{scope}` owner endpoints and API docs stay private inside the
+Docker network, and 9Router (`127.0.0.1:20128`) is never exposed publicly. See
+[Public deployment with DuckDNS and Caddy](#public-deployment-with-duckdns-and-caddy).
 
 ## Requirements
 
@@ -101,33 +108,34 @@ To change the local password:
 docker compose run --rm study atlas user-set-password
 ```
 
-### Remote access with Tailscale
+### Public deployment with DuckDNS and Caddy
 
-The default stack is loopback-only. To reach the study app and OpenClaw Control
-UI from another device on your tailnet, with no public port:
+The default stack is loopback-only. To serve it from a VPS with a free DuckDNS
+base name, point the DuckDNS A record at the VPS, allow TCP 80/443 in the VPS
+firewall, set `ATLAS_DUCKDNS_BASE=atlas-demo.duckdns.org` in `.env`, and start
+the Caddy edge:
 
 ```bash
-./scripts/tailscale-serve.sh enable
+docker compose up -d caddy
 ```
 
-The script serves `https://<host>.<tailnet>.ts.net/` for the study app,
-`https://<host>.<tailnet>.ts.net:8443/` for the Control UI, and
-`https://<host>.<tailnet>.ts.net:9443/` for the dashboard widget sandbox,
-points citation links at the tailnet origin, marks cookies `Secure` on HTTPS,
-adds the tailnet Control UI origin to the gateway allowlist without removing
-the loopback origins, and sets the dedicated widget sandbox origin. It reuses
-the running stack's Compose files (so `make dev` keeps its overlay) and
-recreates `gateway` and `study`; the local `http://127.0.0.1:8000` workflow
-keeps working.
-
-Verify from a second tailnet device: login and the Secure session cookie, source
-viewing and citation deep links, the wiki, the merged System page and Approvals,
-the Open ATLAS link, and a Control UI chat with the gateway token, including a
-quiz attempt and the pinned progress widget. Audit with
-`./scripts/tailscale-serve.sh status` and disable with
-`./scripts/tailscale-serve.sh disable`. The full enable, disable, audit, and
-remote verification checklist is in the
-[operations guide](docs/operations.md#remote-access-with-tailscale).
+Caddy obtains automatic Let's Encrypt HTTP-01 certificates for `study`, `mcp`,
+`auth`, `ctrl`, and `sandbox` under that base and proxies only the exact paths
+listed in the [operations guide](docs/operations.md#public-deployment-with-duckdns-and-caddy).
+`ATLAS_PUBLIC_BASE_URL`, `ATLAS_CONTROL_UI_ORIGIN`, and `ATLAS_SANDBOX_ORIGIN`
+derive as `https://study.<base>.duckdns.org`, `https://ctrl.<base>.duckdns.org`,
+and `https://sandbox.<base>.duckdns.org` unless explicitly overridden. HTTPS
+sessions get Secure cookies, citation links use the public Study origin, and
+the gateway allowlist includes the public Control UI origin. The Caddy edge
+adds HSTS and security headers, rate-limits public login and Control UI traffic,
+blocks `/mcp/*` and API docs on the Study host, and leaves the widget sandbox
+embeddable on its distinct origin. 9Router and the loopback UIs stay private;
+reach them with an SSH tunnel (for example
+`ssh -L 8000:127.0.0.1:8000 -L 20128:127.0.0.1:20128 <user>@<vps>`). Changing
+hostnames later means updating `ATLAS_DUCKDNS_BASE`, recreating the services,
+and letting Caddy issue new certificates. The full setup, firewall, verification,
+and hostname-rotation checklist is in the
+[operations guide](docs/operations.md#public-deployment-with-duckdns-and-caddy).
 
 ### MCP surface
 
@@ -704,7 +712,7 @@ frontend/           React + Vite study shell and Playwright smoke tests
 docs/adr/           architecture decision records
 docs/operations.md  setup, health, storage, Git history, and secret-handling notes
 tests/              API/auth/worker/ingestion/wiki tests against real PostgreSQL
-compose.yaml        loopback-only local stack
+compose.yaml        Compose stack with loopback services and optional Caddy edge
 ```
 
 ## Scope boundaries
@@ -715,5 +723,6 @@ legacy URLs show a moved-to-ATLAS-chat notice or redirect to the surviving
 destination, while quiz and progress API endpoints stay available to ATLAS chat.
 The schema and service boundaries remain deliberately small so later work can
 land without reshaping auth, the worker, the source pipeline, the wiki write
-path, or the MCP read surface. Optional remote access is provided by
-`scripts/tailscale-serve.sh`; it does not change the loopback-only defaults.
+path, or the MCP read surface. Public VPS exposure is opt-in through the Caddy
+edge and exact DuckDNS hostnames; the default Compose stack keeps every
+application port loopback-only and 9Router private.

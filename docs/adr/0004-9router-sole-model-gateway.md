@@ -1,6 +1,6 @@
 # ADR-0004: 9Router as the sole model and embedding gateway
 
-- Status: Accepted
+- Status: Accepted; confirmed 2026-12-27 by ADR-0018 (9Router remains loopback-only with no public Caddy hostname)
 - Date: 2026-12-05
 
 ## Context
@@ -19,7 +19,9 @@ credentials live in 9Router, not in application code or agent prompts.
 
 Rules:
 
-- The dashboard is loopback-only. No public model endpoint is exposed.
+- The dashboard is loopback-only at `http://127.0.0.1:20128`. No public model
+  endpoint is exposed; ADR-0018's Caddy edge has no 9Router hostname, so
+  administration uses an SSH tunnel.
 - Provider access uses configured API keys or supported OAuth; there is no
   credential scraping, cookie extraction, or provider browser automation.
 - There is no second router and no silent fallback endpoint. A provider failure

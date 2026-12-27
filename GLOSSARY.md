@@ -395,18 +395,60 @@ prepared in v1.
 
 ## Runtime and operations
 
-**Gateway** — The OpenClaw Gateway container, exposed on `127.0.0.1:18789`
-(Control UI) and `127.0.0.1:18790` (widget sandbox). Owns agent sessions,
-prompts, workspaces, and delegation.
+**Caddy edge** — The opt-in `caddy` service in `compose.yaml` that publishes
+TCP 80/443 on a VPS, obtains per-host Let's Encrypt HTTP-01 certificates, and
+proxies only the exact `study.<base>`, `mcp.<base>`, `auth.<base>`,
+`ctrl.<base>`, and `sandbox.<base>` routes. It stores certificates and state
+in the `caddy-data` and `caddy-config` volumes, adds HSTS and security headers,
+strips spoofed forwarding headers, and applies edge rate limits; unknown hosts
+and paths return 404.
+
+**DuckDNS base** — The bare hostname in `ATLAS_DUCKDNS_BASE`, such as
+`atlas-demo.duckdns.org`, whose IPv4 A record points at the VPS. The five
+public subdomains use that base; leaving it blank or setting `localhost` keeps
+the loopback-only local stack.
+
+**Public origin** — An exact `http(s)` origin configured or derived for a
+public deployment: `ATLAS_PUBLIC_BASE_URL` (`https://study.<base>`),
+`ATLAS_CONTROL_UI_ORIGIN` (`https://ctrl.<base>`), or `ATLAS_SANDBOX_ORIGIN`
+(`https://sandbox.<base>`). Blank values derive from `ATLAS_DUCKDNS_BASE`, and
+non-empty overrides are validated as exact origins without paths, queries, or
+credentials.
+
+**Friend MCP endpoint** — The public read-only MCP boundary under
+`https://mcp.<base>.duckdns.org/mcp`. It uses friend credentials scoped to
+explicit courses and exposes only course-content reads; internal owner
+`/mcp/{scope}` endpoints stay inside the Docker network and are blocked at the
+public Study host.
+
+**Friend API key** — An owner-issued, named, read-only friend credential with
+explicit course scopes and optional expiry. Only its hash is stored at rest,
+the plaintext is shown once, it can be narrowed or revoked immediately, and it
+can authorize an OAuth client through the consent page.
+
+**OAuth authorization server** — The built-in OAuth 2.1 authorization server on
+`https://auth.<base>.duckdns.org`, with metadata at
+`/.well-known/oauth-authorization-server` and
+`/.well-known/openid-configuration` and the exact flow endpoints `/authorize`,
+`/consent`, `/token`, `/register`, and `/revoke`. It requires PKCE S256 and
+lets a friend paste a friend API key on the consent page to authorize a client.
+
+**Gateway** — The OpenClaw Gateway container, exposed on the loopback hosts
+`127.0.0.1:18789` (Control UI) and `127.0.0.1:18790` (widget sandbox), and
+optionally reachable over HTTPS through the Caddy `ctrl.<base>` and
+`sandbox.<base>` hosts. Owns agent sessions, prompts, workspaces, and
+delegation.
 
 **Widget sandbox** — The OpenClaw dedicated sandbox listener at
 `127.0.0.1:18790` (Gateway port + 1). It serves dashboard widget iframe HTML
 and public renderer assets only, never Control UI routes or user data. Browsers
 load pinned dashboard widgets from `mcp.apps.sandboxOrigin`, configured by
-`ATLAS_TAILSCALE_SANDBOX_ORIGIN` (loopback default
-`http://127.0.0.1:18790`; Tailscale Serve uses
-`https://<host>.<tailnet>.ts.net:9443`). `mcp.apps.enabled` stays off; this is
-not the MCP Apps bridge or custom plugin UI.
+`ATLAS_SANDBOX_ORIGIN` (loopback default `http://127.0.0.1:18790`; a public
+deployment derives `https://sandbox.<base>.duckdns.org` from
+`ATLAS_DUCKDNS_BASE`). The Caddy sandbox host deliberately omits frame-blocking
+headers so the distinct origin can be embedded by the Control UI.
+`mcp.apps.enabled` stays off; this is not the MCP Apps bridge or custom plugin
+UI.
 
 **Chat-first UI tools** — The OpenClaw built-ins enabled for ATLAS only:
 `ask_user` (structured questions and chat approvals), `show_widget` (inline and
@@ -418,7 +460,9 @@ not be denied. The policy lives in `docker/openclaw.json`, which is mounted
 read-only into the gateway: edit the file, run the OpenClaw config tests, then
 recreate the gateway.
 
-**Router** — The 9Router container, exposed only at `127.0.0.1:20128`.
+**Router** — The 9Router container, exposed only at `127.0.0.1:20128`. It has no
+public Caddy hostname and stays reachable only through an SSH tunnel for
+administration.
 
 **Worker** — The Python process that consumes the PostgreSQL job table using
 `FOR UPDATE SKIP LOCKED`, with bounded retries, exponential backoff, and a
@@ -449,7 +493,8 @@ Cloud models receive `course` content only through 9Router; personal and
 restricted content never leaves the machine.
 
 **Compose stack** — The single-host Docker Compose project in `compose.yaml`:
-`db`, `migrate`, `study`, `worker`, `sandbox`, `gateway`, and `router`. Only
-loopback ports are published; `db` and `worker` stay on the internal `data`
-network, and the sandbox runner stays on the internal `sandbox` network with no
-internet access.
+`db`, `migrate`, `study`, `worker`, `sandbox`, `gateway`, `router`, and the
+opt-in `caddy` edge. Application services publish only loopback ports; Caddy is
+the only service allowed to publish public TCP 80/443; `db` and `worker` stay
+on the internal `data` network, and the sandbox runner stays on the internal
+`sandbox` network with no internet access.

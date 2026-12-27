@@ -78,6 +78,29 @@ EOF
   chmod 600 "$plugin_dir/.mcp.json"
 done
 
+# Derive generic public origins from the DuckDNS base unless the operator set
+# exact overrides. Compose passes blank values when .env leaves them unset, so
+# do not trust an empty environment value as an origin.
+base=$(printenv ATLAS_DUCKDNS_BASE || true)
+base=$(printf '%s' "$base" | tr '[:upper:]' '[:lower:]')
+if [ -n "$base" ] && [ "$base" != "localhost" ]; then
+  derived_control_ui_origin="https://ctrl.$base"
+  derived_sandbox_origin="https://sandbox.$base"
+else
+  derived_control_ui_origin="http://127.0.0.1:18789"
+  derived_sandbox_origin="http://127.0.0.1:18790"
+fi
+control_ui_origin=$(printenv ATLAS_CONTROL_UI_ORIGIN || true)
+if [ -z "$control_ui_origin" ]; then
+  control_ui_origin="$derived_control_ui_origin"
+fi
+sandbox_origin=$(printenv ATLAS_SANDBOX_ORIGIN || true)
+if [ -z "$sandbox_origin" ]; then
+  sandbox_origin="$derived_sandbox_origin"
+fi
+export ATLAS_CONTROL_UI_ORIGIN="$control_ui_origin"
+export ATLAS_SANDBOX_ORIGIN="$sandbox_origin"
+
 exec node /app/dist/index.js gateway \
   --bind "${OPENCLAW_GATEWAY_BIND:-lan}" \
   --port "${OPENCLAW_GATEWAY_PORT:-18789}"

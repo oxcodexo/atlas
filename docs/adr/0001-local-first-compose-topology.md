@@ -1,6 +1,6 @@
 # ADR-0001: Local-first single-host Compose topology
 
-- Status: Accepted; amended 2026-12-19 by ADR-0016 (gateway widget sandbox loopback port)
+- Status: Accepted; amended 2026-12-19 by ADR-0016 (gateway widget sandbox loopback port); amended 2026-12-27 by ADR-0018 (opt-in public Caddy edge with DuckDNS hostnames)
 - Date: 2026-12-05
 
 ## Context
@@ -52,8 +52,9 @@ directly.
   redesign of the stack.
 - Docker is a hard requirement for the full stack. Backend tests and the
   Playwright smoke test still use testcontainers, so they require Docker too.
-- Tailscale later exposes the existing loopback services through a tailnet; no
-  public port is opened now.
+- The default stack opens no public port. ADR-0018 later adds an opt-in Caddy
+  edge with exact DuckDNS hostnames for public HTTPS access while keeping the
+  loopback defaults and 9Router private.
 
 ## Alternatives considered
 

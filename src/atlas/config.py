@@ -7,6 +7,7 @@ mounted.
 
 from __future__ import annotations
 
+import re
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal
@@ -31,10 +32,17 @@ class Settings(BaseSettings):
     environment: str = "local"
     log_level: str = "INFO"
 
+    # Base hostname for the public VPS ingress (for example
+    # ``atlas-demo.duckdns.org``; ``localhost`` keeps local loopback defaults).
+    # Blank or unset public origin settings are derived from this base.
+    duckdns_base: str = ""
     public_base_url: str = "http://127.0.0.1:8000"
     control_ui_origin: str = "http://127.0.0.1:18789"
     sandbox_origin: str = "http://127.0.0.1:18790"
     extra_allowed_origins: str = ""
+    # Interactive API docs and the OpenAPI schema are disabled by default so a
+    # public deployment never exposes them; the Caddy edge blocks them too.
+    api_docs_enabled: bool = False
     # ``auto`` marks cookies Secure only when the request arrives over HTTPS,
     # so direct loopback HTTP keeps working while a TLS-terminating reverse
     # proxy gets Secure cookies. ``true``/``false`` force the class of service.
@@ -232,6 +240,26 @@ class Settings(BaseSettings):
         if self.embedding_dimension is not None and self.embedding_dimension <= 0:
             raise ValueError("ATLAS_EMBEDDING_DIMENSION must be a positive integer when set")
 
+        self.duckdns_base = _validate_duckdns_base(self.duckdns_base)
+        origin_specs = (
+            ("public_base_url", "http://127.0.0.1:8000", "study"),
+            ("control_ui_origin", "http://127.0.0.1:18789", "ctrl"),
+            ("sandbox_origin", "http://127.0.0.1:18790", "sandbox"),
+        )
+        public_hosts = bool(self.duckdns_base) and self.duckdns_base != "localhost"
+        for field, loopback_default, subdomain in origin_specs:
+            value = getattr(self, field)
+            # A blank value (as passed by Compose when no override is set) or
+            # an omitted field derives from the configured public base.
+            if field not in self.model_fields_set or not value.strip():
+                setattr(
+                    self,
+                    field,
+                    f"https://{subdomain}.{self.duckdns_base}"
+                    if public_hosts
+                    else loopback_default,
+                )
+
         self.public_base_url = _validate_origin(self.public_base_url, "ATLAS_PUBLIC_BASE_URL")
         self.control_ui_origin = _validate_origin(self.control_ui_origin, "ATLAS_CONTROL_UI_ORIGIN")
         self.sandbox_origin = _validate_origin(self.sandbox_origin, "ATLAS_SANDBOX_ORIGIN")
@@ -330,6 +358,28 @@ class Settings(BaseSettings):
     @property
     def backup_config_dir_list(self) -> list[str]:
         return [item.strip() for item in self.backup_config_dirs.split(",") if item.strip()]
+
+
+def _validate_duckdns_base(value: str) -> str:
+    """Validate a bare public base hostname such as ``name.duckdns.org``."""
+
+    candidate = value.strip().lower()
+    if not candidate:
+        return ""
+    if candidate == "localhost":
+        return candidate
+    labels = candidate.split(".")
+    valid_label = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+    if (
+        len(labels) < 2
+        or len(candidate) > 253
+        or any(not valid_label.fullmatch(label) for label in labels)
+    ):
+        raise ValueError(
+            "ATLAS_DUCKDNS_BASE must be a bare base hostname such as "
+            f"name.duckdns.org or localhost, got {value!r}"
+        )
+    return candidate
 
 
 def _validate_origin(value: str, env_name: str) -> str:

@@ -72,7 +72,7 @@ async def test_https_login_sets_secure_session_and_csrf_cookies(app) -> None:
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(
         transport=transport,
-        base_url="https://atlas-test.tailnet.ts.net",
+        base_url="https://study.atlas-test.example",
     ) as secure_client:
         csrf_response = await secure_client.get("/api/auth/csrf")
         csrf_cookie = next(
@@ -87,7 +87,7 @@ async def test_https_login_sets_secure_session_and_csrf_cookies(app) -> None:
             json={"username": "student", "password": TEST_PASSWORD},
             headers={
                 "X-CSRF-Token": csrf_response.json()["csrf_token"],
-                "Origin": "https://atlas-test.tailnet.ts.net",
+                "Origin": "https://study.atlas-test.example",
             },
         )
         assert response.status_code == 200

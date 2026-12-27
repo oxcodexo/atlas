@@ -248,7 +248,8 @@ def test_control_ui_allows_loopback_and_configured_public_origins() -> None:
     assert "http://127.0.0.1:18789" in origins
     assert "http://localhost:18789" in origins
     assert EXPECTED_ENV["ATLAS_CONTROL_UI_ORIGIN"] in origins
-    assert not any("tailnet" in origin or ":8443" in origin for origin in origins)
+    assert all(origin.startswith(("http://", "https://")) for origin in origins)
+    assert not any(":8443" in origin or ":9443" in origin for origin in origins)
 
 
 def test_widget_sandbox_uses_a_dedicated_origin_routed_to_the_sandbox_listener() -> None:
@@ -260,7 +261,7 @@ def test_widget_sandbox_uses_a_dedicated_origin_routed_to_the_sandbox_listener()
     assert apps.get("enabled", False) is False
     assert apps["sandboxOrigin"] != EXPECTED_ENV["ATLAS_CONTROL_UI_ORIGIN"]
     assert apps["sandboxOrigin"].startswith("https://")
-    assert not apps["sandboxOrigin"].endswith(":9443")
+    assert not apps["sandboxOrigin"].endswith((":8443", ":9443"))
 
 
 def test_provider_declares_one_budgeted_model_connection_per_agent() -> None:
@@ -806,11 +807,9 @@ def test_compose_passes_every_agent_secret_and_mounts_the_scope_guard() -> None:
     volumes = gateway["volumes"]
 
     assert environment["ATLAS_ROUTER_API_KEY"] == "${ATLAS_ROUTER_API_KEY:-}"
-    assert (
-        environment["ATLAS_CONTROL_UI_ORIGIN"]
-        == "${ATLAS_CONTROL_UI_ORIGIN:-http://127.0.0.1:18789}"
-    )
-    assert environment["ATLAS_SANDBOX_ORIGIN"] == "${ATLAS_SANDBOX_ORIGIN:-http://127.0.0.1:18790}"
+    assert environment["ATLAS_DUCKDNS_BASE"] == "${ATLAS_DUCKDNS_BASE:-}"
+    assert environment["ATLAS_CONTROL_UI_ORIGIN"] == "${ATLAS_CONTROL_UI_ORIGIN:-}"
+    assert environment["ATLAS_SANDBOX_ORIGIN"] == "${ATLAS_SANDBOX_ORIGIN:-}"
     for scope in AGENT_IDS:
         key = f"ATLAS_{scope.upper()}_MCP_TOKEN"
         assert environment[key] == f"${{{key}:-}}"
@@ -835,10 +834,12 @@ def test_env_example_documents_every_agent_secret() -> None:
         assert f"ATLAS_{scope.upper()}_MCP_TOKEN=" in env_example
     for agent_id, model in DEFAULT_MODEL_ENV.items():
         assert f"{agent_id}={model}" in env_example
-    assert "ATLAS_CONTROL_UI_ORIGIN=http://127.0.0.1:18789" in env_example
-    assert "ATLAS_SANDBOX_ORIGIN=http://127.0.0.1:18790" in env_example
+    assert "ATLAS_DUCKDNS_BASE=\n" in env_example
+    assert "ATLAS_PUBLIC_BASE_URL=\n" in env_example
+    assert "ATLAS_CONTROL_UI_ORIGIN=\n" in env_example
+    assert "ATLAS_SANDBOX_ORIGIN=\n" in env_example
+    assert "ATLAS_API_DOCS_ENABLED=false" in env_example
     assert "ATLAS_EXTRA_ALLOWED_ORIGINS=" in env_example
-    assert "ATLAS_TAILSCALE_" not in env_example
     assert "ATLAS_COOKIE_SECURE=auto" in env_example
 
 
@@ -847,19 +848,17 @@ def test_compose_passes_generic_public_origins_to_study_and_gateway() -> None:
     study_env = compose["services"]["study"]["environment"]
     gateway_env = compose["services"]["gateway"]["environment"]
 
-    assert study_env["ATLAS_PUBLIC_BASE_URL"] == "${ATLAS_PUBLIC_BASE_URL:-http://127.0.0.1:8000}"
-    assert (
-        study_env["ATLAS_CONTROL_UI_ORIGIN"] == "${ATLAS_CONTROL_UI_ORIGIN:-http://127.0.0.1:18789}"
-    )
-    assert study_env["ATLAS_SANDBOX_ORIGIN"] == "${ATLAS_SANDBOX_ORIGIN:-http://127.0.0.1:18790}"
+    assert study_env["ATLAS_DUCKDNS_BASE"] == "${ATLAS_DUCKDNS_BASE:-}"
+    assert study_env["ATLAS_PUBLIC_BASE_URL"] == "${ATLAS_PUBLIC_BASE_URL:-}"
+    assert study_env["ATLAS_CONTROL_UI_ORIGIN"] == "${ATLAS_CONTROL_UI_ORIGIN:-}"
+    assert study_env["ATLAS_SANDBOX_ORIGIN"] == "${ATLAS_SANDBOX_ORIGIN:-}"
     assert study_env["ATLAS_EXTRA_ALLOWED_ORIGINS"] == "${ATLAS_EXTRA_ALLOWED_ORIGINS:-}"
-    assert (
-        gateway_env["ATLAS_CONTROL_UI_ORIGIN"]
-        == "${ATLAS_CONTROL_UI_ORIGIN:-http://127.0.0.1:18789}"
-    )
-    assert gateway_env["ATLAS_SANDBOX_ORIGIN"] == "${ATLAS_SANDBOX_ORIGIN:-http://127.0.0.1:18790}"
+    assert gateway_env["ATLAS_DUCKDNS_BASE"] == "${ATLAS_DUCKDNS_BASE:-}"
+    assert gateway_env["ATLAS_CONTROL_UI_ORIGIN"] == "${ATLAS_CONTROL_UI_ORIGIN:-}"
+    assert gateway_env["ATLAS_SANDBOX_ORIGIN"] == "${ATLAS_SANDBOX_ORIGIN:-}"
+    legacy_prefix = "ATLAS_" + "TAIL" + "SCALE_"
     for path in (CONFIG_PATH, COMPOSE_PATH, ENV_EXAMPLE_PATH):
-        assert "ATLAS_TAILSCALE_" not in path.read_text(encoding="utf-8")
+        assert legacy_prefix not in path.read_text(encoding="utf-8")
 
 
 def test_smoke_routes_one_question_per_course_and_checks_the_delegation_audit() -> None:

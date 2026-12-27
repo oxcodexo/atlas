@@ -137,6 +137,7 @@ before copying `src/`, so later source-only rebuilds reuse the dependency layer.
 
 | Service | Address | Network |
 |---|---|---|
+| `caddy` | public TCP 80/443 when the Caddy edge is started | `edge` |
 | `study` | `http://127.0.0.1:8000` | `edge`, `data`, `sandbox` |
 | `gateway` | `http://127.0.0.1:18789` (Control UI), `http://127.0.0.1:18790` (widget sandbox) | `edge` |
 | `router` | `http://127.0.0.1:20128` | `edge` |
@@ -151,9 +152,10 @@ download OCR models on first use, and the optional LlamaParse fallback needs
 outbound HTTPS. `sandbox` is also internal and holds only the runner and the
 study service; the runner starts exercise containers with no network at all.
 Only the runner mounts `/var/run/docker.sock`; the study API, worker, gateway,
-and router never do. Only loopback ports are published. Do not change these
-mappings to `0.0.0.0` for convenience; remote access uses Tailscale Serve (see
-[Remote access with Tailscale](#remote-access-with-tailscale)).
+and router never do. Application services publish only loopback ports. Do not
+change these mappings to `0.0.0.0` for convenience; public HTTPS access is
+opt-in through the Caddy edge with exact DuckDNS hostnames (see
+[Public deployment with DuckDNS and Caddy](#public-deployment-with-duckdns-and-caddy)).
 
 OpenClaw serves dashboard widgets from a dedicated widget sandbox listener on
 Gateway port + 1 (`18790`), separate from the authenticated Control UI on
@@ -162,152 +164,275 @@ renderer assets, never Control UI routes or user data. Both ports stay
 loopback-only by default; the browser resolves the sandbox origin from
 `mcp.apps.sandboxOrigin`.
 
-## Remote access with Tailscale
+## Public deployment with DuckDNS and Caddy
 
-The default Compose stack publishes only `127.0.0.1` ports, so nothing is
-reachable from another device until Tailscale Serve is deliberately enabled.
-Serve exposes the study app, OpenClaw Control UI, and widget sandbox origin over
-HTTPS to the tailnet only. It never enables Funnel and opens no public port.
+The default Compose stack remains loopback-only. For a VPS deployment, the
+opt-in `caddy` service in `compose.yaml` publishes TCP 80 and TCP 443,
+terminates HTTPS with automatic per-host Let's Encrypt certificates, and serves
+only five exact hostnames under one DuckDNS base name. Every other host and
+path returns 404 at the edge; 9Router and the internal per-scope MCP endpoints
+are never published.
+
+### Topology and public routes
+
+| Public URL | Upstream | Allowed paths |
+|---|---|---|
+| `https://study.atlas-demo.duckdns.org` | `study:8000` | Study SPA and `/api/*` owner auth, `/login`, `/connect`, `/assets/*`, `/health`, and the SPA's client routes; `/mcp`, `/mcp/*`, `/docs`, `/redoc`, and `/openapi.json` are blocked |
+| `https://mcp.atlas-demo.duckdns.org/mcp` | `study:8000` | Exact `/mcp`, `/.well-known/oauth-protected-resource/mcp`, and `/.well-known/oauth-protected-resource` |
+| `https://auth.atlas-demo.duckdns.org` | `study:8000` | Exact OAuth metadata and flow endpoints: `/.well-known/oauth-authorization-server`, `/.well-known/openid-configuration`, `/authorize`, `/consent`, `/token`, `/register`, `/revoke` |
+| `https://ctrl.atlas-demo.duckdns.org` | `gateway:18789` | OpenClaw Control UI, including WebSocket upgrades, with an edge rate limit |
+| `https://sandbox.atlas-demo.duckdns.org` | `gateway:18790` | OpenClaw widget sandbox only, on its distinct origin, without frame-blocking headers or a rate limit |
+
+The Caddy edge adds `Strict-Transport-Security` with
+`max-age=31536000; includeSubDomains`, `X-Content-Type-Options: nosniff`,
+`Referrer-Policy: strict-origin-when-cross-origin`,
+`Permissions-Policy: camera=(), microphone=(), geolocation=()`, and removes the
+`Server` header. Study, MCP, auth, and Control UI responses also send
+`X-Frame-Options: DENY`; the widget sandbox deliberately omits that header,
+`frame-ancestors`, and `Content-Security-Policy` so its iframe works on the
+Control UI origin. `/openapi.json` and interactive `/docs` and `/redoc` stay
+disabled by default in the Study service as well as blocked at Caddy.
 
 ### Prerequisites
 
-- Tailscale is installed, signed in, and connected on the Docker host.
-- HTTPS certificates are enabled for the tailnet in the Tailscale admin console
-  (DNS page). Serve uses the automatic `<host>.<tailnet>.ts.net` certificate.
-- The operator can run `tailscale serve`. On Linux, grant that once with
-  `sudo tailscale set --operator="$USER"` if plain `tailscale status` works but
-  Serve commands ask for root.
-- The stack has been initialized with `make init` and started with `make up` or
+- A VPS with Docker Engine and Compose v2, and an SSH login that can run
+  `docker compose` in the repository checkout.
+- A free DuckDNS base such as `atlas-demo.duckdns.org` whose IPv4 A record
+  points at the VPS. DuckDNS resolves the `study`, `mcp`, `auth`, `ctrl`, and
+  `sandbox` sub-subdomains to the same IPv4 address.
+- Inbound TCP 80 and TCP 443 reachable from the internet. TCP 80 is required
+  for the Let's Encrypt HTTP-01 challenge and HTTP-to-HTTPS redirects; TCP 443
+  serves HTTPS. Do not open ports 8000, 18789, 18790, or 20128 publicly.
+- The stack initialized with `make init` and started with `make up` or
   `make dev`.
 
-### Enable
+### Point DuckDNS at the VPS and open the firewall
+
+Run the DuckDNS update once from the VPS (or any machine) to publish the VPS
+IPv4 address. Keep the token out of Git and shell history where possible:
 
 ```bash
-./scripts/tailscale-serve.sh enable
+curl "https://www.duckdns.org/update?domains=atlas-demo&token=<YOUR_DUCKDNS_TOKEN>&ip=<VPS_IPV4>"
 ```
 
-The script writes these values to `.env`, recreates `gateway` and `study`
-(reusing the Compose files that created the running stack, so a `make dev`
-stack keeps its overlay), and then serves:
+Replace `atlas-demo` with your DuckDNS subdomain name, `<YOUR_DUCKDNS_TOKEN>`
+with the token shown in the DuckDNS account, and `<VPS_IPV4>` with the VPS
+address. Do not commit the DuckDNS token to `.env`, this repository, or docs.
+Verify that the base and all five names resolve to the VPS:
 
-| Tailnet URL | Loopback target |
-|---|---|
-| `https://<host>.<tailnet>.ts.net/` | `http://127.0.0.1:8000` |
-| `https://<host>.<tailnet>.ts.net:8443/` | `http://127.0.0.1:18789` |
-| `https://<host>.<tailnet>.ts.net:9443/` (widget sandbox) | `http://127.0.0.1:18790` |
+```bash
+for host in study mcp auth ctrl sandbox; do
+  getent hosts "$host.atlas-demo.duckdns.org"
+done
+```
+
+On a VPS running UFW, allow only the public web ports:
+
+```bash
+sudo ufw allow 80/tcp
+sudo ufw allow 443/tcp
+sudo ufw status
+```
+
+The Caddy service needs TCP 80 and TCP 443; the loopback application ports stay
+closed at the firewall. Keep SSH access restricted to your own administration
+addresses or key-based login as usual.
+
+### Configure public origins
+
+Set the DuckDNS base in `.env` and leave the three origin variables blank so
+Study, worker, and gateway derive the exact public origins:
 
 ```text
-ATLAS_PUBLIC_BASE_URL=https://<host>.<tailnet>.ts.net
+ATLAS_DUCKDNS_BASE=atlas-demo.duckdns.org
+ATLAS_PUBLIC_BASE_URL=
+ATLAS_CONTROL_UI_ORIGIN=
+ATLAS_SANDBOX_ORIGIN=
+ATLAS_API_DOCS_ENABLED=false
+ATLAS_EXTRA_ALLOWED_ORIGINS=
 ATLAS_COOKIE_SECURE=auto
-ATLAS_TAILSCALE_CONTROL_UI_ORIGIN=https://<host>.<tailnet>.ts.net:8443
-ATLAS_TAILSCALE_SANDBOX_ORIGIN=https://<host>.<tailnet>.ts.net:9443
 ```
 
-`ATLAS_PUBLIC_BASE_URL` makes citation links point at the tailnet origin.
-`ATLAS_COOKIE_SECURE=auto` marks the session and CSRF cookies `Secure` when the
-request arrives over HTTPS; direct loopback HTTP keeps non-Secure cookies.
-Uvicorn trusts forwarded headers only from loopback and private Docker
-networks. Tailscale Serve reaches the loopback-published port through the
-Docker bridge and overwrites `X-Forwarded-For` with the real tailnet peer, so
-`X-Forwarded-Proto: https` produces the HTTPS scheme and login rate limits key
-on the tailnet client. The gateway adds the tailnet Control UI origin to
-`controlUi.allowedOrigins`; the loopback origins stay allowlisted.
-`ATLAS_TAILSCALE_SANDBOX_ORIGIN` is written into `mcp.apps.sandboxOrigin`, so
-pinned dashboard widgets load their isolated iframe from the dedicated HTTPS
-origin on port `9443` instead of guessing the Gateway host and port. The
-tailnet widget sandbox origin must stay distinct from the Control UI origin;
-the local default is `http://127.0.0.1:18790`.
+With `ATLAS_DUCKDNS_BASE` set, blank values resolve as follows:
 
-The study app's **Open ATLAS** link follows the browser host: loopback opens
-`http://127.0.0.1:18789/chat/atlas` or `http://localhost:18789/chat/atlas`,
-while an HTTPS tailnet origin opens the pinned port `8443` at the same
-`/chat/atlas` path. The 9Router dashboard link is shown only on loopback;
-9Router is not exposed remotely by this script.
+| Variable | Derived value |
+|---|---|
+| `ATLAS_PUBLIC_BASE_URL` | `https://study.atlas-demo.duckdns.org` |
+| `ATLAS_CONTROL_UI_ORIGIN` | `https://ctrl.atlas-demo.duckdns.org` |
+| `ATLAS_SANDBOX_ORIGIN` | `https://sandbox.atlas-demo.duckdns.org` |
 
-### Remote verification checklist
+`ATLAS_PUBLIC_BASE_URL` is used for citation and approval links and for CSRF
+and CORS origin checks; `ATLAS_CONTROL_UI_ORIGIN` is added to the gateway's
+Control UI allowed origins and is the target of the Study app's **Open ATLAS**
+link; `ATLAS_SANDBOX_ORIGIN` is written to `mcp.apps.sandboxOrigin` for pinned
+widget iframes. The loopback defaults remain in place when
+`ATLAS_DUCKDNS_BASE` is blank or `localhost`. Explicit non-empty origin values
+override the derivation after validation as exact `http(s)` origins with no
+path, query, or credentials; use `ATLAS_EXTRA_ALLOWED_ORIGINS` only for
+additional exact comma-separated origins. The values returned by
+`https://study.atlas-demo.duckdns.org/api/config` are the resolved origins.
 
-Run this from a second device that is signed in to the same tailnet, not from
-the Docker host:
-
-- [ ] Open `https://<host>.<tailnet>.ts.net/` and confirm the study login page
-      loads over HTTPS with a valid certificate.
-- [ ] Log in and confirm **Wiki** appears. In browser devtools, the
-      `atlas_session` cookie is `Secure`, `HttpOnly`, and `SameSite=Lax`; the
-      `atlas_csrf` cookie is `Secure` and readable by the page.
-- [ ] Open **Sources**, upload or open an existing source, and use the
-      source viewer to page through the document.
-- [ ] Follow a citation deep link and confirm the source page opens with the
-      quoted box highlighted.
-- [ ] Open **Wiki**, browse a course index and a page, run the merged search,
-      and run lint.
-- [ ] Open **System**, confirm health, model doctor, backups, audit, usage, and
-      the **Approvals** page; check the pending-approval badge.
-- [ ] Click **Open ATLAS** and confirm it opens
-      `https://<host>.<tailnet>.ts.net:8443/chat/atlas` (or the loopback
-      equivalent). Paste `OPENCLAW_GATEWAY_TOKEN` in the Control UI chat, send
-      a message, and confirm the answer and citation render.
-- [ ] In the ATLAS chat, confirm a quiz attempt, the full result with citations
-      and mastery delta, the pinned progress widget rendering inside the
-      `https://<host>.<tailnet>.ts.net:9443` widget sandbox iframe, and a chat
-      approval with the Approvals page fallback.
-- [ ] On the host, open `http://127.0.0.1:8000` and confirm the local workflow
-      still logs in and loads Sources, Wiki, System, and Settings.
-
-### Disable
+If you change the public origin variables, recreate Study, worker, gateway,
+and Caddy so every process picks up the new values:
 
 ```bash
-./scripts/tailscale-serve.sh disable
+docker compose up -d --force-recreate study worker gateway caddy
 ```
 
-The script removes only the three ATLAS Serve routes and verifies they are gone
-before restoring `ATLAS_PUBLIC_BASE_URL=http://127.0.0.1:8000`, the loopback
-Control UI origin, and the loopback widget sandbox origin in `.env`. It then
-recreates `gateway` and `study`. If a
-route remains, it exits nonzero and leaves the remote settings in place so the
-failure is visible. The default local workflow is unchanged.
+### Start Caddy and certificates
 
-Use `tailscale serve reset` only as an emergency escape hatch: it removes every
-Serve mount on the host, not just ATLAS. After a reset, run
-`./scripts/tailscale-serve.sh disable` to restore the `.env` and service
-settings, or re-enable remote access.
-
-### Audit
+With the stack running and `ATLAS_DUCKDNS_BASE` set in `.env`, start the edge:
 
 ```bash
-./scripts/tailscale-serve.sh status
-tailscale serve status
-tailscale funnel status
-docker compose port study 8000
-docker compose port gateway 18789
-docker compose port gateway 18790
-docker compose port router 20128
+docker compose up -d caddy
 ```
 
-The audit must show:
+On first start, Caddy builds its image from `docker/caddy/Dockerfile` if
+needed, reads `docker/caddy/Caddyfile`, and obtains one Let's Encrypt
+certificate per exact host using the HTTP-01 challenge. Certificates and
+account state persist in the `caddy-data` volume mounted at `/data`; Caddy
+configuration state persists in `caddy-config` at `/config`. The Caddy admin
+API is disabled (`admin off`), and there is no wildcard certificate: only the
+five `study`, `mcp`, `auth`, `ctrl`, and `sandbox` names under the configured
+base are site addresses. Unknown names hit the `https://` catch-all and return
+404; HTTP requests to the five names redirect to HTTPS, while unknown HTTP
+hosts return 404. Caddy's HTTP challenge handler runs before those site routes,
+so HTTP-01 validation still succeeds.
 
-- `tailscale serve status` routes marked `(tailnet only)`, never `(Funnel on)`.
-- `tailscale funnel status` with no public Funnel route.
-- All four `docker compose port` outputs beginning with `127.0.0.1:`. If any
-  mapping starts with `0.0.0.0` or a LAN address, stop and restore the loopback
-  mapping before continuing. `status` exits nonzero for a non-loopback mapping.
-- `.env` with the tailnet `ATLAS_PUBLIC_BASE_URL`, `ATLAS_COOKIE_SECURE=auto`,
-  the tailnet `ATLAS_TAILSCALE_CONTROL_UI_ORIGIN`, and the tailnet
-  `ATLAS_TAILSCALE_SANDBOX_ORIGIN`.
+Watch certificate issuance and routing errors with:
 
-Tailnet ACLs still decide which devices and users may reach this host. The
-OpenClaw Control UI still requires `OPENCLAW_GATEWAY_TOKEN`, and the study app
-still requires its own login. Remote access adds no bypass around either.
+```bash
+docker compose logs -f caddy
+```
+
+Once DNS and TCP 80/443 are correct, the five exact hostnames get valid public
+certificates on startup without manual certificate commands. If DNS is still
+propagating or TCP 80 is blocked, keep the edge off until both are fixed, then
+restart it and check the logs.
+
+### Proxy headers, origins, and rate limits
+
+Caddy strips client-supplied `Forwarded`, `X-Forwarded-For`,
+`X-Forwarded-Host`, `X-Forwarded-Proto`, `X-Real-IP`, and related forwarding
+headers before proxying. It preserves the public `Host`, sets
+`X-Forwarded-Proto: https`, sets `X-Real-IP` to the remote peer address, and
+lets Caddy's reverse proxy add a sanitized `X-Forwarded-For` for the immediate
+peer. The Study container trusts forwarded headers only from loopback and
+private Docker networks through `FORWARDED_ALLOW_IPS`; `ATLAS_COOKIE_SECURE=auto`
+then marks session and CSRF cookies `Secure` on HTTPS while direct loopback
+HTTP keeps working. The gateway still requires `OPENCLAW_GATEWAY_TOKEN`, and
+the Study app still requires the owner password with Argon2id hashing, CSRF
+tokens, and its own login lockout.
+
+The edge rate-limits the Study login handler (`POST /api/auth/login`) per
+remote host, and rate-limits the OAuth/auth routes and Control UI per remote
+host. The Study service keeps its database-backed login lockout and MCP/API
+protections. MCP requests on the public MCP host use the exact path allowlist;
+owner MCP endpoints at `/mcp/{scope}` (for example `/mcp/ada`) remain internal
+inside the Docker network and return 404 on the public Study host.
+
+### SSH tunnels for loopback UIs
+
+The Study app's loopback port, the OpenClaw Control UI and widget sandbox, and
+9Router stay bound to `127.0.0.1`. Reach them for administration through an SSH
+tunnel instead of opening firewall ports:
+
+```bash
+ssh -L 8000:127.0.0.1:8000 -L 18789:127.0.0.1:18789 \
+  -L 18790:127.0.0.1:18790 -L 20128:127.0.0.1:20128 <user>@<vps>
+```
+
+The required local forwards include
+`ssh -L 8000:127.0.0.1:8000` for Study and
+`ssh -L 20128:127.0.0.1:20128` for the 9Router dashboard. While the tunnel is
+open, open `http://127.0.0.1:8000`, `http://127.0.0.1:18789`,
+`http://127.0.0.1:18790` (widget sandbox), and `http://127.0.0.1:20128`
+(9Router) on the local machine. 9Router has no public Caddy hostname and stays
+loopback-only; reach it only through the tunnel. The public HTTPS origins may
+also be used while the tunnel is open, but the loopback ports are never exposed
+by the VPS.
+
+### Changing hostnames
+
+To move to a different DuckDNS base (or a different hostname arrangement):
+
+1. Update or create the DuckDNS record and run the update command with the new
+   base and VPS IPv4 address; confirm the five names resolve with `getent hosts`.
+2. Set the new `ATLAS_DUCKDNS_BASE` in `.env`. Blank origin variables derive
+   from the new base automatically; if you set explicit
+   `ATLAS_PUBLIC_BASE_URL`, `ATLAS_CONTROL_UI_ORIGIN`, or
+   `ATLAS_SANDBOX_ORIGIN` overrides, update them to the new exact origins.
+3. Recreate the affected services:
+   `docker compose up -d --force-recreate study worker gateway caddy`.
+4. Watch `docker compose logs caddy` while Caddy obtains new Let's Encrypt
+   certificates for the five new exact hostnames. Old hostnames are no longer
+   in the Caddyfile, so they return 404 at the edge; stale certificates may
+   remain stored in `caddy-data` until removed. Clients and friends must use
+   the new MCP and auth URLs, and the Control UI and widget sandbox load from
+   the new origins.
+5. Keep TCP 80 and TCP 443 open and wait for DNS propagation before retrying
+   certificate issuance. No wildcard certificate is needed or issued.
+
+### Verification checklist
+
+Run these checks from a machine outside the VPS network:
+
+- [ ] DNS: `for host in study mcp auth ctrl sandbox; do getent hosts
+      "$host.atlas-demo.duckdns.org"; done` returns the VPS IPv4 address for
+      every name.
+- [ ] HTTP to HTTPS: `curl -sI http://study.atlas-demo.duckdns.org/health`
+      redirects to HTTPS, and `curl -sI https://study.atlas-demo.duckdns.org/health`
+      returns HTTP 200 with a valid certificate and no browser interstitial.
+- [ ] Study configuration: `curl -fsS
+      https://study.atlas-demo.duckdns.org/api/config` returns the derived
+      `https://study.atlas-demo.duckdns.org`,
+      `https://ctrl.atlas-demo.duckdns.org`, and
+      `https://sandbox.atlas-demo.duckdns.org` origins.
+- [ ] Edge blocks: `curl -s -o /dev/null -w '%{http_code}\n'
+      https://study.atlas-demo.duckdns.org/openapi.json` and the same request
+      for `/docs` and `/mcp/ada` return `404`; an arbitrary hostname under the
+      base and `https://router.atlas-demo.duckdns.org/` also return `404`.
+- [ ] Security headers: `curl -sI https://study.atlas-demo.duckdns.org/health`
+      includes `Strict-Transport-Security: max-age=31536000; includeSubDomains`
+      and `X-Content-Type-Options: nosniff`, and omits `Server`. The sandbox
+      host omits `X-Frame-Options` and `frame-ancestors`.
+- [ ] MCP and auth allowlists: `https://mcp.atlas-demo.duckdns.org/mcp` and
+      `/.well-known/oauth-protected-resource/mcp` are reachable while other MCP
+      paths return 404; `https://auth.atlas-demo.duckdns.org` exposes only the
+      listed metadata, authorize, consent, token, register, and revoke paths
+      and returns 404 for other paths.
+- [ ] Owner login: open `https://study.atlas-demo.duckdns.org/`, log in with the
+      owner password, confirm **Wiki** loads, and inspect the `atlas_session`
+      cookie for `Secure`, `HttpOnly`, and `SameSite=Lax` and the `atlas_csrf`
+      cookie for `Secure`. Repeated invalid login attempts hit the edge or
+      Study rate limit instead of looping forever.
+- [ ] Control UI: click **Open ATLAS** and confirm it opens
+      `https://ctrl.atlas-demo.duckdns.org/chat/atlas`; paste
+      `OPENCLAW_GATEWAY_TOKEN`, send a message, and confirm WebSocket streaming
+      works and the origin is accepted.
+- [ ] Widget sandbox: in a Control UI chat, confirm a pinned mastery widget
+      loads inside an iframe from
+      `https://sandbox.atlas-demo.duckdns.org` and is not blocked by
+      `X-Frame-Options` or `frame-ancestors`.
+- [ ] Loopback privacy: from outside the VPS, ports `8000`, `18789`, `18790`,
+      and `20128` are unreachable. On the VPS, `ss -ltnp` shows those ports on
+      `127.0.0.1`; reach Study and 9Router only through the SSH tunnel above.
+- [ ] Local fallback: on the VPS, `http://127.0.0.1:8000` still logs in and
+      serves Sources, Wiki, System, and Settings.
 
 ### Troubleshooting
 
 | Symptom | Check |
 |---|---|
-| `tailscale serve` says HTTPS is disabled | Enable HTTPS certificates for the tailnet in the admin console, then retry. |
-| Study login loops back to the login page | Confirm the stack was recreated after the `.env` change and that `ATLAS_COOKIE_SECURE` is `auto` or `true`. Inspect the `Set-Cookie` header and the request scheme. |
-| Control UI says the origin is not allowed | Loopback origins are always allowlisted. For remote access, `ATLAS_TAILSCALE_CONTROL_UI_ORIGIN` must be the full `https://<host>:8443` origin; recreate `gateway` and reload the tab. |
-| Dashboard widget card says "This widget could not load" and "Widget authorization failed after repeated refresh attempts" | The browser cannot reach the widget sandbox origin. Confirm the gateway publishes `127.0.0.1:18790:18790` (`docker compose port gateway 18790`) and recreate the gateway after pulling this change. For remote access, confirm `ATLAS_TAILSCALE_SANDBOX_ORIGIN` is the full `https://<host>:9443` origin, the Serve route on HTTPS 9443 targets `http://127.0.0.1:18790`, and `docker compose logs gateway` shows no sandbox listener error. |
-| Serve port already in use | Another Serve route owns HTTPS 443, 8443, or 9443. Merge or stop it first; `disable` only removes the ATLAS mounts. |
-| Certificate warning | Confirm the tailnet HTTPS certificates are issued and the device is on the tailnet. Never switch to Funnel to work around a certificate problem. |
+| DuckDNS names do not resolve | Run the DuckDNS update command with the correct domain and VPS IPv4, wait for TTL expiry, and check the A record with `getent hosts` or `dig`. |
+| Certificate issuance fails or `caddy` logs HTTP-01 errors | Confirm DNS points at the VPS, TCP 80 and TCP 443 are open with `sudo ufw status`, no other process owns ports 80/443, and the five exact names resolve. Restart `caddy` after fixing DNS/firewall. |
+| Login loops back to the login page | Recreate `study`, `worker`, `gateway`, and `caddy` after changing `.env`; confirm `ATLAS_COOKIE_SECURE` is `auto` or `true`, `ATLAS_PUBLIC_BASE_URL` matches the HTTPS Study origin, and the request arrives with `X-Forwarded-Proto: https`. |
+| Control UI says the origin is not allowed | Confirm `ATLAS_CONTROL_UI_ORIGIN` is the full `https://ctrl.atlas-demo.duckdns.org` origin (or leave it blank to derive it), then recreate `gateway` and reload the tab. |
+| Widget says "This widget could not load" or authorization fails | Confirm the gateway publishes loopback port `18790`, `ATLAS_SANDBOX_ORIGIN` resolves to `https://sandbox.atlas-demo.duckdns.org`, Caddy proxies the sandbox host to `gateway:18790`, and the sandbox response has no `X-Frame-Options` or `frame-ancestors`. |
+| A valid Study page or API path returns 404 | Check the exact path allowlist in `docker/caddy/Caddyfile`; `/mcp/*`, `/docs/*`, `/redoc/*`, and `/openapi.json` are intentionally blocked on the Study host. Recreate `caddy` after editing the Caddyfile. |
+| Requests get HTTP 429 | The Caddy edge or Study login limiter is protecting the route. Wait for `Retry-After` and retry; do not disable the rate limit for public login or Control UI routes. |
+| 9Router cannot be reached from the internet | That is expected. 9Router stays loopback-only on `127.0.0.1:20128`; use the SSH tunnel for administration. |
+| Unknown host or path leaks through | Confirm `docker/caddy/Caddyfile` still has explicit site blocks for only the five names and the `http://`/`https://` 404 catch-alls, then check `docker compose logs caddy`. |
 
 ## Code sandbox
 
@@ -956,8 +1081,8 @@ Common tutor failures:
 | ATLAS answers a course question itself | The first tool call must be `sessions_spawn`; use a stronger `OPENCLAW_ATLAS_MODEL` (the default `atlas-reasoning` is recommended), then recreate the gateway. |
 | `Cross-scope write blocked` | The agent tried to write through another scope's prefix. ATLAS writes only `atlas-atlas__*`; each tutor writes only its own course. |
 | Wrong reply language | A clear latest message always wins. For a formula or other language-neutral message, check the account language in study settings and confirm the agent called its own `user_profile`. |
-| Control UI cannot connect | Paste `OPENCLAW_GATEWAY_TOKEN`. Loopback origins are always allowlisted; remote access requires `ATLAS_TAILSCALE_CONTROL_UI_ORIGIN=https://<host>:8443`. |
-| Mastery widget card says "This widget could not load" | Confirm the gateway publishes loopback port 18790 and recreate the gateway after Compose or config changes. Remote access also needs `ATLAS_TAILSCALE_SANDBOX_ORIGIN=https://<host>:9443` and a Serve route on HTTPS 9443 targeting `http://127.0.0.1:18790`. |
+| Control UI cannot connect | Paste `OPENCLAW_GATEWAY_TOKEN`. Loopback origins are always allowlisted; public access uses the derived `https://ctrl.<base>.duckdns.org` origin or an explicit `ATLAS_CONTROL_UI_ORIGIN`, then recreate `gateway`. |
+| Mastery widget card says "This widget could not load" | Confirm the gateway publishes loopback port 18790 and recreate the gateway after Compose or config changes. Public access also needs `ATLAS_SANDBOX_ORIGIN=https://sandbox.<base>.duckdns.org` (or the derived blank value) and the Caddy sandbox host proxying `gateway:18790` without frame-blocking headers. |
 
 ### Golden-set evaluation
 
@@ -1252,5 +1377,5 @@ a moved-to-chat notice or redirect to the surviving destination. The health page
 model doctor, source storage, ingestion pipeline, full-text and hybrid source and
 wiki search, wiki notes and Git history, Approvals queue, quiz generation, code
 sandbox, scoped MCP read and write surface, worker heartbeat, encrypted backups,
-restore rehearsals, audit, usage accounting, and the optional Tailscale Serve
-deployment are the operational hooks those features extend.
+restore rehearsals, audit, usage accounting, and the optional public Caddy
+edge with DuckDNS are the operational hooks those features extend.

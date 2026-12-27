@@ -1,6 +1,6 @@
 # ADR-0015: Chat-first study loop; study app as library and operations
 
-- Status: Accepted; amended 2026-12-19 by ADR-0016 (built-in dashboard widget sandbox origin; MCP Apps and custom plugin UI remain rejected); amended 2026-12-21 by the library management redesign (Archive is replaced by the reversible Trash/Restore lifecycle); amended 2026-12-23 for per-item permanent source deletion with a citation guard and guarded source metadata editing with sensitivity synchronization; amended 2026-12-24 for course-change wiki source page moves and alias redirects
+- Status: Accepted; amended 2026-12-19 by ADR-0016 (built-in dashboard widget sandbox origin; MCP Apps and custom plugin UI remain rejected); amended 2026-12-21 by the library management redesign (Archive is replaced by the reversible Trash/Restore lifecycle); amended 2026-12-23 for per-item permanent source deletion with a citation guard and guarded source metadata editing with sensitivity synchronization; amended 2026-12-24 for course-change wiki source page moves and alias redirects; amended 2026-12-27 by ADR-0018 (public Caddy ingress and generic Control UI/sandbox origins)
 - Date: 2026-12-15
 - Amends: ADR-0008 (two-surface UI), ADR-0012 (scoped MCP bundles and write guard), ADR-0013 (assessment read scope guard)
 
@@ -39,7 +39,8 @@ chat in React, or depend on custom Control UI plugin UI in v1.
   invisible subagents behind ATLAS.
 - **Study app** keeps four nav items: **Sources**, **Wiki**, **System**, and
   **Settings**. After login, land on `/wiki`. Add a prominent "Open ATLAS" link
-  to the Control UI using the existing loopback/Tailscale origin logic.
+  to the Control UI using the configured public origin logic from ADR-0018
+  (loopback defaults for local development).
 - **System** replaces both Dashboard and `/system`: health, model doctor,
   backups, audit, usage, quick links, and **Approvals** at
   `/system/approvals`. Delete the dashboard's static copy.

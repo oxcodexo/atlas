@@ -65,14 +65,19 @@ services:
     environment:
       <<: *database-env
       ATLAS_ENVIRONMENT: local
-      ATLAS_PUBLIC_BASE_URL: ${ATLAS_PUBLIC_BASE_URL:-http://127.0.0.1:8000}
-      ATLAS_CONTROL_UI_ORIGIN: ${ATLAS_CONTROL_UI_ORIGIN:-http://127.0.0.1:18789}
-      ATLAS_SANDBOX_ORIGIN: ${ATLAS_SANDBOX_ORIGIN:-http://127.0.0.1:18790}
+      # Blank values keep the loopback defaults unless ATLAS_DUCKDNS_BASE is
+      # set; the Study app then derives https://study|ctrl|sandbox.<base>.
+      ATLAS_DUCKDNS_BASE: ${ATLAS_DUCKDNS_BASE:-}
+      ATLAS_PUBLIC_BASE_URL: ${ATLAS_PUBLIC_BASE_URL:-}
+      ATLAS_CONTROL_UI_ORIGIN: ${ATLAS_CONTROL_UI_ORIGIN:-}
+      ATLAS_SANDBOX_ORIGIN: ${ATLAS_SANDBOX_ORIGIN:-}
       ATLAS_EXTRA_ALLOWED_ORIGINS: ${ATLAS_EXTRA_ALLOWED_ORIGINS:-}
+      ATLAS_API_DOCS_ENABLED: ${ATLAS_API_DOCS_ENABLED:-false}
       ATLAS_COOKIE_SECURE: ${ATLAS_COOKIE_SECURE:-auto}
-      # Only the loopback host port is published. Uvicorn accepts forwarded
-      # headers only from loopback and private Docker networks, which covers
-      # a trusted reverse proxy on the Docker bridge and Compose peers.
+      # Only the loopback host port is published; the Caddy edge reaches study
+      # over the shared edge network. Uvicorn accepts forwarded headers only
+      # from loopback and private Docker networks, which covers the trusted
+      # Caddy reverse proxy on the Docker bridge and Compose peers.
       FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7}
       ATLAS_SECRET_KEY_FILE: /run/secrets/secret_key
       ATLAS_ADMIN_USERNAME: ${ATLAS_ADMIN_USERNAME:-student}
@@ -166,6 +171,8 @@ services:
     environment:
       <<: *database-env
       ATLAS_ENVIRONMENT: local
+      ATLAS_DUCKDNS_BASE: ${ATLAS_DUCKDNS_BASE:-}
+      ATLAS_PUBLIC_BASE_URL: ${ATLAS_PUBLIC_BASE_URL:-}
       ATLAS_SECRET_KEY_FILE: /run/secrets/secret_key
       ATLAS_ROUTER_URL: http://router:20128/v1
       ATLAS_ROUTER_API_KEY: ${ATLAS_ROUTER_API_KEY:-}
@@ -280,13 +287,18 @@ services:
       OPENCLAW_GATEWAY_PORT: "18789"
       OPENCLAW_GATEWAY_BIND: lan
       OPENCLAW_GATEWAY_TOKEN: ${OPENCLAW_GATEWAY_TOKEN:?set OPENCLAW_GATEWAY_TOKEN in .env}
-      # Browser origin of the Control UI. A public reverse-proxy deployment
-      # sets this to its Control UI HTTPS origin.
-      ATLAS_CONTROL_UI_ORIGIN: ${ATLAS_CONTROL_UI_ORIGIN:-http://127.0.0.1:18789}
+      # Public ingress base name. The entrypoint derives the Control UI and
+      # widget sandbox origins from it when the explicit origins below are
+      # blank, keeping loopback defaults for a local stack.
+      ATLAS_DUCKDNS_BASE: ${ATLAS_DUCKDNS_BASE:-}
+      # Browser origin of the Control UI. A public Caddy deployment derives
+      # https://ctrl.<base> unless this exact origin is overridden.
+      ATLAS_CONTROL_UI_ORIGIN: ${ATLAS_CONTROL_UI_ORIGIN:-}
       # Dedicated browser origin of OpenClaw's widget sandbox listener (Gateway
       # port + 1). Dashboard widgets load their isolated iframe from here, so it
-      # must stay distinct from the Control UI origin.
-      ATLAS_SANDBOX_ORIGIN: ${ATLAS_SANDBOX_ORIGIN:-http://127.0.0.1:18790}
+      # must stay distinct from the Control UI origin; a public deployment
+      # derives https://sandbox.<base>.
+      ATLAS_SANDBOX_ORIGIN: ${ATLAS_SANDBOX_ORIGIN:-}
       OPENCLAW_DISABLE_BONJOUR: "1"
       OPENCLAW_TZ: ${ATLAS_TIMEZONE:-Europe/Paris}
       # 9Router provider and the scoped MCP credentials for ATLAS and the six
@@ -342,6 +354,37 @@ services:
     security_opt:
       - no-new-privileges:true
 
+  caddy:
+    image: atlas-caddy:0.1.0
+    build:
+      context: .
+      dockerfile: docker/caddy/Dockerfile
+    # Opt-in public edge: `docker compose up -d caddy` starts it explicitly
+    # while the default local stack remains loopback-only.
+    profiles:
+      - public
+    restart: unless-stopped
+    environment:
+      # Exact per-host site addresses in the Caddyfile use study, mcp, auth,
+      # ctrl, and sandbox subdomains of this DuckDNS base.
+      ATLAS_DUCKDNS_BASE: ${ATLAS_DUCKDNS_BASE:-localhost}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./docker/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    networks:
+      - edge
+    depends_on:
+      study:
+        condition: service_started
+      gateway:
+        condition: service_started
+    security_opt:
+      - no-new-privileges:true
+
   router:
     image: decolua/9router:0.5.112@sha256:fab111d99b23bde6c8944ca22982603ab0b09e917a0b1e4ce42a24b05753bec9
     restart: unless-stopped
@@ -390,6 +433,8 @@ volumes:
   wiki:
   backups:
   docling-cache:
+  caddy-data:
+  caddy-config:
 
 secrets:
   db_password:
