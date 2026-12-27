@@ -73,6 +73,10 @@ class Settings(BaseSettings):
 
     login_max_attempts: int = 5
     login_window_minutes: int = 15
+    oauth_code_seconds: int = 60
+    oauth_access_token_seconds: int = 3600
+    oauth_consent_max_attempts: int = 10
+    oauth_consent_window_seconds: int = 300
 
     argon2_time_cost: int = 3
     argon2_memory_cost: int = 65536
