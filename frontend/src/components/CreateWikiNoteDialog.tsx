@@ -36,7 +36,9 @@ export function CreateWikiNoteDialog({
   const [concepts, setConcepts] = useState("");
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [missingTitle, setMissingTitle] = useState(false);
   const pendingRef = useRef(false);
+  const titleRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!open) {
@@ -48,7 +50,13 @@ export function CreateWikiNoteDialog({
     setTags("");
     setConcepts("");
     setError(null);
+    setMissingTitle(false);
   }, [open]);
+
+  function clearError() {
+    setError(null);
+    setMissingTitle(false);
+  }
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -57,11 +65,14 @@ export function CreateWikiNoteDialog({
     }
     const cleanedTitle = title.trim();
     if (!cleanedTitle) {
+      setMissingTitle(true);
       setError(t("wiki.create.titleRequired"));
+      titleRef.current?.focus();
       return;
     }
     pendingRef.current = true;
     setCreating(true);
+    setMissingTitle(false);
     setError(null);
     try {
       const response = await createWikiNote({
@@ -93,23 +104,29 @@ export function CreateWikiNoteDialog({
       <DialogContent
         closeLabel={t("common.close")}
         data-testid="wiki-create"
-        className="max-h-[calc(100vh-2rem)] max-w-xl overflow-y-auto"
+        className="max-h-[calc(100dvh-2rem)] max-w-xl grid-cols-1 overflow-y-auto"
       >
         <DialogHeader className="pr-8">
           <DialogTitle>{t("wiki.create.title")}</DialogTitle>
           <DialogDescription>{t("wiki.create.lead")}</DialogDescription>
         </DialogHeader>
 
-        <form className="grid gap-4" onSubmit={(event) => void handleSubmit(event)}>
-          <div className="grid gap-1.5">
+        <form
+          className="grid min-w-0 gap-4"
+          noValidate
+          onSubmit={(event) => void handleSubmit(event)}
+        >
+          <div className="grid min-w-0 gap-1.5">
             <Label htmlFor="wiki-create-course">{t("wiki.create.course")}</Label>
             <NativeSelect
               id="wiki-create-course"
+              name="course"
               data-testid="wiki-create-course"
+              className="min-w-0"
               value={course}
               onChange={(event) => {
                 setCourse(event.target.value as SourceCourse);
-                setError(null);
+                clearError();
               }}
             >
               {COURSE_CODES.map((item) => (
@@ -120,62 +137,96 @@ export function CreateWikiNoteDialog({
             </NativeSelect>
           </div>
 
-          <div className="grid gap-1.5">
+          <div className="grid min-w-0 gap-1.5">
             <Label htmlFor="wiki-create-title">{t("wiki.create.noteTitle")}</Label>
             <Input
+              ref={titleRef}
               id="wiki-create-title"
+              name="title"
               data-testid="wiki-title"
               type="text"
               maxLength={300}
               value={title}
               placeholder={t("wiki.create.titlePlaceholder")}
+              required
+              autoComplete="off"
               autoFocus
+              aria-invalid={missingTitle || undefined}
+              aria-describedby={error ? "wiki-create-error" : undefined}
               onChange={(event) => {
                 setTitle(event.target.value);
-                setError(null);
+                clearError();
               }}
             />
           </div>
 
-          <div className="grid gap-1.5">
+          <div className="grid min-w-0 gap-1.5">
             <Label htmlFor="wiki-create-body">{t("wiki.create.body")}</Label>
             <Textarea
               id="wiki-create-body"
+              name="body"
               data-testid="wiki-body"
               rows={6}
               value={body}
               placeholder={t("wiki.create.bodyPlaceholder")}
-              onChange={(event) => setBody(event.target.value)}
+              autoComplete="off"
+              className="min-w-0 font-mono text-[13px] leading-relaxed"
+              onChange={(event) => {
+                setBody(event.target.value);
+                clearError();
+              }}
             />
           </div>
 
-          <div className="grid gap-1.5">
-            <Label htmlFor="wiki-create-tags">{t("wiki.create.tags")}</Label>
-            <Input
-              id="wiki-create-tags"
-              data-testid="wiki-create-tags"
-              type="text"
-              value={tags}
-              placeholder="python, recursion"
-              onChange={(event) => setTags(event.target.value)}
-            />
+          <div className="grid min-w-0 gap-4 sm:grid-cols-2">
+            <div className="grid min-w-0 gap-1.5">
+              <Label htmlFor="wiki-create-tags">{t("wiki.create.tags")}</Label>
+              <Input
+                id="wiki-create-tags"
+                name="tags"
+                data-testid="wiki-create-tags"
+                type="text"
+                className="min-w-0"
+                value={tags}
+                placeholder="python, recursion"
+                autoComplete="off"
+                onChange={(event) => {
+                  setTags(event.target.value);
+                  clearError();
+                }}
+              />
+            </div>
+
+            <div className="grid min-w-0 gap-1.5">
+              <Label htmlFor="wiki-create-concepts">
+                {t("wiki.create.concepts")}
+              </Label>
+              <Input
+                id="wiki-create-concepts"
+                name="concepts"
+                data-testid="wiki-create-concepts"
+                type="text"
+                className="min-w-0"
+                value={concepts}
+                placeholder="ada.concept.recursion"
+                autoComplete="off"
+                autoCapitalize="none"
+                spellCheck={false}
+                onChange={(event) => {
+                  setConcepts(event.target.value);
+                  clearError();
+                }}
+              />
+            </div>
           </div>
 
-          <div className="grid gap-1.5">
-            <Label htmlFor="wiki-create-concepts">
-              {t("wiki.create.concepts")}
-            </Label>
-            <Input
-              id="wiki-create-concepts"
-              data-testid="wiki-create-concepts"
-              type="text"
-              value={concepts}
-              placeholder="ada.concept.recursion"
-              onChange={(event) => setConcepts(event.target.value)}
+          {error ? (
+            <ErrorState
+              id="wiki-create-error"
+              message={error}
+              testId="wiki-create-error"
             />
-          </div>
-
-          {error ? <ErrorState message={error} testId="wiki-create-error" /> : null}
+          ) : null}
 
           <DialogFooter>
             <Button

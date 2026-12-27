@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 import {
   ChevronDown,
-  Loader2,
+  LoaderCircle,
   RefreshCw,
   ShieldAlert,
   ShieldCheck,
@@ -12,6 +12,7 @@ import {
 import { getWikiLint, type WikiLintReport } from "../api";
 import { translateApiError } from "../errors";
 import { formatDate } from "../format";
+import { hintClass, textLinkClass } from "../lib/styles";
 import { cn } from "../lib/utils";
 import { translateLintCode } from "../wiki";
 import { Badge } from "./ui/badge";
@@ -53,10 +54,10 @@ export function WikiLintPanel() {
   const tone = !hasLint
     ? "border-border"
     : hasErrors
-      ? "border-destructive/30"
+      ? "border-destructive/30 border-l-destructive"
       : hasWarnings
-        ? "border-warning/40"
-        : "border-border";
+        ? "border-warning/40 border-l-warning"
+        : "border-success/30 border-l-success";
   const iconClasses = !hasLint
     ? "bg-muted text-muted-foreground"
     : hasErrors
@@ -67,21 +68,23 @@ export function WikiLintPanel() {
 
   return (
     <Card
-      className={cn("grid gap-3 p-4", tone)}
+      role="region"
+      aria-labelledby="wiki-lint-title"
+      className={cn("grid min-w-0 gap-3 border-l-4 p-4 sm:p-5", tone)}
       data-testid="wiki-lint"
     >
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex min-w-0 items-start gap-3">
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
+        <div className="flex min-w-0 flex-1 items-start gap-3">
           <span
             className={cn(
-              "mt-0.5 grid size-8 shrink-0 place-items-center rounded-full",
+              "mt-0.5 grid size-9 shrink-0 place-items-center rounded-lg ring-1 ring-inset ring-current/15",
               iconClasses,
             )}
             aria-hidden="true"
           >
             {!hasLint ? (
               loading ? (
-                <Loader2 className="size-4 animate-spin" />
+                <LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" />
               ) : (
                 <ShieldAlert className="size-4" />
               )
@@ -93,7 +96,10 @@ export function WikiLintPanel() {
           </span>
           <div className="min-w-0 space-y-1">
             <div className="flex flex-wrap items-center gap-2">
-              <h2 className="m-0 text-sm font-semibold text-foreground">
+              <h2
+                id="wiki-lint-title"
+                className="m-0 text-sm font-bold leading-tight tracking-[-0.015em] text-foreground"
+              >
                 {t("wiki.lint.title")}
               </h2>
               {lint ? (
@@ -119,7 +125,7 @@ export function WikiLintPanel() {
 
             {loading && !lint ? (
               <p
-                className="m-0 text-xs text-muted-foreground"
+                className={hintClass}
                 data-testid="wiki-lint-loading"
                 role="status"
               >
@@ -128,10 +134,7 @@ export function WikiLintPanel() {
             ) : null}
 
             {lint ? (
-              <p
-                className="m-0 text-xs leading-relaxed text-muted-foreground"
-                data-testid="wiki-lint-summary"
-              >
+              <p className={hintClass} data-testid="wiki-lint-summary">
                 {t("wiki.lint.summary", {
                   errors: lint.counts.error,
                   warnings: lint.counts.warning,
@@ -142,17 +145,14 @@ export function WikiLintPanel() {
             ) : null}
 
             {lint && !hasFindings ? (
-              <p
-                className="m-0 text-xs text-muted-foreground"
-                data-testid="wiki-lint-clean"
-              >
+              <p className={hintClass} data-testid="wiki-lint-clean">
                 {t("wiki.lint.clean")}
               </p>
             ) : null}
           </div>
         </div>
 
-        <div className="flex shrink-0 flex-wrap items-center gap-2">
+        <div className="flex w-full min-w-0 flex-wrap items-center gap-2 sm:w-auto sm:shrink-0">
           {lint && hasFindings ? (
             <Button
               type="button"
@@ -168,7 +168,7 @@ export function WikiLintPanel() {
                 : t("wiki.lint.showDetails")}
               <ChevronDown
                 className={cn(
-                  "transition-transform",
+                  "transition-transform motion-reduce:transition-none",
                   expanded && "rotate-180",
                 )}
                 aria-hidden="true"
@@ -185,7 +185,9 @@ export function WikiLintPanel() {
             onClick={() => void loadLint()}
           >
             <RefreshCw
-              className={cn(loading && "animate-spin")}
+              className={cn(
+                loading && "animate-spin motion-reduce:animate-none",
+              )}
               aria-hidden="true"
             />
             {t("wiki.lint.run")}
@@ -200,11 +202,11 @@ export function WikiLintPanel() {
       {lint && hasFindings && expanded ? (
         <div
           id="wiki-lint-details"
-          className="border-t border-border pt-3"
+          className="min-w-0 border-t border-border pt-3"
           data-testid="wiki-lint-details"
         >
           <ul
-            className="m-0 grid max-h-80 list-none gap-2 overflow-y-auto p-0"
+            className="m-0 grid max-h-80 list-none gap-2 overflow-y-auto p-0 pr-1"
             data-testid="wiki-lint-findings"
           >
             {lint.findings.slice(0, 12).map((finding, index) => {
@@ -222,12 +224,12 @@ export function WikiLintPanel() {
                 <li
                   key={`${finding.code}-${finding.path ?? finding.page_id ?? ""}-${index}`}
                   className={cn(
-                    "grid gap-1 rounded-lg border-l-4 bg-background/60 px-3 py-2",
+                    "grid min-w-0 gap-1 rounded-lg border border-border/70 border-l-4 bg-card px-3 py-2",
                     severity.border,
                   )}
                   data-testid={`wiki-lint-finding-${index}`}
                 >
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex min-w-0 flex-wrap items-center gap-2">
                     <Badge variant={severity.badge}>
                       {t(`wiki.lint.severity.${finding.severity}`)}
                     </Badge>
@@ -237,18 +239,18 @@ export function WikiLintPanel() {
                     {finding.page_id ? (
                       <Link
                         to={`/wiki/${encodeURIComponent(finding.page_id)}`}
-                        className="text-xs font-medium text-primary underline-offset-4 hover:underline"
+                        className={cn(textLinkClass, "break-all")}
                         data-testid={`wiki-lint-finding-link-${index}`}
                       >
                         {finding.page_id}
                       </Link>
                     ) : finding.path ? (
-                      <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
+                      <code className="max-w-full break-all rounded-md bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
                         {finding.path}
                       </code>
                     ) : null}
                   </div>
-                  <p className="m-0 text-xs leading-relaxed text-muted-foreground">
+                  <p className="m-0 break-words text-xs leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
                     {finding.message}
                   </p>
                 </li>

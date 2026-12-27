@@ -202,6 +202,17 @@ async function useEnglish(page: Page) {
   }
 }
 
+async function useFrench(page: Page) {
+  await page.goto("/settings");
+  const french = page.locator('input[name="language"][value="fr"]');
+  if (!(await french.isChecked())) {
+    await french.click();
+    await expect(
+      page.getByRole("heading", { name: "Paramètres" }),
+    ).toBeVisible();
+  }
+}
+
 test("Wiki merges wiki and source search with URL state and citations", async ({
   page,
 }) => {
@@ -512,4 +523,150 @@ test("Wiki browse keeps course, collection, and status filters in the URL", asyn
   await expect(conceptResult).toBeVisible();
   await expect(draftResult).toBeVisible();
   await expect(page.getByTestId("wiki-search-clear-filters")).toHaveCount(0);
+});
+
+test("Wiki search results stay contained and clearing filters restores keyboard focus", async ({
+  page,
+}) => {
+  const longToken =
+    "PassageTresLongSansEspace0123456789abcdefghijklmnopqrstuvwxyz".repeat(3);
+  const longSource = {
+    ...pdfSource,
+    id: "long-search-source",
+    document_id: "long-search-document",
+    title: `Source ${longToken}`,
+    filename: `${longToken}.pdf`,
+  };
+  const longSourceResult = resultFor(
+    longSource,
+    12,
+    [0.1, 0.2, 0.8, 0.4],
+    `Un <mark>passage</mark> ${longToken}`,
+  );
+  const longWikiId = `ada.note.${longToken}`;
+  const longWikiResult = {
+    ...wikiResult,
+    result_id: `wiki:${longWikiId}`,
+    id: longWikiId,
+    title: `Page ${longToken}`,
+    path: `ada/notes/${longToken}.md`,
+    snippet: `Un <mark>extrait</mark> ${longToken}`,
+    citation_anchor: `/wiki/${longWikiId}`,
+    citation_url: `http://127.0.0.1:8010/wiki/${longWikiId}`,
+  };
+  const searchUrl = "/wiki?q=r%C3%A9cursivit%C3%A9&course=ada";
+
+  await signIn(page);
+  await useEnglish(page);
+  await page.route(/\/api\/wiki\/lint(\?.*)?$/, async (route) => {
+    await route.fulfill({
+      json: {
+        findings: [],
+        counts: { error: 0, warning: 0 },
+        checked_at: "2026-12-24T10:00:00Z",
+      },
+    });
+  });
+  await page.route(/\/api\/wiki\/pages(\?.*)?$/, async (route) => {
+    await route.fulfill({ json: { query: "", items: [] } });
+  });
+  await page.route(/\/api\/search(\?.*)?$/, async (route) => {
+    await route.fulfill({
+      json: {
+        query: "récursivité",
+        degraded: true,
+        degraded_reason: "embedding.router_unreachable",
+        degraded_error: {
+          code: "embedding.router_unreachable",
+          message: "The embedding provider is unreachable.",
+          details: {},
+        },
+        embedding_model: "openai/text-embedding-3-small",
+        items: [longSourceResult, longWikiResult],
+      },
+    });
+  });
+
+  async function expectSearchContained(label: string, width: number) {
+    await page.setViewportSize({ width, height: width > 800 ? 900 : 844 });
+    await page.goto(searchUrl);
+    await expect(page.getByTestId("wiki-search-wiki-group")).toBeVisible();
+    await expect(page.getByTestId("wiki-search-source-group")).toBeVisible();
+    await expect(page.getByTestId("wiki-search-degraded")).toBeVisible();
+
+    const metrics = await page.evaluate(() => ({
+      scrollWidth: document.documentElement.scrollWidth,
+      clientWidth: document.documentElement.clientWidth,
+    }));
+    expect(metrics.scrollWidth, `${label}: page scrollWidth`).toBeLessThanOrEqual(
+      metrics.clientWidth,
+    );
+
+    for (const testId of [
+      "wiki-search-panel",
+      `wiki-search-source-${longSourceResult.chunk_id}`,
+      `wiki-search-wiki-${longWikiResult.id}`,
+      "wiki-search-degraded",
+    ]) {
+      const report = await page.getByTestId(testId).evaluate((element) => {
+        const rect = element.getBoundingClientRect();
+        return {
+          left: rect.left,
+          right: rect.right,
+          clientWidth: element.clientWidth,
+          scrollWidth: element.scrollWidth,
+          viewportWidth: document.documentElement.clientWidth,
+        };
+      });
+      expect(report.left, `${label}: ${testId} left`).toBeGreaterThanOrEqual(-1);
+      expect(report.right, `${label}: ${testId} right`).toBeLessThanOrEqual(
+        report.viewportWidth + 1,
+      );
+      expect(
+        report.scrollWidth,
+        `${label}: ${testId} content width`,
+      ).toBeLessThanOrEqual(report.clientWidth + 1);
+    }
+
+    for (const testId of [
+      `wiki-search-source-link-${longSourceResult.chunk_id}`,
+      `wiki-search-source-snippet-${longSourceResult.chunk_id}`,
+      `wiki-search-wiki-link-${longWikiResult.id}`,
+      `wiki-search-wiki-snippet-${longWikiResult.id}`,
+    ]) {
+      const overflow = await page
+        .getByTestId(testId)
+        .evaluate((element) => element.scrollWidth - element.clientWidth);
+      expect(overflow, `${label}: ${testId} overflow`).toBeLessThanOrEqual(1);
+    }
+  }
+
+  await expectSearchContained("English desktop", 1280);
+  await expectSearchContained("English mobile", 390);
+  await expect(
+    page.getByRole("search", { name: "Search the wiki and sources" }),
+  ).toBeVisible();
+  await expect(page.getByLabel("Search terms")).toHaveValue("récursivité");
+  await expect(page.getByLabel("Tutor")).toHaveValue("ada");
+
+  const clearFilters = page.getByTestId("wiki-search-clear-filters");
+  await clearFilters.focus();
+  await expect(clearFilters).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect
+    .poll(() => new URL(page.url()).searchParams.get("course"))
+    .toBeNull();
+  await expect(clearFilters).toHaveCount(0);
+  await expect(page.getByTestId("wiki-search")).toBeFocused();
+
+  await useFrench(page);
+  await expectSearchContained("French mobile", 390);
+  await expect(
+    page.getByRole("search", { name: "Rechercher dans le wiki et les sources" }),
+  ).toBeVisible();
+  await expect(page.getByLabel("Termes de recherche")).toHaveValue(
+    "récursivité",
+  );
+  await expect(page.getByLabel("Tuteur")).toHaveValue("ada");
+  await expectSearchContained("French desktop", 1280);
 });
