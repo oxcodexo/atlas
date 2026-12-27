@@ -50,7 +50,7 @@ export function Notice({
       )}
     >
       <Icon className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-      <span className="min-w-0 break-words">{children}</span>
+      <div className="min-w-0 break-words">{children}</div>
     </div>
   );
 }

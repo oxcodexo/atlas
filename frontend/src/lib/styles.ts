@@ -6,6 +6,8 @@ export const hintClass =
   "m-0 min-w-0 break-words text-xs leading-relaxed text-muted-foreground [overflow-wrap:anywhere]";
 export const sectionTitleClass =
   "m-0 min-w-0 break-words text-base font-bold leading-tight tracking-[-0.015em] text-foreground [overflow-wrap:anywhere]";
+export const panelTitleClass =
+  "m-0 text-sm font-bold tracking-[-0.01em] text-foreground";
 export const metaLabelClass =
   "min-w-0 text-[10px] font-bold uppercase tracking-[0.12em] text-muted-foreground";
 export const metaValueClass =
