@@ -10,16 +10,38 @@ flows, source lifecycle flows, copy, and stable test IDs.
 
 **Blocked by:** 02, 03, 05
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Sources library, cards, Trash view, and all Sources dialogs use the
+- [x] Sources library, cards, Trash view, and all Sources dialogs use the
       refreshed tokens/primitives consistently and have no actionable audit
       findings in light/dark, English/French, desktop/mobile.
-- [ ] The staged-table desktop fit and mobile stacked layout remain intact;
+- [x] The staged-table desktop fit and mobile stacked layout remain intact;
       all staged columns stay visible without horizontal scroll.
-- [ ] Source and Trash actions remain icon-only with accessible names and
+- [x] Source and Trash actions remain icon-only with accessible names and
       tooltips; existing test IDs, batch flows, metadata editing, trash/restore,
       and purge flows are preserved; relevant Playwright specs pass.
-- [ ] Browser verification via Playwright CLI shows no overflow, clipping, or
+- [x] Browser verification via Playwright CLI shows no overflow, clipping, or
       console errors at desktop and mobile widths.
-- [ ] Frontend locale parity, TypeScript, and Vite production build pass.
+- [x] Frontend locale parity, TypeScript, and Vite production build pass.
+
+## Comments
+
+- Implemented in `a68bb49` (`Refresh sources library, cards, and dialogs`) and
+  `ff798b8` (`Restore dialog focus when inputs autofocus`).
+- Refreshed the Sources header, filters, tabs/panels, tutor sections, active and
+  Trash cards, long-content wrapping, and the Add sources / Edit metadata /
+  purge dialogs using the shared tokens, primitives, and typography utilities.
+- Added `role="tabpanel"` / `aria-controls` wiring, labeled dialogs, icon-button
+  tooltips and destructive hover treatment, and focused/ARIA error states.
+- Fixed shared dialog focus restoration (`use-restore-focus.ts`) so dialogs
+  whose inputs use `autoFocus` still restore focus to the invoking control.
+- Verification:
+  - `npm --prefix frontend run build` — locale parity (857 keys), `tsc --noEmit`,
+    and Vite production build pass after merging the latest integration branch.
+  - Serialized Playwright run across `sensitivity`, `source-actions`,
+    `source-batch`, `source-format`, `source-metadata`, and
+    `sources-organization` — 17 passed, including desktop staged-table fit,
+    mobile stacked cards, icon-only tooltips, long-content overflow, and focus
+    restoration.
+  - Final Playwright CLI sweep in ticket 12 covers these screens in light/dark,
+    English/French, desktop/mobile.
