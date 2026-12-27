@@ -606,6 +606,7 @@ def settings(postgres_url: str, tmp_path_factory: pytest.TempPathFactory) -> Set
         secret_key=TEST_SECRET,
         admin_username="student",
         admin_password=TEST_PASSWORD,
+        api_docs_enabled=True,
         static_dir=tmp_path_factory.mktemp("static"),
         source_dir=tmp_path_factory.mktemp("sources"),
         wiki_dir=tmp_path_factory.mktemp("wiki"),

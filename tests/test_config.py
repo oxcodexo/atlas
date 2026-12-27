@@ -166,3 +166,84 @@ def test_malformed_extra_allowed_origins_are_rejected() -> None:
     message = str(exc_info.value)
     assert "ATLAS_EXTRA_ALLOWED_ORIGINS" in message
     assert "not-an-origin" in message
+
+
+def test_duckdns_base_derives_public_origins() -> None:
+    settings = _settings(duckdns_base="ATLAS-Demo.DuckDNS.org")
+
+    assert settings.duckdns_base == "atlas-demo.duckdns.org"
+    assert settings.public_base_url == "https://study.atlas-demo.duckdns.org"
+    assert settings.control_ui_origin == "https://ctrl.atlas-demo.duckdns.org"
+    assert settings.sandbox_origin == "https://sandbox.atlas-demo.duckdns.org"
+    # The sandbox origin is for OpenClaw widgets, not a Study API origin.
+    assert settings.allowed_origins == [
+        "https://study.atlas-demo.duckdns.org",
+        "https://ctrl.atlas-demo.duckdns.org",
+    ]
+
+
+def test_duckdns_base_localhost_keeps_loopback_origins() -> None:
+    settings = _settings(
+        duckdns_base="localhost",
+        public_base_url="",
+        control_ui_origin="",
+        sandbox_origin="",
+    )
+
+    assert settings.public_base_url == "http://127.0.0.1:8000"
+    assert settings.control_ui_origin == "http://127.0.0.1:18789"
+    assert settings.sandbox_origin == "http://127.0.0.1:18790"
+
+
+def test_explicit_origins_override_derived_duckdns_origins() -> None:
+    settings = _settings(
+        duckdns_base="atlas-demo.duckdns.org",
+        public_base_url="https://study.custom.example/",
+        control_ui_origin="https://ctrl.custom.example",
+        sandbox_origin="https://sandbox.custom.example",
+    )
+
+    assert settings.public_base_url == "https://study.custom.example"
+    assert settings.control_ui_origin == "https://ctrl.custom.example"
+    assert settings.sandbox_origin == "https://sandbox.custom.example"
+
+
+def test_blank_origin_environment_derives_from_duckdns_base(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ATLAS_DUCKDNS_BASE", "atlas-demo.duckdns.org")
+    monkeypatch.setenv("ATLAS_PUBLIC_BASE_URL", "")
+    monkeypatch.setenv("ATLAS_CONTROL_UI_ORIGIN", "")
+    monkeypatch.setenv("ATLAS_SANDBOX_ORIGIN", "")
+
+    settings = _settings()
+
+    assert settings.public_base_url == "https://study.atlas-demo.duckdns.org"
+    assert settings.control_ui_origin == "https://ctrl.atlas-demo.duckdns.org"
+    assert settings.sandbox_origin == "https://sandbox.atlas-demo.duckdns.org"
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "https://atlas-demo.duckdns.org",
+        "atlas-demo.duckdns.org/path",
+        "atlas-demo.duckdns.org:443",
+        "atlas demo.duckdns.org",
+        "-atlas.duckdns.org",
+        "atlas-.duckdns.org",
+        ".atlas.duckdns.org",
+        "atlas..duckdns.org",
+        "single",
+    ],
+)
+def test_malformed_duckdns_base_is_rejected(value: str) -> None:
+    with pytest.raises(ValidationError) as exc_info:
+        _settings(duckdns_base=value)
+
+    message = str(exc_info.value)
+    assert "ATLAS_DUCKDNS_BASE" in message
+
+
+def test_api_docs_default_to_disabled() -> None:
+    assert _settings().api_docs_enabled is False

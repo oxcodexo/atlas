@@ -111,6 +111,15 @@ async def test_cors_accepts_only_configured_origins_without_wildcards(
         assert "access-control-allow-origin" not in rejected.headers
 
 
+async def test_public_api_docs_and_openapi_can_be_disabled(
+    settings: Settings, fake_upstream: FakeUpstream
+) -> None:
+    async with public_origin_client(settings, fake_upstream, api_docs_enabled=False) as client:
+        for path in ("/openapi.json", "/docs", "/redoc"):
+            response = await client.get(path)
+            assert response.status_code == 404, path
+
+
 async def test_csrf_accepts_configured_public_study_control_ui_and_extra_origins(
     settings: Settings, fake_upstream: FakeUpstream
 ) -> None:

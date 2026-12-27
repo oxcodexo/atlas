@@ -88,10 +88,14 @@ def create_app(
             await db.dispose()
             logger.info("study service stopped", extra={"service": "study"})
 
+    docs_enabled = app_settings.api_docs_enabled
     app = FastAPI(
         title=app_settings.app_name,
         version=app_settings.version,
         lifespan=lifespan,
+        docs_url="/docs" if docs_enabled else None,
+        redoc_url="/redoc" if docs_enabled else None,
+        openapi_url="/openapi.json" if docs_enabled else None,
     )
     app.state.settings = app_settings
 
@@ -226,7 +230,11 @@ def _mount_frontend(app: FastAPI, settings: Settings) -> None:
 
         @app.get("/{full_path:path}", include_in_schema=False)
         async def spa_fallback(full_path: str) -> Any:
-            if full_path.startswith(("api/", "mcp/")):
+            if (
+                full_path.startswith(("api/", "mcp/", "docs/", "redoc/"))
+                or full_path == "mcp"
+                or full_path in {"docs", "redoc", "openapi.json"}
+            ):
                 raise HTTPException(status_code=404, detail="Not Found")
             candidate = (static_dir / full_path).resolve()
             root = static_dir.resolve()
@@ -240,5 +248,6 @@ def _mount_frontend(app: FastAPI, settings: Settings) -> None:
     async def api_root() -> dict[str, str]:
         return {
             "service": "atlas-study",
-            "message": "Frontend not built. Use /docs for the API.",
+            "message": "Frontend not built."
+            + (" Use /docs for the API." if settings.api_docs_enabled else ""),
         }

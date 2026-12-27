@@ -42,9 +42,10 @@ ENV ATLAS_STATIC_DIR=/app/static
 
 EXPOSE 8000
 ENTRYPOINT ["atlas-entrypoint"]
-# Only loopback host ports are published. Compose supplies
-# FORWARDED_ALLOW_IPS for loopback and private Docker networks so Tailscale
-# Serve's X-Forwarded-Proto yields an HTTPS request scheme and Secure cookies.
-# Serve overwrites X-Forwarded-For with the real tailnet peer. Never publish a
-# non-loopback host port for this service.
+# Only loopback host ports are published for direct local access; the Caddy
+# edge reaches this service over the Docker edge network. Compose supplies
+# FORWARDED_ALLOW_IPS for loopback and private Docker networks so Caddy's
+# X-Forwarded-Proto yields an HTTPS request scheme and Secure cookies. Caddy
+# strips spoofed forwarding headers and records the real client IP. Never
+# publish a non-loopback host port for this service.
 CMD ["uvicorn", "atlas.asgi:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers"]

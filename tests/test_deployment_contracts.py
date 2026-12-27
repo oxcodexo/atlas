@@ -1,0 +1,500 @@
+"""Contract tests for the VPS public ingress with DuckDNS and Caddy.
+
+The deployment is configuration: a mistake in Compose, the Caddyfile, public
+origins, or operator docs can expose internal endpoints or break login over
+HTTPS. These tests pin the public edge allowlist, certificate storage,
+forwarded headers, rate limits, loopback-only application services, and the
+operations/ADR documentation without starting the stack.
+"""
+
+from __future__ import annotations
+
+import re
+import subprocess
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+COMPOSE_PATH = ROOT / "compose.yaml"
+COMPOSE_DEV_PATH = ROOT / "compose.dev.yaml"
+DOCKERFILE_PATH = ROOT / "Dockerfile"
+ENV_EXAMPLE_PATH = ROOT / ".env.example"
+CADDY_DOCKERFILE_PATH = ROOT / "docker" / "caddy" / "Dockerfile"
+CADDYFILE_PATH = ROOT / "docker" / "caddy" / "Caddyfile"
+OPENCLAW_CONFIG_PATH = ROOT / "docker" / "openclaw.json"
+OPENCLAW_ENTRYPOINT_PATH = ROOT / "docker" / "openclaw" / "gateway-entrypoint.sh"
+OPERATIONS_PATH = ROOT / "docs" / "operations.md"
+README_PATH = ROOT / "README.md"
+GLOSSARY_PATH = ROOT / "GLOSSARY.md"
+ADR_DIR = ROOT / "docs" / "adr"
+SITE_ADDRESSES = {
+    "study": "study.{$ATLAS_DUCKDNS_BASE:localhost}",
+    "mcp": "mcp.{$ATLAS_DUCKDNS_BASE:localhost}",
+    "auth": "auth.{$ATLAS_DUCKDNS_BASE:localhost}",
+    "ctrl": "ctrl.{$ATLAS_DUCKDNS_BASE:localhost}",
+    "sandbox": "sandbox.{$ATLAS_DUCKDNS_BASE:localhost}",
+}
+
+
+def compose() -> dict[str, Any]:
+    return yaml.safe_load(COMPOSE_PATH.read_text(encoding="utf-8"))
+
+
+def caddyfile_text() -> str:
+    return CADDYFILE_PATH.read_text(encoding="utf-8")
+
+
+def caddy_blocks() -> dict[str, str]:
+    """Split top-level Caddyfile blocks (global, snippets, and site blocks)."""
+
+    blocks: dict[str, str] = {}
+    current_key: str | None = None
+    depth = 0
+    collected: list[str] = []
+    for line in caddyfile_text().splitlines():
+        stripped = line.strip()
+        if current_key is None:
+            if not stripped or stripped.startswith("#"):
+                continue
+            if stripped.endswith("{"):
+                key = stripped[:-1].strip() or "global"
+                current_key = key
+                depth = line.count("{") - line.count("}")
+                collected = [line]
+            continue
+        collected.append(line)
+        depth += line.count("{") - line.count("}")
+        if depth == 0:
+            blocks[current_key] = "\n".join(collected)
+            current_key = None
+            collected = []
+    assert current_key is None, f"unclosed Caddyfile block: {current_key}"
+    return blocks
+
+
+def site_block(name: str) -> str:
+    blocks = caddy_blocks()
+    address = SITE_ADDRESSES[name]
+    assert address in blocks, f"missing Caddy site block for {address}"
+    return blocks[address]
+
+
+def matcher_paths(block: str, matcher_name: str) -> set[str]:
+    line = next(
+        (line.strip() for line in block.splitlines() if f"@{matcher_name} path " in line),
+        None,
+    )
+    assert line is not None, f"missing @{matcher_name} path matcher"
+    return set(line.split()[2:])
+
+
+def test_compose_adds_caddy_edge_on_edge_network_with_persistent_storage() -> None:
+    config = compose()
+    caddy = config["services"]["caddy"]
+
+    assert caddy["build"]["context"] == "."
+    assert caddy["build"]["dockerfile"] == "docker/caddy/Dockerfile"
+    assert caddy["profiles"] == ["public"]
+    assert caddy["networks"] == ["edge"]
+    assert set(caddy["ports"]) == {"80:80", "443:443"}
+    assert caddy["environment"]["ATLAS_DUCKDNS_BASE"] == "${ATLAS_DUCKDNS_BASE:-localhost}"
+    assert "./docker/caddy/Caddyfile:/etc/caddy/Caddyfile:ro" in caddy["volumes"]
+    assert "caddy-data:/data" in caddy["volumes"]
+    assert "caddy-config:/config" in caddy["volumes"]
+    assert "caddy-data" in config["volumes"]
+    assert "caddy-config" in config["volumes"]
+    assert "edge" in config["networks"]
+
+
+def test_only_caddy_publishes_public_host_ports_and_other_ports_stay_loopback() -> None:
+    services = compose()["services"]
+    published: list[str] = []
+    for name, service in services.items():
+        assert "network_mode" not in service, name
+        for mapping in service.get("ports", []):
+            assert isinstance(mapping, str), (name, mapping)
+            if name == "caddy":
+                continue
+            assert mapping.startswith("127.0.0.1:"), (name, mapping)
+            published.append(mapping)
+
+    assert "127.0.0.1:8000:8000" in published
+    assert "127.0.0.1:18789:18789" in published
+    # Dashboard widgets load from OpenClaw's dedicated sandbox listener on
+    # Gateway port + 1. Without the loopback publication every pinned widget
+    # card fails authorization after its refresh attempts.
+    assert "127.0.0.1:18790:18790" in published
+    assert "127.0.0.1:20128:20128" in published
+    assert {"80:80", "443:443"} == set(services["caddy"]["ports"])
+    assert "ports" not in services["router"] or services["router"]["ports"] == [
+        "127.0.0.1:20128:20128"
+    ]
+    assert "ports" not in services["db"]
+    assert "ports" not in services["worker"]
+    assert "ports" not in services["sandbox"]
+
+
+def test_caddy_image_builds_with_rate_limit_plugin_and_pinned_base() -> None:
+    dockerfile = CADDY_DOCKERFILE_PATH.read_text(encoding="utf-8")
+
+    assert "caddy:2.11.9-builder-alpine" in dockerfile
+    assert "caddy:2.11.9-alpine" in dockerfile
+    assert "xcaddy build" in dockerfile
+    assert "github.com/mholt/caddy-ratelimit@v0.1.0" in dockerfile
+    assert "COPY --from=builder /usr/bin/caddy /usr/bin/caddy" in dockerfile
+    assert "@sha256:" in dockerfile
+
+
+def test_caddyfile_configures_duckdns_hosts_cert_storage_and_closed_fallbacks() -> None:
+    blocks = caddy_blocks()
+    caddyfile = caddyfile_text()
+
+    assert "admin off" in blocks["global"]
+    assert "storage file_system /data" in blocks["global"]
+    for name in SITE_ADDRESSES:
+        assert SITE_ADDRESSES[name] in blocks, name
+        assert SITE_ADDRESSES[name].endswith(".{$ATLAS_DUCKDNS_BASE:localhost}")
+
+    assert "respond 404" in blocks["http://"]
+    assert "respond 404" in blocks["https://"]
+    assert "http://study.{$ATLAS_DUCKDNS_BASE:localhost}" in blocks
+    assert "http://mcp.{$ATLAS_DUCKDNS_BASE:localhost}" in blocks
+    assert "http://auth.{$ATLAS_DUCKDNS_BASE:localhost}" in blocks
+    assert "http://ctrl.{$ATLAS_DUCKDNS_BASE:localhost}" in blocks
+    assert "http://sandbox.{$ATLAS_DUCKDNS_BASE:localhost}" in blocks
+    assert "router:20128" not in caddyfile
+    assert "9router" not in caddyfile.casefold()
+    assert not re.search(r"(?m)^\s*router\.", caddyfile)
+    assert "*.duckdns.org" not in caddyfile
+
+
+def test_caddyfile_has_security_headers_and_no_frame_denial_for_sandbox() -> None:
+    blocks = caddy_blocks()
+    headers = blocks["(security_headers)"]
+    for header in (
+        "Strict-Transport-Security",
+        "X-Content-Type-Options",
+        "Referrer-Policy",
+        "Permissions-Policy",
+        "-Server",
+    ):
+        assert header in headers
+    assert "X-Frame-Options" in blocks["(frame_deny)"]
+
+    for name in ("study", "mcp", "auth", "ctrl"):
+        block = site_block(name)
+        assert "import security_headers" in block
+        assert "import frame_deny" in block
+
+    sandbox = site_block("sandbox")
+    assert "import security_headers" in sandbox
+    assert "frame_deny" not in sandbox
+    assert "X-Frame-Options" not in sandbox
+    assert "frame-ancestors" not in sandbox
+    assert "Content-Security-Policy" not in sandbox
+
+
+def test_caddyfile_strips_spoofed_headers_and_forwards_host_scheme_and_client_ip() -> None:
+    blocks = caddy_blocks()
+    strip = blocks["(strip_forwarded_headers)"]
+    for header in (
+        "-Forwarded",
+        "-X-Forwarded-For",
+        "-X-Forwarded-Host",
+        "-X-Forwarded-Proto",
+        "-X-Real-IP",
+    ):
+        assert f"request_header {header}" in strip
+
+    proxy = blocks["(proxy_headers)"]
+    assert "header_up Host {host}" in proxy
+    assert "header_up X-Forwarded-Proto https" in proxy
+    assert "header_up X-Real-IP {remote_host}" in proxy
+    assert "header_up X-Forwarded-For" not in proxy
+
+    for name in SITE_ADDRESSES:
+        block = site_block(name)
+        assert "import strip_forwarded_headers" in block
+        assert "import proxy_headers" in block
+
+
+def test_caddyfile_study_host_allowlist_blocks_mcp_and_api_docs() -> None:
+    study = site_block("study")
+    blocked = matcher_paths(study, "blocked")
+    allowed = matcher_paths(study, "study_allowed")
+
+    for path in ("/mcp", "/mcp/*", "/docs", "/docs/*", "/redoc", "/redoc/*", "/openapi.json"):
+        assert path in blocked
+        assert path not in allowed
+
+    for path in (
+        "/",
+        "/login",
+        "/connect",
+        "/assets/*",
+        "/api/*",
+        "/health",
+        "/sources",
+        "/sources/*",
+        "/wiki",
+        "/wiki/*",
+        "/system",
+        "/system/*",
+        "/settings",
+    ):
+        assert path in allowed, path
+
+    assert "handle @blocked" in study
+    assert "handle @study_allowed" in study
+    assert "handle {\n\t\trespond 404" in study
+    assert "reverse_proxy study:8000" in study
+    assert "import proxy_headers" in study
+
+    login_block = study[study.index("handle /api/auth/login") : study.index("@study_allowed")]
+    assert "rate_limit" in login_block
+    assert "key {http.request.remote.host}" in login_block
+    assert "window 1m" in login_block
+    assert "events 10" in login_block
+
+
+def test_caddyfile_mcp_and_auth_hosts_route_only_exact_oauth_paths() -> None:
+    mcp = site_block("mcp")
+    assert matcher_paths(mcp, "mcp_allowed") == {
+        "/mcp",
+        "/.well-known/oauth-protected-resource/mcp",
+        "/.well-known/oauth-protected-resource",
+    }
+    assert "/mcp/*" not in mcp
+    assert "reverse_proxy study:8000" in mcp
+    assert "handle @mcp_allowed" in mcp
+    assert "handle {\n\t\trespond 404" in mcp
+
+    auth = site_block("auth")
+    assert matcher_paths(auth, "auth_allowed") == {
+        "/.well-known/oauth-authorization-server",
+        "/.well-known/openid-configuration",
+        "/authorize",
+        "/consent",
+        "/token",
+        "/register",
+        "/revoke",
+    }
+    assert "reverse_proxy study:8000" in auth
+    assert "handle @auth_allowed" in auth
+    assert "handle {\n\t\trespond 404" in auth
+    assert "rate_limit" in auth
+    assert "key {http.request.remote.host}" in auth
+
+
+def test_caddyfile_control_ui_and_sandbox_proxy_gateway_with_rate_limit() -> None:
+    ctrl = site_block("ctrl")
+    assert "reverse_proxy gateway:18789" in ctrl
+    assert "rate_limit" in ctrl
+    assert "key {http.request.remote.host}" in ctrl
+    assert "window 1m" in ctrl
+    assert "WebSocket" in ctrl
+
+    sandbox = site_block("sandbox")
+    assert "reverse_proxy gateway:18790" in sandbox
+    assert "gateway:18789" not in sandbox
+    assert "rate_limit" not in sandbox
+
+
+def test_study_trusts_forwarded_headers_only_from_private_proxies() -> None:
+    study = compose()["services"]["study"]
+    environment = study["environment"]
+
+    assert environment["FORWARDED_ALLOW_IPS"] == (
+        "${FORWARDED_ALLOW_IPS:-127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7}"
+    )
+    assert environment["ATLAS_COOKIE_SECURE"] == "${ATLAS_COOKIE_SECURE:-auto}"
+
+    dockerfile = DOCKERFILE_PATH.read_text(encoding="utf-8")
+    assert "--proxy-headers" in dockerfile
+    assert "--forwarded-allow-ips" not in dockerfile
+
+    dev_command = yaml.safe_load(COMPOSE_DEV_PATH.read_text(encoding="utf-8"))["services"]["study"][
+        "command"
+    ]
+    assert "--proxy-headers" in dev_command
+    assert "--forwarded-allow-ips" not in dev_command
+
+
+def test_compose_wires_duckdns_base_and_derived_origins_to_services() -> None:
+    services = compose()["services"]
+    study_env = services["study"]["environment"]
+    worker_env = services["worker"]["environment"]
+    gateway_env = services["gateway"]["environment"]
+
+    assert study_env["ATLAS_DUCKDNS_BASE"] == "${ATLAS_DUCKDNS_BASE:-}"
+    assert study_env["ATLAS_PUBLIC_BASE_URL"] == "${ATLAS_PUBLIC_BASE_URL:-}"
+    assert study_env["ATLAS_CONTROL_UI_ORIGIN"] == "${ATLAS_CONTROL_UI_ORIGIN:-}"
+    assert study_env["ATLAS_SANDBOX_ORIGIN"] == "${ATLAS_SANDBOX_ORIGIN:-}"
+    assert study_env["ATLAS_API_DOCS_ENABLED"] == "${ATLAS_API_DOCS_ENABLED:-false}"
+    assert worker_env["ATLAS_DUCKDNS_BASE"] == "${ATLAS_DUCKDNS_BASE:-}"
+    assert worker_env["ATLAS_PUBLIC_BASE_URL"] == "${ATLAS_PUBLIC_BASE_URL:-}"
+    assert gateway_env["ATLAS_DUCKDNS_BASE"] == "${ATLAS_DUCKDNS_BASE:-}"
+    assert gateway_env["ATLAS_CONTROL_UI_ORIGIN"] == "${ATLAS_CONTROL_UI_ORIGIN:-}"
+    assert gateway_env["ATLAS_SANDBOX_ORIGIN"] == "${ATLAS_SANDBOX_ORIGIN:-}"
+
+    config_text = OPENCLAW_CONFIG_PATH.read_text(encoding="utf-8")
+    assert "${ATLAS_CONTROL_UI_ORIGIN}" in config_text
+    assert "${ATLAS_SANDBOX_ORIGIN}" in config_text
+
+
+def test_gateway_entrypoint_derives_public_origins_from_duckdns_base() -> None:
+    script = OPENCLAW_ENTRYPOINT_PATH.read_text(encoding="utf-8")
+    subprocess.run(["sh", "-n", str(OPENCLAW_ENTRYPOINT_PATH)], check=True)
+
+    assert "ATLAS_DUCKDNS_BASE" in script
+    assert "ctrl." in script
+    assert "sandbox." in script
+    assert "https://" in script
+    assert "http://127.0.0.1:18789" in script
+    assert "http://127.0.0.1:18790" in script
+    assert "export ATLAS_CONTROL_UI_ORIGIN" in script
+    assert "export ATLAS_SANDBOX_ORIGIN" in script
+    assert "${ATLAS_CONTROL_UI_ORIGIN:-}" not in script  # never trust an empty shell default
+    assert "${ATLAS_SANDBOX_ORIGIN:-}" not in script
+
+
+def test_env_example_documents_duckdns_and_derived_origins_without_secrets() -> None:
+    env_example = ENV_EXAMPLE_PATH.read_text(encoding="utf-8")
+
+    assert "ATLAS_DUCKDNS_BASE=\n" in env_example
+    assert "ATLAS_PUBLIC_BASE_URL=\n" in env_example
+    assert "ATLAS_CONTROL_UI_ORIGIN=\n" in env_example
+    assert "ATLAS_SANDBOX_ORIGIN=\n" in env_example
+    assert "ATLAS_API_DOCS_ENABLED=false" in env_example
+    assert "ATLAS_EXTRA_ALLOWED_ORIGINS=" in env_example
+    assert "ATLAS_COOKIE_SECURE=auto" in env_example
+    assert "duckdns.org" in env_example.casefold()
+    assert "duckdns token" not in env_example.casefold()
+
+
+def test_operations_docs_cover_vps_duckdns_caddy_ssh_and_verification() -> None:
+    docs = OPERATIONS_PATH.read_text(encoding="utf-8")
+
+    assert "## Public deployment with DuckDNS and Caddy" in docs
+    for phrase in (
+        "ATLAS_DUCKDNS_BASE",
+        "https://www.duckdns.org/update?domains=",
+        "<YOUR_DUCKDNS_TOKEN>",
+        "TCP 80",
+        "TCP 443",
+        "ufw allow 80/tcp",
+        "ufw allow 443/tcp",
+        "docker compose up -d caddy",
+        "https://study.atlas-demo.duckdns.org",
+        "https://mcp.atlas-demo.duckdns.org/mcp",
+        "https://auth.atlas-demo.duckdns.org",
+        "https://ctrl.atlas-demo.duckdns.org",
+        "https://sandbox.atlas-demo.duckdns.org",
+        "ATLAS_PUBLIC_BASE_URL",
+        "ATLAS_CONTROL_UI_ORIGIN",
+        "ATLAS_SANDBOX_ORIGIN",
+        "ssh -L 8000:127.0.0.1:8000",
+        "ssh -L 20128:127.0.0.1:20128",
+        "9Router",
+        "Changing hostnames",
+        "Verification checklist",
+        "/mcp/ada",
+        "/openapi.json",
+        "/api/config",
+        "Strict-Transport-Security",
+    ):
+        assert phrase in docs, phrase
+    assert "docker compose port study 8000" not in docs
+    assert ("tail" + "scale") not in docs.casefold()
+
+
+def test_readme_and_glossary_describe_public_caddy_topology() -> None:
+    readme = README_PATH.read_text(encoding="utf-8")
+    glossary = GLOSSARY_PATH.read_text(encoding="utf-8")
+
+    for phrase in ("DuckDNS", "Caddy", "https://study.", "docs/operations.md"):
+        assert phrase in readme, phrase
+    assert ("tail" + "scale") not in readme.casefold()
+
+    for term in (
+        "**Caddy edge**",
+        "**DuckDNS base**",
+        "**Public origin**",
+        "**Friend MCP endpoint**",
+        "**Friend API key**",
+        "**OAuth authorization server**",
+    ):
+        assert term in glossary, term
+    assert ("ATLAS_" + "TAIL" + "SCALE_") not in glossary
+    assert ("tail" + "scale") not in glossary.casefold()
+    assert "9Router" in glossary
+    assert "127.0.0.1:20128" in glossary
+
+
+def test_adr_0018_records_public_topology_and_amends_previous_adrs() -> None:
+    adrs = sorted(ADR_DIR.glob("0018-*.md"))
+    assert len(adrs) == 1, adrs
+    adr = adrs[0].read_text(encoding="utf-8")
+    folded = adr.casefold()
+
+    for phrase in (
+        "duckdns",
+        "caddy",
+        "let's encrypt",
+        "http-01",
+        "study.",
+        "mcp.",
+        "auth.",
+        "ctrl.",
+        "sandbox.",
+        "9router",
+        "loopback",
+        "adr-0001",
+        "adr-0004",
+        "adr-0016",
+        "rate limit",
+        "strict-transport-security",
+    ):
+        assert phrase in folded, phrase
+    assert ("tail" + "scale") not in folded
+
+    for name in ("0001-", "0015-", "0016-"):
+        matches = sorted(ADR_DIR.glob(f"{name}*.md"))
+        assert len(matches) == 1, name
+        text = matches[0].read_text(encoding="utf-8")
+        assert "ADR-0018" in text, name
+
+
+def test_legacy_private_overlay_ingress_references_are_removed() -> None:
+    legacy_terms = ("tail" + "scale", "tail" + "net")
+    scan_paths = [
+        README_PATH,
+        GLOSSARY_PATH,
+        COMPOSE_PATH,
+        COMPOSE_DEV_PATH,
+        ENV_EXAMPLE_PATH,
+        DOCKERFILE_PATH,
+        OPENCLAW_CONFIG_PATH,
+        OPENCLAW_ENTRYPOINT_PATH,
+        OPERATIONS_PATH,
+        *sorted(ADR_DIR.glob("*.md")),
+        *sorted((ROOT / "src").rglob("*.py")),
+        *sorted((ROOT / "tests").rglob("*.py")),
+        *sorted((ROOT / "scripts").glob("*.sh")),
+        *sorted((ROOT / "docker").rglob("*")),
+        *sorted((ROOT / "frontend" / "src").rglob("*.ts")),
+        *sorted((ROOT / "frontend" / "src").rglob("*.tsx")),
+    ]
+    for path in scan_paths:
+        if not path.is_file() or path == CADDYFILE_PATH:
+            continue
+        text = path.read_text(encoding="utf-8", errors="ignore").casefold()
+        for term in legacy_terms:
+            assert term not in text, f"{term!r} remains in {path.relative_to(ROOT)}"
+
+    legacy_script = ROOT / "scripts" / ("tail" + "scale-serve.sh")
+    assert not legacy_script.exists()
+    legacy_prefix = "ATLAS_" + "TAIL" + "SCALE_"
+    assert legacy_prefix not in ENV_EXAMPLE_PATH.read_text(encoding="utf-8")

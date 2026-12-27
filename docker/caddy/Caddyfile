@@ -1,0 +1,172 @@
+{
+	admin off
+	storage file_system /data
+}
+
+(security_headers) {
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		-Server
+	}
+}
+
+(frame_deny) {
+	header X-Frame-Options "DENY"
+}
+
+# Remove any client-supplied forwarding headers before the reverse proxy
+# records the real peer address and scheme.
+(strip_forwarded_headers) {
+	request_header -Forwarded
+	request_header -X-Forwarded-For
+	request_header -X-Forwarded-Host
+	request_header -X-Forwarded-Proto
+	request_header -X-Forwarded-Port
+	request_header -X-Forwarded-Ssl
+	request_header -X-Real-IP
+}
+
+# Preserve the public Host, force the trusted HTTPS scheme, and expose the
+# real client IP. Reverse proxy adds a sanitized X-Forwarded-For for the
+# immediate peer; trusted proxies are not configured on the public edge.
+(proxy_headers) {
+	header_up Host {host}
+	header_up X-Forwarded-Proto https
+	header_up X-Real-IP {remote_host}
+}
+
+study.{$ATLAS_DUCKDNS_BASE:localhost} {
+	import security_headers
+	import frame_deny
+	import strip_forwarded_headers
+
+	@blocked path /mcp /mcp/* /docs /docs/* /redoc /redoc/* /openapi.json
+	handle @blocked {
+		respond 404
+	}
+
+	handle /api/auth/login {
+		rate_limit {
+			zone study_login {
+				key {http.request.remote.host}
+				window 1m
+				events 10
+			}
+		}
+		reverse_proxy study:8000 {
+			import proxy_headers
+		}
+	}
+
+	@study_allowed path / /login /connect /assets/* /api/* /health /sources /sources/* /search /wiki /wiki/* /quizzes /quizzes/* /progress /progress/* /review /system /system/* /settings
+	handle @study_allowed {
+		reverse_proxy study:8000 {
+			import proxy_headers
+		}
+	}
+
+	handle {
+		respond 404
+	}
+}
+
+mcp.{$ATLAS_DUCKDNS_BASE:localhost} {
+	import security_headers
+	import frame_deny
+	import strip_forwarded_headers
+
+	@mcp_allowed path /mcp /.well-known/oauth-protected-resource/mcp /.well-known/oauth-protected-resource
+	handle @mcp_allowed {
+		reverse_proxy study:8000 {
+			import proxy_headers
+		}
+	}
+
+	handle {
+		respond 404
+	}
+}
+
+auth.{$ATLAS_DUCKDNS_BASE:localhost} {
+	import security_headers
+	import frame_deny
+	import strip_forwarded_headers
+
+	@auth_allowed path /.well-known/oauth-authorization-server /.well-known/openid-configuration /authorize /consent /token /register /revoke
+	handle @auth_allowed {
+		rate_limit {
+			zone auth_oauth {
+				key {http.request.remote.host}
+				window 1m
+				events 60
+			}
+		}
+		reverse_proxy study:8000 {
+			import proxy_headers
+		}
+	}
+
+	handle {
+		respond 404
+	}
+}
+
+ctrl.{$ATLAS_DUCKDNS_BASE:localhost} {
+	import security_headers
+	import frame_deny
+	import strip_forwarded_headers
+
+	rate_limit {
+		zone ctrl_ui {
+			key {http.request.remote.host}
+			window 1m
+			events 300
+		}
+	}
+
+	# Caddy's reverse proxy forwards WebSocket upgrade requests unchanged.
+	reverse_proxy gateway:18789 {
+		import proxy_headers
+	}
+}
+
+sandbox.{$ATLAS_DUCKDNS_BASE:localhost} {
+	import security_headers
+	import strip_forwarded_headers
+
+	reverse_proxy gateway:18790 {
+		import proxy_headers
+	}
+}
+
+http://study.{$ATLAS_DUCKDNS_BASE:localhost} {
+	redir https://{host}{uri} permanent
+}
+
+http://mcp.{$ATLAS_DUCKDNS_BASE:localhost} {
+	redir https://{host}{uri} permanent
+}
+
+http://auth.{$ATLAS_DUCKDNS_BASE:localhost} {
+	redir https://{host}{uri} permanent
+}
+
+http://ctrl.{$ATLAS_DUCKDNS_BASE:localhost} {
+	redir https://{host}{uri} permanent
+}
+
+http://sandbox.{$ATLAS_DUCKDNS_BASE:localhost} {
+	redir https://{host}{uri} permanent
+}
+
+http:// {
+	respond 404
+}
+
+https:// {
+	tls internal
+	respond 404
+}
