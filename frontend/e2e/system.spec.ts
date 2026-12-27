@@ -58,43 +58,79 @@ test("login lands on Wiki and the shell links to the stable loopback session", a
   expect(await openAtlas.getAttribute("href")).not.toContain("token");
 });
 
-test("Open ATLAS follows loopback and Tailscale-style browser origins", () => {
+test("Open ATLAS uses configured public origin and falls back to loopback", () => {
   expect(
     studySessionUrl({ protocol: "http:", hostname: "127.0.0.1" }),
   ).toBe("http://127.0.0.1:18789/chat/atlas");
   expect(
     studySessionUrl({ protocol: "http:", hostname: "localhost" }),
   ).toBe("http://localhost:18789/chat/atlas");
+  // Non-loopback browsers without configured origins fall back to the direct
+  // loopback Control UI instead of guessing an HTTPS port.
   expect(
     studySessionUrl({
       protocol: "https:",
-      hostname: "atlas-node.tailnet.ts.net",
+      hostname: "study.example.test",
     }),
-  ).toBe("https://atlas-node.tailnet.ts.net:8443/chat/atlas");
+  ).toBe("http://127.0.0.1:18789/chat/atlas");
   expect(
     studySessionUrl(
-      { protocol: "https:", hostname: "atlas-node.tailnet.ts.net" },
+      { protocol: "https:", hostname: "study.example.test" },
+      null,
+      "https://ctrl.example.test/",
+    ),
+  ).toBe("https://ctrl.example.test/chat/atlas");
+  // An explicitly configured origin still wins when the Study app is opened
+  // over loopback, including a non-default loopback port.
+  expect(
+    studySessionUrl(
+      { protocol: "http:", hostname: "127.0.0.1" },
+      null,
+      "https://ctrl.example.test",
+    ),
+  ).toBe("https://ctrl.example.test/chat/atlas");
+  expect(
+    studySessionUrl(
+      { protocol: "http:", hostname: "localhost" },
+      null,
+      "http://127.0.0.1:19000",
+    ),
+  ).toBe("http://127.0.0.1:19000/chat/atlas");
+  expect(
+    studySessionUrl(
+      { protocol: "https:", hostname: "study.example.test" },
       "Help me study: ADA & more",
+      "https://ctrl.example.test",
     ),
   ).toBe(
-    "https://atlas-node.tailnet.ts.net:8443/chat/atlas?draft=Help%20me%20study%3A%20ADA%20%26%20more",
+    "https://ctrl.example.test/chat/atlas?draft=Help%20me%20study%3A%20ADA%20%26%20more",
   );
 });
 
-test("Tailscale-style HTTPS origin renders the pinned Control UI port", async ({
+test("public Study origin renders links from the configured public Control UI origin", async ({
   browser,
 }) => {
   const context = await browser.newContext({ ignoreHTTPSErrors: true });
   const page = await context.newPage();
   const dist = fileURLToPath(new URL("../dist/", import.meta.url));
 
-  await page.route("https://atlas-node.tailnet.ts.net/**", async (route) => {
+  await page.route("https://study.example.test/**", async (route) => {
     const url = new URL(route.request().url());
+    if (url.pathname === "/api/config") {
+      await route.fulfill({
+        json: {
+          public_base_url: "https://study.example.test",
+          control_ui_origin: "https://ctrl.example.test",
+          sandbox_origin: "https://sandbox.example.test",
+        },
+      });
+      return;
+    }
     if (url.pathname === "/api/auth/session") {
       await route.fulfill({
         json: {
           user: { id: 1, username: "student", language: "en" },
-          csrf_token: "tailscale-e2e-csrf",
+          csrf_token: "public-origin-e2e-csrf",
           expires_at: "2099-01-01T00:00:00Z",
         },
       });
@@ -114,23 +150,40 @@ test("Tailscale-style HTTPS origin renders the pinned Control UI port", async ({
     await route.fulfill({ path: path.join(dist, "index.html") });
   });
 
-  await page.goto("https://atlas-node.tailnet.ts.net/");
+  await page.goto("https://study.example.test/");
   await expect(page.getByTestId("open-atlas")).toHaveAttribute(
     "href",
-    "https://atlas-node.tailnet.ts.net:8443/chat/atlas",
+    "https://ctrl.example.test/chat/atlas",
   );
   await expect(page.getByTestId("chat-moved-open-atlas")).toHaveAttribute(
     "href",
-    "https://atlas-node.tailnet.ts.net:8443/chat/atlas",
+    "https://ctrl.example.test/chat/atlas",
   );
 
-  await page.goto("https://atlas-node.tailnet.ts.net/system");
+  await page.goto("https://study.example.test/system");
   await expect(page.getByTestId("system-open-atlas")).toHaveAttribute(
     "href",
-    "https://atlas-node.tailnet.ts.net:8443/chat/atlas",
+    "https://ctrl.example.test/chat/atlas",
   );
   await expect(page.getByTestId("system-open-router")).toHaveCount(0);
   await context.close();
+});
+
+test("loopback browser falls back to the direct Control UI when config is unavailable", async ({
+  page,
+}) => {
+  await page.route("**/api/config", (route) =>
+    route.fulfill({
+      status: 404,
+      json: { error: { code: "http.not_found", message: "Not found." } },
+    }),
+  );
+  await signIn(page);
+
+  await expect(page.getByTestId("open-atlas")).toHaveAttribute(
+    "href",
+    "http://127.0.0.1:18789/chat/atlas",
+  );
 });
 
 test("anonymous old dashboard URL lands on Wiki after sign-in", async ({

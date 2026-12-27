@@ -11,6 +11,7 @@ import httpx
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -95,9 +96,17 @@ def create_app(
     app.state.settings = app_settings
 
     # The last middleware added is the outermost one: security headers also
-    # apply to CSRF rejections.
+    # apply to CSRF rejections, and CORS headers apply to both. Only explicitly
+    # configured origins are allowed; never reflect an arbitrary Origin.
     app.add_middleware(CsrfMiddleware, settings=app_settings)
     app.add_middleware(SecurityHeadersMiddleware)
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=app_settings.allowed_origins,
+        allow_credentials=True,
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        allow_headers=["Accept", "Authorization", "Content-Type", "X-CSRF-Token"],
+    )
 
     app.include_router(auth.router)
     app.include_router(settings_api.router)
@@ -117,6 +126,14 @@ def create_app(
     @app.get("/health", tags=["system"])
     async def liveness() -> dict[str, str]:
         return {"status": "ok", "service": "atlas-study", "version": app_settings.version}
+
+    @app.get("/api/config", tags=["system"])
+    async def public_config() -> dict[str, str]:
+        return {
+            "public_base_url": app_settings.public_base_url,
+            "control_ui_origin": app_settings.control_ui_origin,
+            "sandbox_origin": app_settings.sandbox_origin,
+        }
 
     _register_error_handlers(app)
     _mount_frontend(app, app_settings)

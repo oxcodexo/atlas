@@ -10,7 +10,7 @@ from __future__ import annotations
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from pydantic import AliasChoices, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -32,11 +32,12 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
 
     public_base_url: str = "http://127.0.0.1:8000"
+    control_ui_origin: str = "http://127.0.0.1:18789"
+    sandbox_origin: str = "http://127.0.0.1:18790"
     extra_allowed_origins: str = ""
     # ``auto`` marks cookies Secure only when the request arrives over HTTPS,
     # so direct loopback HTTP keeps working while a TLS-terminating reverse
-    # proxy such as Tailscale Serve gets Secure cookies. ``true``/``false``
-    # force the class of service.
+    # proxy gets Secure cookies. ``true``/``false`` force the class of service.
     cookie_secure: bool | Literal["auto"] = "auto"
 
     # Database: either a complete URL or the individual parts. The password may
@@ -150,13 +151,13 @@ class Settings(BaseSettings):
 
     @property
     def allowed_origins(self) -> list[str]:
-        origins = [self.public_base_url.rstrip("/")]
+        origins = [self.public_base_url, self.control_ui_origin]
         origins.extend(
-            origin.strip().rstrip("/")
-            for origin in self.extra_allowed_origins.split(",")
-            if origin.strip()
+            origin.strip() for origin in self.extra_allowed_origins.split(",") if origin.strip()
         )
-        return origins
+        # Keep insertion order while avoiding duplicates when an extra origin
+        # repeats one of the primary configured origins.
+        return list(dict.fromkeys(origins))
 
     def cookie_secure_for(self, scheme: str) -> bool:
         """Whether cookies on a request with this URL scheme need ``Secure``."""
@@ -231,7 +232,15 @@ class Settings(BaseSettings):
         if self.embedding_dimension is not None and self.embedding_dimension <= 0:
             raise ValueError("ATLAS_EMBEDDING_DIMENSION must be a positive integer when set")
 
-        self.public_base_url = self.public_base_url.rstrip("/")
+        self.public_base_url = _validate_origin(self.public_base_url, "ATLAS_PUBLIC_BASE_URL")
+        self.control_ui_origin = _validate_origin(self.control_ui_origin, "ATLAS_CONTROL_UI_ORIGIN")
+        self.sandbox_origin = _validate_origin(self.sandbox_origin, "ATLAS_SANDBOX_ORIGIN")
+        extra_origins = [
+            _validate_origin(origin, "ATLAS_EXTRA_ALLOWED_ORIGINS")
+            for origin in self.extra_allowed_origins.split(",")
+            if origin.strip()
+        ]
+        self.extra_allowed_origins = ",".join(dict.fromkeys(extra_origins))
         self.gateway_url = self.gateway_url.rstrip("/")
         self.router_url = self.router_url.rstrip("/")
         self.sandbox_url = self.sandbox_url.rstrip("/")
@@ -321,6 +330,40 @@ class Settings(BaseSettings):
     @property
     def backup_config_dir_list(self) -> list[str]:
         return [item.strip() for item in self.backup_config_dirs.split(",") if item.strip()]
+
+
+def _validate_origin(value: str, env_name: str) -> str:
+    """Validate and normalize an absolute http(s) origin."""
+
+    candidate = value.strip()
+    if not candidate:
+        raise ValueError(
+            f"{env_name} must be an absolute http(s) origin with a scheme and host, got {value!r}"
+        )
+    if any(char.isspace() or ord(char) < 0x20 for char in candidate):
+        raise ValueError(f"{env_name} is not a valid origin: {value!r}")
+    try:
+        parsed = urlsplit(candidate)
+        hostname = parsed.hostname
+        _ = parsed.port
+    except ValueError as exc:
+        raise ValueError(f"{env_name} is not a valid origin: {value!r}") from exc
+    if parsed.scheme.lower() not in {"http", "https"}:
+        raise ValueError(
+            f"{env_name} must be an absolute http(s) origin with an http or https "
+            f"scheme, got {value!r}"
+        )
+    if not parsed.netloc or not hostname or parsed.netloc.endswith(":"):
+        raise ValueError(
+            f"{env_name} must be an absolute http(s) origin with a scheme and host, got {value!r}"
+        )
+    if parsed.username is not None or parsed.password is not None:
+        raise ValueError(f"{env_name} must be an origin without credentials, got {value!r}")
+    if parsed.path not in {"", "/"} or parsed.query or parsed.fragment:
+        raise ValueError(
+            f"{env_name} must be an origin without a path, query, or fragment, got {value!r}"
+        )
+    return f"{parsed.scheme.lower()}://{parsed.netloc.lower()}"
 
 
 def _read_secret(path: Path) -> str:
