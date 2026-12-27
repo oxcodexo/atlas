@@ -40,7 +40,12 @@ import { isLoopbackOrigin } from "../controlUi";
 import { translateApiError, translateCode } from "../errors";
 import { formatBytes, formatDate, formatNumber } from "../format";
 import { hasTranslation } from "../i18n";
-import { eyebrowClass, hintClass, mutedClass } from "../lib/styles";
+import {
+  eyebrowClass,
+  hintClass,
+  mutedClass,
+  sectionTitleClass,
+} from "../lib/styles";
 import { cn } from "../lib/utils";
 import {
   COURSE_CODES,
@@ -88,10 +93,10 @@ const STATUS_STYLES: Record<ServiceStatus, StatusStyle> = {
 };
 
 const metaListClass =
-  "m-0 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 border-t border-border pt-2.5 text-xs";
-const metaTermClass = "text-muted-foreground";
+  "m-0 grid min-w-0 grid-cols-[minmax(0,auto)_minmax(0,1fr)] gap-x-3 gap-y-1.5 border-t border-border pt-3 text-xs";
+const metaTermClass = "min-w-0 break-words text-muted-foreground";
 const metaValueClass =
-  "m-0 break-all text-right font-medium text-foreground";
+  "m-0 min-w-0 break-words text-right font-semibold text-foreground [overflow-wrap:anywhere]";
 
 type AuditDetailRow = { label: string; value: string };
 
@@ -460,11 +465,14 @@ export function SystemPage() {
   }
 
   return (
-    <section className="grid gap-6" data-testid="system-page">
-      <header className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+    <section
+      className="grid min-w-0 grid-cols-1 gap-6"
+      data-testid="system-page"
+    >
+      <header className="flex min-w-0 flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div className="min-w-0 max-w-3xl space-y-2">
           <p className={eyebrowClass}>{t("system.eyebrow")}</p>
-          <h1 className="m-0 text-3xl font-bold tracking-tight text-foreground sm:text-4xl">
+          <h1 className="m-0 break-words text-3xl font-extrabold tracking-[-0.03em] text-foreground sm:text-4xl">
             {t("system.title")}
           </h1>
           <p className={mutedClass}>{t("system.lead")}</p>
@@ -482,33 +490,40 @@ export function SystemPage() {
         </Button>
       </header>
 
-      <Card className="grid gap-4 p-5" data-testid="system-quick-links">
-        <div className="flex items-center gap-2">
-          <span className="grid size-8 place-items-center rounded-lg bg-accent text-accent-foreground">
+      <Card
+        className="grid min-w-0 grid-cols-1 gap-4 border-primary/25 bg-accent/20 p-4 sm:p-5"
+        data-testid="system-quick-links"
+      >
+        <div className="flex min-w-0 items-center gap-3">
+          <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-primary text-primary-foreground shadow-sm ring-1 ring-inset ring-white/15">
             <ListChecks className="size-4" aria-hidden="true" />
           </span>
-          <h2 className="m-0 text-base font-semibold tracking-tight text-foreground">
-            {t("system.quickLinks")}
-          </h2>
+          <h2 className={sectionTitleClass}>{t("system.quickLinks")}</h2>
         </div>
 
-        <div className="grid gap-2 sm:grid-cols-2">
+        <div className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2">
           <OpenAtlasLink
             testId="system-open-atlas"
             variant="outline"
             size="sm"
-            className="justify-start"
+            className="h-auto min-h-9 min-w-0 justify-start px-3 py-2"
           />
           <Button
             asChild
             variant="outline"
             size="sm"
-            className="h-auto justify-between px-3 py-2 text-left"
+            className="h-auto min-h-9 min-w-0 justify-between px-3 py-2 text-left"
           >
-            <Link to="/system/approvals" data-testid="system-approvals-link">
+            <Link
+              to="/system/approvals"
+              className="min-w-0"
+              data-testid="system-approvals-link"
+            >
               <span className="inline-flex min-w-0 items-center gap-2">
                 <Activity aria-hidden="true" />
-                <span className="truncate">{t("system.approvalsLink")}</span>
+                <span className="min-w-0 truncate">
+                  {t("system.approvalsLink")}
+                </span>
               </span>
               <Badge
                 variant={
@@ -516,6 +531,7 @@ export function SystemPage() {
                     ? "warning"
                     : "muted"
                 }
+                className="shrink-0"
                 data-testid="pending-approvals-badge"
               >
                 {pendingCount === null
@@ -529,16 +545,19 @@ export function SystemPage() {
               asChild
               variant="outline"
               size="sm"
-              className="justify-start"
+              className="h-auto min-h-9 min-w-0 justify-start px-3 py-2"
             >
               <a
+                className="min-w-0"
                 data-testid="system-open-router"
                 href="http://127.0.0.1:20128"
                 target="_blank"
                 rel="noreferrer"
               >
                 <Router aria-hidden="true" />
-                <span className="truncate">{t("system.openRouter")}</span>
+                <span className="min-w-0 truncate">
+                  {t("system.openRouter")}
+                </span>
               </a>
             </Button>
           ) : null}
@@ -562,7 +581,10 @@ export function SystemPage() {
       {error ? <ErrorState message={error} testId="system-error" /> : null}
 
       {health ? (
-        <section className="grid gap-4" aria-label={t("system.title")}>
+        <section
+          className="grid min-w-0 grid-cols-1 gap-4"
+          aria-label={t("system.title")}
+        >
           <StatusBanner
             tone={health.overall_status}
             testId="health-overall"
@@ -576,25 +598,29 @@ export function SystemPage() {
             })}
           </StatusBanner>
 
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+          <div className="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
             {[
               ...SERVICE_ORDER,
               ...(health.services.backup ? ["backup"] : []),
             ].map((key) => (
-              <ServiceCard key={key} name={key} service={health.services[key]} />
+              <ServiceCard
+                key={key}
+                name={key}
+                service={health.services[key]}
+              />
             ))}
           </div>
         </section>
       ) : null}
 
       <section
-        className="grid gap-4 border-t border-border pt-6"
+        className="grid min-w-0 grid-cols-1 gap-4 border-t border-border pt-6"
         data-testid="doctor-panel"
       >
-        <header className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <header className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
           <div className="min-w-0 max-w-3xl space-y-1.5">
             <p className={eyebrowClass}>{t("system.modelsEyebrow")}</p>
-            <h2 className="m-0 text-2xl font-bold tracking-tight text-foreground sm:text-3xl">
+            <h2 className="m-0 break-words text-2xl font-bold tracking-[-0.025em] text-foreground sm:text-3xl">
               {t("system.doctorTitle")}
             </h2>
             <p className={mutedClass}>{t("system.doctorLead")}</p>
@@ -651,15 +677,17 @@ export function SystemPage() {
               })}
             </StatusBanner>
 
-            <div className="grid gap-4 md:grid-cols-2">
-              <Card className="grid gap-2 p-4">
-                <h3 className="m-0 text-sm font-semibold text-foreground">
+            <div className="grid min-w-0 grid-cols-1 gap-4 md:grid-cols-2">
+              <Card className="grid min-w-0 content-start gap-3 p-4">
+                <h3 className={sectionTitleClass}>
                   {t("system.pinnedConfig")}
                 </h3>
                 {doctor.pinned ? (
-                  <dl className={cn(metaListClass, "text-xs")}>
+                  <dl className={metaListClass}>
                     <dt className={metaTermClass}>{t("system.chatModel")}</dt>
-                    <dd className={metaValueClass}>{doctor.pinned.chat_model}</dd>
+                    <dd className={metaValueClass}>
+                      {doctor.pinned.chat_model}
+                    </dd>
                     <dt className={metaTermClass}>
                       {t("system.embeddingModel")}
                     </dt>
@@ -669,7 +697,10 @@ export function SystemPage() {
                     <dt className={metaTermClass}>
                       {t("system.pinnedDimension")}
                     </dt>
-                    <dd className={metaValueClass} data-testid="pinned-dimension">
+                    <dd
+                      className={metaValueClass}
+                      data-testid="pinned-dimension"
+                    >
                       {formatNumber(
                         doctor.pinned.embedding_dimension,
                         i18n.language,
@@ -681,14 +712,12 @@ export function SystemPage() {
                     </dd>
                   </dl>
                 ) : (
-                  <p className={hintClass}>
-                    {t("system.noPinned")}
-                  </p>
+                  <p className={hintClass}>{t("system.noPinned")}</p>
                 )}
               </Card>
 
-              <Card className="grid content-start gap-2 p-4">
-                <h3 className="m-0 text-sm font-semibold text-foreground">
+              <Card className="grid min-w-0 content-start gap-3 bg-muted/20 p-4">
+                <h3 className={sectionTitleClass}>
                   {t("system.summary")}
                 </h3>
                 <p className={hintClass}>
@@ -713,7 +742,7 @@ export function SystemPage() {
               </Card>
             </div>
 
-            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+            <div className="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
               {doctor.run.checks.map((check) => (
                 <DoctorCheckCard key={check.key} check={check} />
               ))}
@@ -723,12 +752,12 @@ export function SystemPage() {
       </section>
 
       <section
-        className="grid gap-4 border-t border-border pt-6"
+        className="grid min-w-0 grid-cols-1 gap-4 border-t border-border pt-6"
         data-testid="backups-panel"
       >
         <header className="min-w-0 max-w-3xl space-y-1.5">
           <p className={eyebrowClass}>{t("system.recoveryEyebrow")}</p>
-          <h2 className="m-0 text-2xl font-bold tracking-tight text-foreground sm:text-3xl">
+          <h2 className="m-0 break-words text-2xl font-bold tracking-[-0.025em] text-foreground sm:text-3xl">
             {t("system.backupsTitle")}
           </h2>
           <p className={mutedClass}>{t("system.backupsLead")}</p>
@@ -771,9 +800,9 @@ export function SystemPage() {
               })}
             </StatusBanner>
 
-            <div className="grid gap-4 md:grid-cols-2">
-              <Card className="grid gap-2 p-4">
-                <h3 className="m-0 text-sm font-semibold text-foreground">
+            <div className="grid min-w-0 grid-cols-1 gap-4 md:grid-cols-2">
+              <Card className="grid min-w-0 content-start gap-3 p-4">
+                <h3 className={sectionTitleClass}>
                   {t("system.backupDetails")}
                 </h3>
                 <dl className={metaListClass}>
@@ -787,7 +816,9 @@ export function SystemPage() {
                           t,
                         )}
                   </dd>
-                  <dt className={metaTermClass}>{t("system.backupTrigger")}</dt>
+                  <dt className={metaTermClass}>
+                    {t("system.backupTrigger")}
+                  </dt>
                   <dd className={metaValueClass}>{backups.latest.trigger}</dd>
                   <dt className={metaTermClass}>
                     {t("system.backupRetention")}
@@ -822,8 +853,8 @@ export function SystemPage() {
                 ) : null}
               </Card>
 
-              <Card className="grid content-start gap-2 p-4">
-                <h3 className="m-0 text-sm font-semibold text-foreground">
+              <Card className="grid min-w-0 content-start gap-3 p-4">
+                <h3 className={sectionTitleClass}>
                   {t("system.lastRestoreTest")}
                 </h3>
                 {backups.last_restore_test ? (
@@ -866,7 +897,7 @@ export function SystemPage() {
                     backups.last_successful_restore_test.id !==
                       backups.last_restore_test.id ? (
                       <p
-                        className="m-0 text-xs text-muted-foreground"
+                        className="m-0 min-w-0 break-words text-xs text-muted-foreground [overflow-wrap:anywhere]"
                         data-testid="last-successful-restore"
                       >
                         {t("system.lastSuccessfulRestore", {
@@ -880,45 +911,50 @@ export function SystemPage() {
                     ) : null}
                   </>
                 ) : (
-                  <p className={hintClass}>
-                    {t("system.restoreTestNone")}
-                  </p>
+                  <p className={hintClass}>{t("system.restoreTestNone")}</p>
                 )}
               </Card>
             </div>
           </>
         ) : null}
 
-        <div className="grid gap-4 lg:grid-cols-2">
-          <Card className="grid content-start gap-3 p-4" data-testid="usage-panel">
-            <div className="flex items-center gap-2">
-              <span className="grid size-7 place-items-center rounded-md bg-accent text-accent-foreground">
-                <Activity className="size-3.5" aria-hidden="true" />
+        <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-2">
+          <Card
+            className="grid min-w-0 content-start gap-4 p-4"
+            data-testid="usage-panel"
+          >
+            <div className="flex min-w-0 items-center gap-3">
+              <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-accent text-accent-foreground ring-1 ring-inset ring-primary/15">
+                <Activity className="size-4" aria-hidden="true" />
               </span>
-              <h3 className="m-0 text-sm font-semibold text-foreground">
-                {t("system.usageTitle")}
-              </h3>
+              <h3 className={sectionTitleClass}>{t("system.usageTitle")}</h3>
             </div>
             {usageError ? (
               <ErrorState message={usageError} testId="usage-error" />
             ) : null}
             {usage ? (
-              <dl className="m-0 grid grid-cols-2 gap-3 text-xs sm:grid-cols-4">
-                <div className="grid gap-0.5">
-                  <dt className={metaTermClass}>{t("system.usageCalls")}</dt>
-                  <dd className="m-0 text-base font-semibold text-foreground">
+              <dl className="m-0 grid min-w-0 grid-cols-2 gap-2.5 text-xs">
+                <div className="grid min-w-0 gap-1 rounded-lg border border-border bg-muted/30 p-3">
+                  <dt className="min-w-0 break-words text-muted-foreground">
+                    {t("system.usageCalls")}
+                  </dt>
+                  <dd className="m-0 min-w-0 break-words text-base font-bold tracking-[-0.02em] text-foreground [overflow-wrap:anywhere]">
                     {formatNumber(usage.summary.calls, i18n.language)}
                   </dd>
                 </div>
-                <div className="grid gap-0.5">
-                  <dt className={metaTermClass}>{t("system.usageTokens")}</dt>
-                  <dd className="m-0 text-base font-semibold text-foreground">
+                <div className="grid min-w-0 gap-1 rounded-lg border border-border bg-muted/30 p-3">
+                  <dt className="min-w-0 break-words text-muted-foreground">
+                    {t("system.usageTokens")}
+                  </dt>
+                  <dd className="m-0 min-w-0 break-words text-base font-bold tracking-[-0.02em] text-foreground [overflow-wrap:anywhere]">
                     {formatNumber(usage.summary.total_tokens, i18n.language)}
                   </dd>
                 </div>
-                <div className="grid gap-0.5">
-                  <dt className={metaTermClass}>{t("system.usageLatency")}</dt>
-                  <dd className="m-0 text-base font-semibold text-foreground">
+                <div className="grid min-w-0 gap-1 rounded-lg border border-border bg-muted/30 p-3">
+                  <dt className="min-w-0 break-words text-muted-foreground">
+                    {t("system.usageLatency")}
+                  </dt>
+                  <dd className="m-0 min-w-0 break-words text-base font-bold tracking-[-0.02em] text-foreground [overflow-wrap:anywhere]">
                     {formatNumber(
                       usage.summary.average_latency_ms,
                       i18n.language,
@@ -926,10 +962,12 @@ export function SystemPage() {
                     ms
                   </dd>
                 </div>
-                <div className="grid gap-0.5">
-                  <dt className={metaTermClass}>{t("system.usageCost")}</dt>
+                <div className="grid min-w-0 gap-1 rounded-lg border border-border bg-muted/30 p-3">
+                  <dt className="min-w-0 break-words text-muted-foreground">
+                    {t("system.usageCost")}
+                  </dt>
                   <dd
-                    className="m-0 break-words text-base font-semibold text-foreground"
+                    className="m-0 min-w-0 break-words text-base font-bold tracking-[-0.02em] text-foreground [overflow-wrap:anywhere]"
                     data-testid="usage-cost"
                   >
                     {usage.summary.estimated_cost_usd === null
@@ -946,14 +984,15 @@ export function SystemPage() {
             ) : null}
           </Card>
 
-          <Card className="grid content-start gap-3 p-4" data-testid="audit-panel">
-            <div className="flex items-center gap-2">
-              <span className="grid size-7 place-items-center rounded-md bg-accent text-accent-foreground">
-                <CircleAlert className="size-3.5" aria-hidden="true" />
+          <Card
+            className="grid min-w-0 content-start gap-4 p-4"
+            data-testid="audit-panel"
+          >
+            <div className="flex min-w-0 items-center gap-3">
+              <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-accent text-accent-foreground ring-1 ring-inset ring-primary/15">
+                <CircleAlert className="size-4" aria-hidden="true" />
               </span>
-              <h3 className="m-0 text-sm font-semibold text-foreground">
-                {t("system.auditTitle")}
-              </h3>
+              <h3 className={sectionTitleClass}>{t("system.auditTitle")}</h3>
             </div>
             {auditError ? (
               <ErrorState message={auditError} testId="system-audit-error" />
@@ -975,7 +1014,7 @@ export function SystemPage() {
               ) : null
             ) : (
               <ul
-                className="m-0 grid list-none gap-2 p-0"
+                className="m-0 grid min-w-0 list-none gap-2 p-0"
                 data-testid="system-audit-list"
               >
                 {audit.map((entry) => {
@@ -992,15 +1031,15 @@ export function SystemPage() {
                   return (
                     <li
                       key={entry.id}
-                      className="grid gap-1.5 rounded-lg border border-border bg-background/50 px-3 py-2"
+                      className="grid min-w-0 gap-2 rounded-lg border border-border bg-background/60 px-3 py-2.5"
                       data-testid={`system-audit-entry-${entry.id}`}
                     >
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <strong className="text-xs font-semibold text-foreground">
+                      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                        <strong className="min-w-0 break-words text-xs font-semibold text-foreground [overflow-wrap:anywhere]">
                           {label}
                         </strong>
                         {label !== entry.action ? (
-                          <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                          <code className="max-w-full break-all rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
                             {entry.action}
                           </code>
                         ) : null}
@@ -1008,7 +1047,7 @@ export function SystemPage() {
                       {resource || changed ? (
                         <p className={hintClass}>
                           {resource ? (
-                            <span className="font-medium text-foreground">
+                            <span className="font-medium text-foreground [overflow-wrap:anywhere]">
                               {resource}
                             </span>
                           ) : null}
@@ -1024,26 +1063,28 @@ export function SystemPage() {
                       ) : null}
                       {detailRows.length > 0 ? (
                         <dl
-                          className="m-0 grid gap-1 text-[11px]"
+                          className="m-0 grid min-w-0 gap-1 text-[11px]"
                           data-testid={`system-audit-details-${entry.id}`}
                         >
                           {detailRows.map((row, index) => (
                             <div
                               key={`${row.label}-${index}`}
-                              className="grid gap-x-3 gap-y-0.5 rounded-md bg-muted/40 px-2.5 py-1.5 sm:grid-cols-[minmax(6rem,auto)_minmax(0,1fr)]"
+                              className="grid min-w-0 gap-x-3 gap-y-0.5 rounded-md bg-muted/40 px-2.5 py-1.5 sm:grid-cols-[minmax(6rem,auto)_minmax(0,1fr)]"
                             >
-                              <dt className="font-medium text-muted-foreground">
+                              <dt className="min-w-0 break-words font-medium text-muted-foreground">
                                 {row.label}
                               </dt>
-                              <dd className="m-0 break-words text-foreground">
+                              <dd className="m-0 min-w-0 break-words text-foreground [overflow-wrap:anywhere]">
                                 {row.value}
                               </dd>
                             </div>
                           ))}
                         </dl>
                       ) : null}
-                      <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-muted-foreground">
-                        <span>{entry.actor}</span>
+                      <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-muted-foreground">
+                        <span className="min-w-0 break-words [overflow-wrap:anywhere]">
+                          {entry.actor}
+                        </span>
                         <span aria-hidden="true">·</span>
                         <span>
                           {formatDate(entry.created_at, i18n.language)}
@@ -1051,7 +1092,7 @@ export function SystemPage() {
                         {entry.target_id ? (
                           <>
                             <span aria-hidden="true">·</span>
-                            <span className="break-all">
+                            <span className="min-w-0 break-all">
                               {entry.target_type}:{" "}
                               <code className="font-mono">
                                 {entry.target_id}
@@ -1092,18 +1133,26 @@ function StatusBanner({
       role="status"
       data-testid={testId}
       className={cn(
-        "flex flex-col gap-1.5 rounded-xl border px-4 py-3 text-sm sm:flex-row sm:items-center sm:justify-between",
+        "flex min-w-0 flex-col gap-1.5 rounded-xl border px-4 py-3 text-sm shadow-sm sm:flex-row sm:items-center sm:justify-between",
         STATUS_STYLES[tone].banner,
       )}
     >
-      <div className="flex items-center gap-2 font-semibold">
+      <div className="flex min-w-0 items-center gap-2.5 font-semibold">
         <span
           className="size-2.5 shrink-0 rounded-full bg-current"
           aria-hidden="true"
         />
-        <strong data-testid={statusTestId}>{children}</strong>
+        <strong
+          className="min-w-0 break-words [overflow-wrap:anywhere]"
+          data-testid={statusTestId}
+        >
+          {children}
+        </strong>
       </div>
-      <span className="text-xs opacity-80" data-testid={metaTestId}>
+      <span
+        className="min-w-0 break-words text-xs font-medium [overflow-wrap:anywhere]"
+        data-testid={metaTestId}
+      >
         {meta}
       </span>
     </div>
@@ -1126,22 +1175,18 @@ function ServiceCard({
   return (
     <Card
       className={cn(
-        "grid content-start gap-2.5 border-l-4 p-4",
+        "grid min-w-0 content-start gap-3 border-l-4 p-4",
         STATUS_STYLES[status].border,
       )}
       data-testid={`service-${name}`}
     >
-      <div className="flex items-start justify-between gap-3">
-        <h3 className="m-0 text-sm font-semibold text-foreground">
-          {t(`system.service.${name}`)}
-        </h3>
-        <Badge variant={STATUS_STYLES[status].badge}>
+      <div className="flex min-w-0 items-start justify-between gap-3">
+        <h3 className={sectionTitleClass}>{t(`system.service.${name}`)}</h3>
+        <Badge variant={STATUS_STYLES[status].badge} className="shrink-0">
           {t(`system.status.${status}`)}
         </Badge>
       </div>
-      <p className={hintClass}>
-        {detail}
-      </p>
+      <p className={hintClass}>{detail}</p>
       <dl className={metaListClass}>
         {service?.latency_ms !== undefined ? (
           <>
@@ -1204,20 +1249,18 @@ function DoctorCheckCard({ check }: { check: DoctorCheck }) {
   return (
     <Card
       className={cn(
-        "grid content-start gap-2.5 border-l-4 p-4",
+        "grid min-w-0 content-start gap-3 border-l-4 p-4",
         STATUS_STYLES[tone].border,
       )}
       data-testid={`doctor-check-${check.key}`}
     >
-      <div className="flex items-start justify-between gap-3">
-        <h3 className="m-0 text-sm font-semibold text-foreground">{label}</h3>
-        <Badge variant={STATUS_STYLES[tone].badge}>
+      <div className="flex min-w-0 items-start justify-between gap-3">
+        <h3 className={sectionTitleClass}>{label}</h3>
+        <Badge variant={STATUS_STYLES[tone].badge} className="shrink-0">
           {passed ? t("system.check.pass") : t("system.check.fail")}
         </Badge>
       </div>
-      <p className={hintClass}>
-        {message}
-      </p>
+      <p className={hintClass}>{message}</p>
       {check.technical_detail ? (
         <TechnicalDetails>{check.technical_detail}</TechnicalDetails>
       ) : null}
@@ -1244,7 +1287,7 @@ function DoctorCheckCard({ check }: { check: DoctorCheck }) {
           <>
             <dt className={metaTermClass}>{t("system.code")}</dt>
             <dd className={metaValueClass}>
-              <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px]">
+              <code className="break-all rounded bg-muted px-1.5 py-0.5 font-mono text-[11px]">
                 {check.code}
               </code>
             </dd>

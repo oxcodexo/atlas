@@ -34,6 +34,20 @@ test("seeded draft shows a diff and can be approved end to end", async ({
   await expect(page.getByTestId("review-evidence-block")).toHaveCount(0);
   await expect(page.getByTestId("review-detail")).toContainText("Submitted");
 
+  await page.setViewportSize({ width: 390, height: 844 });
+  const diff = page.getByTestId("review-diff");
+  await expect(diff).toBeVisible();
+  const pageMetrics = await page.evaluate(() => ({
+    scrollWidth: document.documentElement.scrollWidth,
+    clientWidth: document.documentElement.clientWidth,
+  }));
+  expect(pageMetrics.scrollWidth).toBeLessThanOrEqual(pageMetrics.clientWidth);
+  const diffMetrics = await diff.evaluate((element) => ({
+    scrollWidth: element.scrollWidth,
+    clientWidth: element.clientWidth,
+  }));
+  expect(diffMetrics.scrollWidth).toBeLessThanOrEqual(diffMetrics.clientWidth);
+
   await page.getByTestId("review-reason").fill("Verified in the demo.");
   await page.getByTestId("review-approve").click();
   await expect(page.getByTestId("review-notice")).toContainText("Approved");
@@ -67,8 +81,16 @@ test("requests changes with a reason from Approvals", async ({ page }) => {
   await expect(page.getByTestId("review-detail")).toContainText(
     "A reason is required",
   );
+  const reason = page.getByTestId("review-reason");
+  const error = page.getByTestId("review-action-error");
+  await expect(error).toHaveAttribute("role", "alert");
+  await expect(reason).toBeFocused();
+  await expect(reason).toHaveAttribute("aria-invalid", "true");
+  await expect(reason).toHaveAttribute("aria-describedby", "review-action-error");
 
-  await page.getByTestId("review-reason").fill("Add a worked example.");
+  await reason.fill("Add a worked example.");
+  await expect(error).toHaveCount(0);
+  await expect(reason).not.toHaveAttribute("aria-invalid", "true");
   await page.getByTestId("review-request-changes").click();
   await expect(page.getByTestId("review-notice")).toContainText(
     "Changes requested",
@@ -91,10 +113,11 @@ test("reviewer inspects and approves a low-confidence short-answer grade", async
     await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
   }
 
+  const longToken = "unbroken".repeat(18);
   const citation = {
     source_id: "review-e2e-source",
     page: 1,
-    quote: "Une fonction récursive s'appelle elle-même.",
+    quote: `Une fonction récursive s'appelle elle-même. https://example.invalid/${longToken}`,
     bbox: [0, 0, 1, 1],
     resolved: true,
     issues: [],
@@ -105,7 +128,7 @@ test("reviewer inspects and approves a low-confidence short-answer grade", async
       id: "review-e2e-source",
       course: "ada",
       kind: "slides",
-      title: "ADA slides",
+      title: `ADA slides ${longToken}`,
       filename: "ada.pdf",
       version: 1,
       status: "ready",
@@ -115,7 +138,7 @@ test("reviewer inspects and approves a low-confidence short-answer grade", async
   const rubric = [
     {
       id: "C1",
-      criterion: "Recursion definition",
+      criterion: `Recursion definition ${longToken}`,
       description: "Explains that a recursive function calls itself.",
       weight: 1,
     },
@@ -139,12 +162,12 @@ test("reviewer inspects and approves a low-confidence short-answer grade", async
     score: 0.4,
     confidence: 0.2,
     threshold: 0.7,
-    feedback: "The answer is incomplete and needs more detail.",
+    feedback: `The answer is incomplete and needs more detail. ${longToken}`,
     criteria: rubric.map((criterion) => ({
       ...criterion,
       criterion_id: criterion.id,
       points: 0.4,
-      feedback: "The criterion is only partly met.",
+      feedback: `The criterion is only partly met. ${longToken}`,
       evidence_ids: ["E1"],
       citations: [citation],
     })),
@@ -157,8 +180,8 @@ test("reviewer inspects and approves a low-confidence short-answer grade", async
     course: "ada",
     tier: "normal",
     status: "pending",
-    title: "Recursion practice — Q1 short answer",
-    requester: "student",
+    title: `Recursion practice ${longToken} — Q1 short answer`,
+    requester: `student-${longToken}`,
     assignee: null,
     decision: null,
     decided_by: null,
@@ -238,29 +261,45 @@ test("reviewer inspects and approves a low-confidence short-answer grade", async
     },
   );
 
+  await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/review");
-  await expect(page.getByTestId("review-short-answer")).toBeVisible();
-  await expect(page.getByTestId("review-short-answer")).toContainText(
+  const shortAnswer = page.getByTestId("review-short-answer");
+  await expect(shortAnswer).toBeVisible();
+  await expect(shortAnswer).toContainText(
     "Explain how a recursive function stops.",
   );
-  await expect(page.getByTestId("review-short-answer")).toContainText(
-    "It calls itself.",
-  );
-  await expect(page.getByTestId("review-short-answer")).toContainText(
+  await expect(shortAnswer).toContainText("It calls itself.");
+  await expect(shortAnswer).toContainText(
     "A recursive function calls itself until it reaches a base case.",
   );
-  await expect(page.getByTestId("review-short-answer")).toContainText(
+  await expect(shortAnswer).toContainText(
     "The answer is incomplete and needs more detail.",
   );
-  await expect(page.getByTestId("review-short-answer")).toContainText(
-    "Recursion definition",
-  );
-  await expect(page.getByTestId("review-short-answer")).toContainText(
-    "Judge confidence",
-  );
-  await expect(page.getByTestId("review-short-answer")).toContainText(
-    "Mastery stays unchanged",
-  );
+  await expect(shortAnswer).toContainText("Recursion definition");
+  await expect(shortAnswer).toContainText("Judge confidence");
+  await expect(shortAnswer).toContainText("Mastery stays unchanged");
+  const pageMetrics = await page.evaluate(() => ({
+    scrollWidth: document.documentElement.scrollWidth,
+    clientWidth: document.documentElement.clientWidth,
+  }));
+  expect(pageMetrics.scrollWidth).toBeLessThanOrEqual(pageMetrics.clientWidth);
+  const overflowing = await page.evaluate(() => {
+    const root = document.querySelector('[data-testid="review-page"]');
+    if (!root) {
+      return ["missing review page"];
+    }
+    return Array.from(root.querySelectorAll("*"))
+      .filter((element) => {
+        const style = getComputedStyle(element);
+        return (
+          element.clientWidth > 0 &&
+          element.scrollWidth > element.clientWidth + 1 &&
+          style.overflowX === "visible"
+        );
+      })
+      .map((element) => `${element.tagName}.${element.className}`);
+  });
+  expect(overflowing).toEqual([]);
 
   await page.getByTestId("review-approve").click();
   await expect(page.getByTestId("review-notice")).toContainText("Approved");
