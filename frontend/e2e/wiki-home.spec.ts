@@ -114,6 +114,17 @@ async function useEnglish(page: Page) {
   }
 }
 
+async function useFrench(page: Page) {
+  await page.goto("/settings");
+  const french = page.locator('input[name="language"][value="fr"]');
+  if (!(await french.isChecked())) {
+    await french.click();
+    await expect(
+      page.getByRole("heading", { name: "Paramètres" }),
+    ).toBeVisible();
+  }
+}
+
 async function mockLint(page: Page, report: unknown = cleanLint) {
   await page.route(/\/api\/wiki\/lint(\?.*)?$/, async (route) => {
     await route.fulfill({ json: report });
@@ -571,4 +582,186 @@ test("Wiki browse shows loading, empty, error, and cleared filter states", async
     page.getByTestId(`wiki-result-${conceptPage.id}`),
   ).toBeVisible();
   await expect(page.getByTestId(`wiki-result-${draftPage.id}`)).toBeVisible();
+});
+
+test("Wiki creation dialogs expose required fields, inline errors, and restore focus", async ({
+  page,
+}) => {
+  await signIn(page);
+  await useEnglish(page);
+  await mockLint(page);
+  await page.route(/\/api\/wiki\/pages(\?.*)?$/, async (route) => {
+    await route.fulfill({ json: { query: "", items: [] } });
+  });
+
+  await page.goto("/wiki");
+  const newNote = page.getByTestId("wiki-new-note-button");
+  await newNote.click();
+  const createDialog = page.getByRole("dialog", { name: "New note" });
+  await expect(createDialog).toBeVisible();
+
+  const title = page.getByTestId("wiki-title");
+  await expect(title).toBeFocused();
+  await expect(title).toHaveAttribute("required", "");
+
+  await page.getByTestId("wiki-create-submit").click();
+  const createError = page.getByTestId("wiki-create-error");
+  await expect(createError).toContainText("A title is required.");
+  await expect(title).toHaveAttribute("aria-invalid", "true");
+  await expect(title).toHaveAttribute("aria-describedby", "wiki-create-error");
+  await expect(title).toBeFocused();
+
+  await page.getByTestId("wiki-create-course").selectOption("euler");
+  await expect(createError).toHaveCount(0);
+  await expect(title).not.toHaveAttribute("aria-invalid", "true");
+
+  await page.getByTestId("wiki-create-cancel").click();
+  await expect(createDialog).toHaveCount(0);
+  await expect(newNote).toBeFocused();
+
+  const draftButton = page.getByTestId("wiki-draft-concept-button");
+  await draftButton.click();
+  const draftDialog = page.getByRole("dialog", {
+    name: "Draft a concept with AI",
+  });
+  await expect(draftDialog).toBeVisible();
+
+  const topic = page.getByTestId("wiki-draft-topic");
+  await expect(topic).toBeFocused();
+  await expect(topic).toHaveAttribute("required", "");
+
+  await page.getByTestId("wiki-draft-submit").click();
+  const draftError = page.getByTestId("wiki-draft-error");
+  await expect(draftError).toContainText("Enter a topic before drafting.");
+  await expect(topic).toHaveAttribute("aria-invalid", "true");
+  await expect(topic).toHaveAttribute("aria-describedby", "wiki-draft-error");
+  await expect(topic).toBeFocused();
+
+  await page.getByTestId("wiki-draft-language").selectOption("fr");
+  await expect(draftError).toHaveCount(0);
+  await expect(topic).not.toHaveAttribute("aria-invalid", "true");
+
+  await page.keyboard.press("Escape");
+  await expect(draftDialog).toHaveCount(0);
+  await expect(draftButton).toBeFocused();
+});
+
+test("Wiki home and lint panel stay contained with French copy on mobile and desktop", async ({
+  page,
+}) => {
+  const longToken =
+    "tres-long-identifiant-de-page-sans-espace-pour-verifier-le-retour-a-la-ligne".repeat(
+      2,
+    );
+  const longLint = {
+    findings: [
+      {
+        code: "wiki.lint.broken_link",
+        severity: "error",
+        page_id: `ada.note.${longToken}`,
+        path: `ada/notes/${longToken}.md`,
+        message: `Un message de diagnostic très long avec un jeton ${longToken}.`,
+        details: {},
+      },
+      {
+        code: "wiki.lint.orphan",
+        severity: "warning",
+        page_id: null,
+        path: `ada/concepts/${longToken}.md`,
+        message: "Cette page n'a aucun lien entrant.",
+        details: {},
+      },
+    ],
+    counts: { error: 1, warning: 1 },
+    checked_at: timestamp,
+  };
+  const longPage = {
+    ...conceptPage,
+    id: `ada.note.${longToken}`,
+    title: `Titre de page très long ${longToken}`,
+    path: `ada/notes/${longToken}.md`,
+    snippet: `Extrait de page très long ${longToken}`,
+  };
+
+  await signIn(page);
+  await useFrench(page);
+  await mockLint(page, longLint);
+  await page.route(/\/api\/wiki\/pages(\?.*)?$/, async (route) => {
+    await route.fulfill({ json: { query: "", items: [longPage] } });
+  });
+
+  await page.goto("/wiki");
+  await expect(
+    page.getByRole("heading", { name: "Wiki", exact: true }),
+  ).toBeVisible();
+  await expect(page.getByTestId("wiki-search")).toBeVisible();
+  await expect(
+    page.getByRole("region", { name: "Wiki", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("region", { name: "Vérification du wiki", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByTestId(`wiki-result-${longPage.id}`),
+  ).toBeVisible();
+
+  const toggle = page.getByTestId("wiki-lint-toggle");
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(toggle).not.toHaveAttribute("aria-controls", "wiki-lint-details");
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await expect(toggle).toHaveAttribute("aria-controls", "wiki-lint-details");
+  await expect(page.getByTestId("wiki-lint-details")).toBeVisible();
+
+  for (const viewport of [
+    { name: "mobile", width: 390, height: 844 },
+    { name: "desktop", width: 1280, height: 900 },
+  ]) {
+    await page.setViewportSize({
+      width: viewport.width,
+      height: viewport.height,
+    });
+    const metrics = await page.evaluate(() => ({
+      scrollWidth: document.documentElement.scrollWidth,
+      clientWidth: document.documentElement.clientWidth,
+    }));
+    expect(
+      metrics.scrollWidth,
+      `${viewport.name}: page scrollWidth`,
+    ).toBeLessThanOrEqual(metrics.clientWidth);
+
+    for (const testId of [
+      "wiki-search-panel",
+      "wiki-lint",
+      `wiki-result-${longPage.id}`,
+      "wiki-lint-findings",
+      "wiki-lint-finding-0",
+      "wiki-lint-finding-1",
+      "wiki-new-note-button",
+      "wiki-draft-concept-button",
+      "wiki-lint-run",
+      "wiki-lint-toggle",
+    ]) {
+      const report = await page.getByTestId(testId).evaluate((element) => {
+        const rect = element.getBoundingClientRect();
+        return {
+          left: rect.left,
+          right: rect.right,
+          clientWidth: element.clientWidth,
+          scrollWidth: element.scrollWidth,
+          viewportWidth: document.documentElement.clientWidth,
+        };
+      });
+      expect(report.left, `${viewport.name}: ${testId} left`).toBeGreaterThanOrEqual(
+        -1,
+      );
+      expect(report.right, `${viewport.name}: ${testId} right`).toBeLessThanOrEqual(
+        report.viewportWidth + 1,
+      );
+      expect(
+        report.scrollWidth,
+        `${viewport.name}: ${testId} content width`,
+      ).toBeLessThanOrEqual(report.clientWidth + 1);
+    }
+  }
 });
