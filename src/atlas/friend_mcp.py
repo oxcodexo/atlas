@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Literal, cast
 
-from mcp import types
+from mcp import MCPError, types
 from mcp.server.context import ServerRequestContext
 from mcp.server.lowlevel import Server
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
@@ -28,6 +28,7 @@ from atlas.chunking import WHOLE_PAGE_BBOX
 from atlas.config import Settings
 from atlas.evidence import citation_anchor
 from atlas.formats import SourceFormat
+from atlas.friend_guidance import FRIEND_INSTRUCTIONS, FRIEND_USAGE_PROMPT
 from atlas.friend_keys import resolve_friend_key
 from atlas.mcp import (
     MCPAuthError,
@@ -106,16 +107,6 @@ logger = logging.getLogger("atlas.friend_mcp")
 
 FRIEND_PAGE_TYPES = ("concept", "source", "synthesis", "report")
 FriendPageType = Literal["concept", "source", "synthesis", "report"]
-
-FRIEND_INSTRUCTIONS = (
-    "ATLAS serves approved course knowledge through five read-only tools: "
-    "wiki_index, wiki_search, and wiki_get for wiki pages; source_search and "
-    "source_get_page for course sources. Only approved concept, source, "
-    "synthesis, and report pages and course-sensitivity sources in the granted "
-    "courses are visible; drafts, notes, personal material, and all writes are "
-    "excluded. Cite page IDs or source page anchors and bounding boxes for facts "
-    "you use. Connection help: /connect."
-)
 
 
 @dataclass(frozen=True)
@@ -976,6 +967,13 @@ class FriendMCPTools:
             )
 
 
+USAGE_PROMPT_DEFINITION = types.Prompt(
+    name="atlas_usage",
+    title="How to use ATLAS",
+    description="Guidance for reading and citing the shared ATLAS course material.",
+)
+
+
 class FriendMCPEndpoint:
     """ASGI endpoint for the public read-only friend MCP surface."""
 
@@ -988,6 +986,8 @@ class FriendMCPEndpoint:
             instructions=FRIEND_INSTRUCTIONS,
             on_list_tools=self._list_tools,
             on_call_tool=self._call_tool,
+            on_list_prompts=self._list_prompts,
+            on_get_prompt=self._get_prompt,
         )
         self.manager = StreamableHTTPSessionManager(
             app=self.server,
@@ -1005,6 +1005,30 @@ class FriendMCPEndpoint:
             'Bearer resource_metadata="'
             f"{self.settings.mcp_origin}/.well-known/oauth-protected-resource/mcp"
             '"'
+        )
+
+    async def _list_prompts(
+        self,
+        context: ServerRequestContext[Any],
+        params: types.PaginatedRequestParams | None,
+    ) -> types.ListPromptsResult:
+        return types.ListPromptsResult(prompts=[USAGE_PROMPT_DEFINITION])
+
+    async def _get_prompt(
+        self,
+        context: ServerRequestContext[Any],
+        params: types.GetPromptRequestParams,
+    ) -> types.GetPromptResult:
+        if params.name != USAGE_PROMPT_DEFINITION.name:
+            raise MCPError(types.INVALID_PARAMS, "Unknown prompt.")
+        return types.GetPromptResult(
+            description=USAGE_PROMPT_DEFINITION.description,
+            messages=[
+                types.PromptMessage(
+                    role="user",
+                    content=types.TextContent(type="text", text=FRIEND_USAGE_PROMPT),
+                )
+            ],
         )
 
     async def _list_tools(

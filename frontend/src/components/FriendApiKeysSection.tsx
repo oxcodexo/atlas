@@ -12,9 +12,11 @@ import {
 
 import {
   createFriendKey,
+  getConnectInfo,
   getFriendKeys,
   revokeFriendKey,
   updateFriendKey,
+  type ConnectInfo,
   type FriendApiKey,
   type FriendApiKeyCreated,
   type FriendApiKeyStatus,
@@ -47,6 +49,7 @@ import { ErrorState, LoadingState } from "./ui/state";
 import { translateApiError } from "../errors";
 import { formatDate } from "../format";
 import { hintClass, sectionTitleClass } from "../lib/styles";
+import { copyText } from "../lib/clipboard";
 import { cn } from "../lib/utils";
 import { COURSE_CODES, courseTitle } from "../sources";
 
@@ -128,45 +131,15 @@ function parseExpiryInput(
   return { ok: true, value: date.toISOString() };
 }
 
-async function copyText(text: string): Promise<boolean> {
-  try {
-    if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text);
-      return true;
-    }
-  } catch {
-    // Fall through to the textarea fallback used on non-secure origins.
-  }
-  try {
-    const textarea = document.createElement("textarea");
-    textarea.value = text;
-    textarea.setAttribute("readonly", "");
-    textarea.style.position = "fixed";
-    textarea.style.opacity = "0";
-    textarea.style.pointerEvents = "none";
-    document.body.appendChild(textarea);
-    textarea.focus();
-    textarea.select();
-    const copied = document.execCommand("copy");
-    document.body.removeChild(textarea);
-    return copied;
-  } catch {
-    return false;
-  }
-}
-
-function connectionPromptBlock(created: FriendApiKeyCreated): string {
-  const origin =
-    typeof window === "undefined" ? "http://localhost" : window.location.origin;
+function connectionBlock(
+  created: FriendApiKeyCreated,
+  mcpUrl: string,
+): string {
   const courses = created.course_scopes.map((course) => course.toUpperCase());
-  const courseList = courses.join(", ");
   return [
-    "Connect to ATLAS as a read-only study assistant.",
-    `MCP endpoint: ${origin}/mcp`,
+    `MCP endpoint: ${mcpUrl}`,
     `Authorization header: Bearer ${created.secret}`,
-    `Courses: ${courseList}`,
-    "",
-    `Prompt: Use ATLAS to search and read approved course material for ${courseList}. Cite sources with course, page, and bounding box, and never modify content.`,
+    `Courses: ${courses.join(", ")}`,
   ].join("\n");
 }
 
@@ -456,11 +429,24 @@ function SecretPanel({
   onDismiss: () => void;
 }) {
   const { t } = useTranslation();
-  const [copied, setCopied] = useState<"secret" | "block" | null>(null);
+  const [copied, setCopied] = useState<"secret" | "block" | "prompt" | null>(
+    null,
+  );
+  const [info, setInfo] = useState<ConnectInfo | null>(null);
+  const [infoFailed, setInfoFailed] = useState(false);
   const [copyFailed, setCopyFailed] = useState(false);
-  const promptBlock = connectionPromptBlock(created);
+  const block = info ? connectionBlock(created, info.mcp_url) : "";
 
-  async function handleCopy(kind: "secret" | "block", value: string) {
+  useEffect(() => {
+    getConnectInfo()
+      .then(setInfo)
+      .catch(() => setInfoFailed(true));
+  }, []);
+
+  async function handleCopy(
+    kind: "secret" | "block" | "prompt",
+    value: string,
+  ) {
     setCopyFailed(false);
     const ok = await copyText(value);
     if (ok) {
@@ -530,7 +516,8 @@ function SecretPanel({
             variant="outline"
             size="sm"
             data-testid="friend-key-copy-block"
-            onClick={() => void handleCopy("block", promptBlock)}
+            disabled={!info}
+            onClick={() => void handleCopy("block", block)}
           >
             {copied === "block" ? (
               <Check aria-hidden="true" />
@@ -547,9 +534,54 @@ function SecretPanel({
           data-testid="friend-key-connection-block"
           className="m-0 max-h-56 min-w-0 overflow-auto whitespace-pre-wrap break-all rounded-lg border border-border bg-card p-3 font-mono text-xs leading-relaxed text-foreground"
         >
-          {promptBlock}
+          {block}
         </pre>
       </div>
+      {infoFailed ? (
+        <ErrorState
+          message={t("settings.friendKeys.connectInfoFailed")}
+          testId="friend-key-connect-error"
+        />
+      ) : null}
+      {info ? (
+        <div className="grid min-w-0 gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <Label htmlFor="friend-key-prompt">
+              {t("settings.friendKeys.prompt")}
+            </Label>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              data-testid="friend-key-copy-prompt"
+              onClick={() => void handleCopy("prompt", info.prompt)}
+            >
+              {copied === "prompt" ? (
+                <Check aria-hidden="true" />
+              ) : (
+                <Copy aria-hidden="true" />
+              )}
+              {copied === "prompt"
+                ? t("settings.friendKeys.copied")
+                : t("settings.friendKeys.copyPrompt")}
+            </Button>
+          </div>
+          <pre
+            id="friend-key-prompt"
+            data-testid="friend-key-prompt"
+            className="m-0 max-h-56 min-w-0 overflow-auto whitespace-pre-wrap rounded-lg border border-border bg-card p-3 font-mono text-xs leading-relaxed text-foreground"
+          >
+            {info.prompt}
+          </pre>
+        </div>
+      ) : null}
+      <p className={hintClass} data-testid="friend-key-access-note">
+        {t("connect.accessConsent")} {t("connect.accessWidening")}{" "}
+        {t("connect.accessRevoke")}{" "}
+        <a className="underline" href="/connect" target="_blank" rel="noreferrer">
+          /connect
+        </a>
+      </p>
       {copyFailed ? (
         <ErrorState
           message={t("settings.friendKeys.copyFailed")}

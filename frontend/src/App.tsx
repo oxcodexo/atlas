@@ -5,6 +5,7 @@ import { useAuth } from "./auth";
 import { LoadingScreen } from "./components/LoadingScreen";
 import { AppLayout } from "./pages/AppLayout";
 import { ApprovalsPage } from "./pages/ApprovalsPage";
+import { ConnectPage } from "./pages/ConnectPage";
 import { LoginPage } from "./pages/LoginPage";
 import { MovedToChatPage } from "./pages/MovedToChatPage";
 import { SettingsPage } from "./pages/SettingsPage";
@@ -55,6 +56,7 @@ export function App() {
   return (
     <Routes>
       <Route path="/login" element={<LoginPage />} />
+      <Route path="/connect" element={<ConnectPage />} />
       <Route element={<ProtectedRoutes />}>
         <Route
           path="/"
