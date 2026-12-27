@@ -31,6 +31,7 @@ from atlas.friend_keys import (
 )
 from atlas.mcp_tokens import McpTokenError, rotate_mcp_token, token_status
 from atlas.models import BackupRun, WorkerHeartbeat
+from atlas.oauth import OAuthError, create_client
 from atlas.scopes import COURSE_CODES, MCP_SCOPES
 from atlas.security import Security
 from atlas.serialization import backup_dict, restore_test_dict
@@ -42,6 +43,40 @@ DOCTOR_CHECK_LABELS = {
     "embedding": "Embeddings",
     "dimension": "Pinned dimension and model",
 }
+
+
+async def _create_oauth_client(
+    settings: Settings,
+    *,
+    name: str,
+    redirect_uris: list[str],
+    confidential: bool,
+    as_json: bool,
+) -> int:
+    database = Database(settings.database_dsn)
+    try:
+        async with database.session() as session:
+            row, secret = await create_client(
+                session,
+                name=name,
+                redirect_uris=redirect_uris,
+                confidential=confidential,
+                actor="cli",
+            )
+    except OAuthError as exc:
+        print(exc.description, file=sys.stderr)
+        return 1
+    finally:
+        await database.dispose()
+    body = {"client_id": row.client_id, "name": row.name, "redirect_uris": row.redirect_uris}
+    if secret:
+        body["client_secret"] = secret
+    if as_json:
+        print(json.dumps(body))
+    else:
+        for field, value in body.items():
+            print(f"{field}: {value}")
+    return 0
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -194,6 +229,17 @@ def main(argv: list[str] | None = None) -> None:
 
     subparsers.add_parser("version", help="print the version")
 
+    oauth_create = subparsers.add_parser(
+        "oauth-client-create",
+        help="pre-register an OAuth client and print any client secret once",
+    )
+    oauth_create.add_argument("--name", required=True)
+    oauth_create.add_argument(
+        "--redirect-uri", action="append", required=True, dest="redirect_uris"
+    )
+    oauth_create.add_argument("--confidential", action="store_true")
+    oauth_create.add_argument("--json", action="store_true", dest="as_json")
+
     args = parser.parse_args(argv)
     settings = get_settings()
 
@@ -247,6 +293,18 @@ def main(argv: list[str] | None = None) -> None:
     elif args.command == "friend-key-revoke":
         raise SystemExit(
             asyncio.run(revoke_friend_key_cli(settings, args.key_id, as_json=args.as_json))
+        )
+    elif args.command == "oauth-client-create":
+        raise SystemExit(
+            asyncio.run(
+                _create_oauth_client(
+                    settings,
+                    name=args.name,
+                    redirect_uris=args.redirect_uris,
+                    confidential=args.confidential,
+                    as_json=args.as_json,
+                )
+            )
         )
     elif args.command == "backup-run":
         raise SystemExit(

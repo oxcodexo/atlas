@@ -60,6 +60,7 @@ from atlas.mcp import (
 )
 from atlas.models import Chunk, Source, SourcePage
 from atlas.models import WikiPage as WikiPageRow
+from atlas.oauth import ACCESS_TOKEN_PREFIX, resolve_access_token
 from atlas.retrieval import (
     Candidate,
     Diagnostic,
@@ -1151,11 +1152,26 @@ class FriendMCPEndpoint:
                 "A bearer token is required.",
                 status_code=401,
             )
+        secret = token.strip()
         try:
             async with self.app.state.db.session() as session:
-                row = await resolve_friend_key(session, token.strip())
+                if secret.startswith(ACCESS_TOKEN_PREFIX):
+                    connection = await resolve_access_token(
+                        session, secret, resource=f"{self.settings.mcp_origin}/mcp"
+                    )
+                    if connection is not None:
+                        return FriendPrincipal(
+                            key_id=connection.key_id,
+                            label=connection.label,
+                            courses=connection.courses,
+                            auth_type="oauth",
+                            oauth_client=connection.client_id,
+                        )
+                    row = None
+                else:
+                    row = await resolve_friend_key(session, secret)
         except Exception as exc:
-            logger.exception("friend API key lookup failed")
+            logger.exception("friend credential lookup failed")
             raise MCPAuthError(
                 "mcp.internal_error",
                 "The MCP credential could not be checked.",
