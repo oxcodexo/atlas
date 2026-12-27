@@ -44,6 +44,7 @@ async def test_login_sets_httponly_samesite_cookie_and_opens_session(
     assert response.status_code == 200
     body = response.json()
     assert body["user"]["username"] == "student"
+    assert body["user"]["is_owner"] is True
     assert body["csrf_token"]
     assert body["expires_at"]
 

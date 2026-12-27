@@ -28,7 +28,7 @@ from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 from atlas.language import DEFAULT_LANGUAGE
-from atlas.scopes import MCP_SCOPES
+from atlas.scopes import COURSE_CODES, MCP_SCOPES
 
 
 def utcnow() -> datetime:
@@ -98,6 +98,46 @@ class McpToken(Base):
         DateTime(timezone=True), default=utcnow, server_default=func.now()
     )
     rotated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class FriendApiKey(Base):
+    """A read-only bearer credential shared with one friend or agent.
+
+    The plaintext secret is shown once at creation and only its SHA-256 hash is
+    stored. Course scopes are an explicit snapshot of course codes.
+    """
+
+    __tablename__ = "friend_api_keys"
+    __table_args__ = (
+        CheckConstraint(
+            "char_length(btrim(label)) > 0",
+            name="ck_friend_api_keys_label",
+        ),
+        CheckConstraint(
+            "jsonb_typeof(course_scopes) = 'array' "
+            "AND jsonb_array_length(course_scopes) > 0 "
+            "AND course_scopes <@ '[\"" + '", "'.join(COURSE_CODES) + "\"]'::jsonb",
+            name="ck_friend_api_keys_course_scopes",
+        ),
+        Index("ix_friend_api_keys_token_hash", "token_hash", unique=True),
+        Index("ix_friend_api_keys_created_at", "created_at"),
+        Index("ix_friend_api_keys_revoked_at", "revoked_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    label: Mapped[str] = mapped_column(String(120))
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    course_scopes: Mapped[list[str]] = mapped_column(JSONB, default=list)
+    token_hash: Mapped[str] = mapped_column(String(64))
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow, server_default=func.now()
+    )
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class LoginAttempt(Base):
