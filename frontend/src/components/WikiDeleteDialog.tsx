@@ -25,6 +25,9 @@ import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import { ErrorState, LoadingState } from "./ui/state";
 
+const dialogLinkClass =
+  "min-w-0 rounded-sm font-semibold text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-popover [overflow-wrap:anywhere]";
+
 export function WikiDeleteDialog({
   page,
   open,
@@ -107,19 +110,19 @@ export function WikiDeleteDialog({
     >
       <AlertDialogContent
         data-testid="wiki-delete-dialog"
-        className="max-h-[calc(100vh-2rem)] max-w-xl overflow-y-auto"
+        className="max-w-xl grid-cols-1 [overflow-wrap:anywhere]"
       >
-        <AlertDialogHeader>
-          <AlertDialogTitle>
+        <AlertDialogHeader className="min-w-0">
+          <AlertDialogTitle className="break-words [overflow-wrap:anywhere]">
             {t("wiki.delete.title", { title: page.title })}
           </AlertDialogTitle>
-          <AlertDialogDescription>
+          <AlertDialogDescription className="break-words [overflow-wrap:anywhere]">
             {t("wiki.delete.description")}
           </AlertDialogDescription>
         </AlertDialogHeader>
 
         <ul
-          className="m-0 grid list-disc gap-1.5 pl-5 text-sm text-muted-foreground"
+          className="m-0 grid min-w-0 list-disc grid-cols-1 gap-1.5 rounded-lg border border-border/70 bg-muted/30 py-3 pl-8 pr-4 text-sm text-muted-foreground [overflow-wrap:anywhere]"
           data-testid="wiki-delete-consequences"
         >
           <li>{t("wiki.delete.consequencesPage")}</li>
@@ -136,7 +139,7 @@ export function WikiDeleteDialog({
         ) : null}
 
         {loadError ? (
-          <div className="grid gap-2">
+          <div className="grid min-w-0 grid-cols-1 gap-2">
             <ErrorState
               message={loadError}
               testId="wiki-delete-impact-error"
@@ -157,14 +160,14 @@ export function WikiDeleteDialog({
         ) : null}
 
         {impact ? (
-          <div className="grid gap-3">
+          <div className="grid min-w-0 grid-cols-1 gap-4">
             <section
-              className="grid gap-1.5"
+              className="grid min-w-0 grid-cols-1 gap-2"
               aria-labelledby="wiki-delete-incoming-heading"
             >
               <h3
                 id="wiki-delete-incoming-heading"
-                className="m-0 flex items-center gap-2 text-sm font-semibold text-foreground"
+                className="m-0 flex flex-wrap items-center gap-2 text-sm font-bold tracking-[-0.01em] text-foreground"
               >
                 {t("wiki.delete.incomingTitle")}
                 <Badge variant="outline">
@@ -173,34 +176,34 @@ export function WikiDeleteDialog({
               </h3>
               {impact.incoming_links.length === 0 ? (
                 <p
-                  className="m-0 text-xs text-muted-foreground"
+                  className="m-0 text-xs leading-relaxed text-muted-foreground"
                   data-testid="wiki-delete-incoming-empty"
                 >
                   {t("wiki.delete.incomingEmpty")}
                 </p>
               ) : (
                 <ul
-                  className="m-0 grid list-none gap-1.5 p-0"
+                  className="m-0 grid min-w-0 list-none grid-cols-1 gap-2 p-0"
                   data-testid="wiki-delete-incoming-links"
                 >
                   {impact.incoming_links.map((link) => (
                     <li
                       key={link.id}
                       data-testid={`wiki-delete-incoming-${link.id}`}
-                      className="grid gap-0.5 rounded-md border border-border bg-background/50 px-3 py-2 text-sm"
+                      className="grid min-w-0 grid-cols-1 gap-1 rounded-lg border border-border bg-background/50 px-3.5 py-3 text-sm [overflow-wrap:anywhere]"
                     >
                       <Link
                         to={`/wiki/${encodeURIComponent(link.id)}`}
                         onClick={() => onOpenChange(false)}
-                        className="w-fit font-medium text-primary underline-offset-4 hover:underline"
+                        className={dialogLinkClass}
                       >
                         {link.title}
                       </Link>
-                      <span className="break-all text-xs text-muted-foreground">
+                      <span className="min-w-0 break-all text-xs text-muted-foreground">
                         {link.course.toUpperCase()} · {typeLabel(t, link.type)}{" "}
                         · {link.id} · {link.path}
                       </span>
-                      <span className="break-all text-xs text-muted-foreground">
+                      <span className="min-w-0 break-all text-xs text-muted-foreground">
                         {t("wiki.delete.incomingTargets", {
                           targets: link.targets.join(", "),
                         })}
@@ -212,12 +215,12 @@ export function WikiDeleteDialog({
             </section>
 
             <section
-              className="grid gap-1.5"
+              className="grid min-w-0 grid-cols-1 gap-2"
               aria-labelledby="wiki-delete-pending-heading"
             >
               <h3
                 id="wiki-delete-pending-heading"
-                className="m-0 flex items-center gap-2 text-sm font-semibold text-foreground"
+                className="m-0 flex flex-wrap items-center gap-2 text-sm font-bold tracking-[-0.01em] text-foreground"
               >
                 {t("wiki.delete.pendingTitle")}
                 <Badge variant="outline">
@@ -226,24 +229,24 @@ export function WikiDeleteDialog({
               </h3>
               {impact.pending_reviews.length === 0 ? (
                 <p
-                  className="m-0 text-xs text-muted-foreground"
+                  className="m-0 text-xs leading-relaxed text-muted-foreground"
                   data-testid="wiki-delete-pending-empty"
                 >
                   {t("wiki.delete.pendingEmpty")}
                 </p>
               ) : (
                 <ul
-                  className="m-0 grid list-none gap-1.5 p-0"
+                  className="m-0 grid min-w-0 list-none grid-cols-1 gap-2 p-0"
                   data-testid="wiki-delete-pending-reviews"
                 >
                   {impact.pending_reviews.map((item) => (
                     <li
                       key={item.id}
                       data-testid={`wiki-delete-pending-${item.id}`}
-                      className="grid gap-1 rounded-md border border-border bg-background/50 px-3 py-2 text-sm"
+                      className="grid min-w-0 grid-cols-1 gap-1.5 rounded-lg border border-border bg-background/50 px-3.5 py-3 text-sm [overflow-wrap:anywhere]"
                     >
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="font-medium text-foreground">
+                      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                        <span className="min-w-0 break-words font-semibold text-foreground">
                           {item.title}
                         </span>
                         <Badge variant="warning">
@@ -260,7 +263,7 @@ export function WikiDeleteDialog({
                         </Badge>
                       </div>
                       {item.reason ? (
-                        <p className="m-0 text-xs text-muted-foreground">
+                        <p className="m-0 break-words text-xs leading-relaxed text-muted-foreground">
                           {item.reason}
                         </p>
                       ) : null}
