@@ -86,8 +86,8 @@ def test_tailscale_script_is_shell_valid_and_serve_only() -> None:
     for key in (
         "ATLAS_PUBLIC_BASE_URL",
         "ATLAS_COOKIE_SECURE",
-        "ATLAS_TAILSCALE_CONTROL_UI_ORIGIN",
-        "ATLAS_TAILSCALE_SANDBOX_ORIGIN",
+        "ATLAS_CONTROL_UI_ORIGIN",
+        "ATLAS_SANDBOX_ORIGIN",
     ):
         assert key in script
     assert "docker compose" in script

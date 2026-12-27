@@ -137,8 +137,8 @@ write_remote_env() {
   local sandbox_origin="$3"
   write_env ATLAS_PUBLIC_BASE_URL "$study_origin"
   write_env ATLAS_COOKIE_SECURE "auto"
-  write_env ATLAS_TAILSCALE_CONTROL_UI_ORIGIN "$control_ui_origin"
-  write_env ATLAS_TAILSCALE_SANDBOX_ORIGIN "$sandbox_origin"
+  write_env ATLAS_CONTROL_UI_ORIGIN "$control_ui_origin"
+  write_env ATLAS_SANDBOX_ORIGIN "$sandbox_origin"
 }
 
 recreate_services() {
@@ -317,7 +317,7 @@ status() {
   echo
   echo "== Effective remote settings =="
   if [[ -f "$ENV_FILE" ]]; then
-    grep -E '^(ATLAS_PUBLIC_BASE_URL|ATLAS_COOKIE_SECURE|ATLAS_TAILSCALE_CONTROL_UI_ORIGIN|ATLAS_TAILSCALE_SANDBOX_ORIGIN)=' \
+    grep -E '^(ATLAS_PUBLIC_BASE_URL|ATLAS_COOKIE_SECURE|ATLAS_CONTROL_UI_ORIGIN|ATLAS_SANDBOX_ORIGIN)=' \
       "$ENV_FILE" || true
   else
     echo ".env is missing; run make init."
