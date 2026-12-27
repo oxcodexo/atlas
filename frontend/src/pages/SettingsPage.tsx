@@ -17,6 +17,7 @@ import {
   type SettingsSnapshot,
 } from "../api";
 import { useAuth } from "../auth";
+import { FriendApiKeysSection } from "../components/FriendApiKeysSection";
 import { translateApiError, translateCode } from "../errors";
 import { formatNumber } from "../format";
 import { SUPPORTED_LANGUAGES, type Language } from "../i18n";
@@ -660,6 +661,8 @@ export function SettingsPage() {
           ) : null}
         </Card>
       </div>
+
+      {user?.is_owner ? <FriendApiKeysSection /> : null}
     </section>
   );
 }

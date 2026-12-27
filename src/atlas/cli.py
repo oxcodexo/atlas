@@ -19,9 +19,19 @@ from atlas.backups import BackupError, BackupService
 from atlas.config import Settings, get_settings
 from atlas.db import Database
 from atlas.doctor import DoctorRunner
+from atlas.errors import ApiError
+from atlas.friend_keys import (
+    create_friend_key,
+    friend_key_dict,
+    get_friend_key,
+    list_friend_keys,
+    parse_expiry_text,
+    revoke_friend_key,
+    update_friend_key,
+)
 from atlas.mcp_tokens import McpTokenError, rotate_mcp_token, token_status
 from atlas.models import BackupRun, WorkerHeartbeat
-from atlas.scopes import MCP_SCOPES
+from atlas.scopes import COURSE_CODES, MCP_SCOPES
 from atlas.security import Security
 from atlas.serialization import backup_dict, restore_test_dict
 
@@ -72,6 +82,82 @@ def main(argv: list[str] | None = None) -> None:
     )
     status.add_argument("--json", action="store_true", dest="as_json")
 
+    friend_create = subparsers.add_parser(
+        "friend-key-create",
+        help="create a read-only friend API key and print its secret once",
+    )
+    friend_create.add_argument("--label", required=True)
+    friend_create.add_argument(
+        "--course",
+        action="append",
+        choices=(*COURSE_CODES, "all"),
+        dest="courses",
+        help="course scope to grant; repeat for multiple courses or use 'all'",
+    )
+    friend_create.add_argument(
+        "--all-courses",
+        action="store_true",
+        help="grant all six current course codes explicitly",
+    )
+    friend_create.add_argument(
+        "--expires-at",
+        help="optional ISO 8601 expiry timestamp (for example 2026-12-31T23:00:00Z)",
+    )
+    friend_create.add_argument("--note")
+    friend_create.add_argument("--json", action="store_true", dest="as_json")
+
+    friend_list = subparsers.add_parser(
+        "friend-key-list",
+        help="list friend API keys without revealing secrets",
+    )
+    friend_list.add_argument("--json", action="store_true", dest="as_json")
+
+    friend_show = subparsers.add_parser(
+        "friend-key-show",
+        help="show one friend API key's masked metadata",
+    )
+    friend_show.add_argument("key_id")
+    friend_show.add_argument("--json", action="store_true", dest="as_json")
+
+    friend_update = subparsers.add_parser(
+        "friend-key-update",
+        help="change a friend API key's label, courses, expiry, or note",
+    )
+    friend_update.add_argument("key_id")
+    friend_update.add_argument("--label")
+    friend_update.add_argument(
+        "--course",
+        action="append",
+        choices=(*COURSE_CODES, "all"),
+        dest="courses",
+        help="replace the course scopes; repeat for multiple courses or use 'all'",
+    )
+    friend_update.add_argument(
+        "--all-courses",
+        action="store_true",
+        help="replace the course scopes with all six current course codes",
+    )
+    friend_update.add_argument("--expires-at", help="new ISO 8601 expiry timestamp")
+    friend_update.add_argument(
+        "--clear-expiry",
+        action="store_true",
+        help="remove the expiry timestamp",
+    )
+    friend_update.add_argument("--note")
+    friend_update.add_argument(
+        "--clear-note",
+        action="store_true",
+        help="remove the note",
+    )
+    friend_update.add_argument("--json", action="store_true", dest="as_json")
+
+    friend_revoke = subparsers.add_parser(
+        "friend-key-revoke",
+        help="revoke a friend API key immediately",
+    )
+    friend_revoke.add_argument("key_id")
+    friend_revoke.add_argument("--json", action="store_true", dest="as_json")
+
     backup_run = subparsers.add_parser(
         "backup-run",
         help="create an encrypted backup now",
@@ -121,6 +207,47 @@ def main(argv: list[str] | None = None) -> None:
         raise SystemExit(asyncio.run(_rotate_tokens(settings, args.scope, args.token)))
     elif args.command == "mcp-token-status":
         raise SystemExit(asyncio.run(_print_token_status(settings, as_json=args.as_json)))
+    elif args.command == "friend-key-create":
+        raise SystemExit(
+            asyncio.run(
+                create_friend_key_cli(
+                    settings,
+                    label=args.label,
+                    courses=args.courses or [],
+                    all_courses=args.all_courses,
+                    expires_at=args.expires_at,
+                    note=args.note,
+                    as_json=args.as_json,
+                )
+            )
+        )
+    elif args.command == "friend-key-list":
+        raise SystemExit(asyncio.run(list_friend_keys_cli(settings, as_json=args.as_json)))
+    elif args.command == "friend-key-show":
+        raise SystemExit(
+            asyncio.run(show_friend_key_cli(settings, args.key_id, as_json=args.as_json))
+        )
+    elif args.command == "friend-key-update":
+        raise SystemExit(
+            asyncio.run(
+                update_friend_key_cli(
+                    settings,
+                    args.key_id,
+                    label=args.label,
+                    courses=args.courses,
+                    all_courses=args.all_courses,
+                    expires_at=args.expires_at,
+                    clear_expiry=args.clear_expiry,
+                    note=args.note,
+                    clear_note=args.clear_note,
+                    as_json=args.as_json,
+                )
+            )
+        )
+    elif args.command == "friend-key-revoke":
+        raise SystemExit(
+            asyncio.run(revoke_friend_key_cli(settings, args.key_id, as_json=args.as_json))
+        )
     elif args.command == "backup-run":
         raise SystemExit(
             asyncio.run(
@@ -238,6 +365,231 @@ async def _print_token_status(settings: Settings, *, as_json: bool) -> int:
             f"{'yes' if row['configured'] else 'no':<11}  "
             f"{row['rotated_at'] or '-'}"
         )
+    return 0
+
+
+def _print_friend_key_metadata(body: dict[str, Any], *, include_masked: bool = True) -> None:
+    print(f"ID: {body['id']}")
+    print(f"Label: {body['label']}")
+    print(f"Status: {body['status']}")
+    print(f"Courses: {', '.join(body['course_scopes'])}")
+    print(f"Expires at: {body['expires_at'] or '-'}")
+    print(f"Note: {body['note'] or '-'}")
+    print(f"Created at: {body['created_at']}")
+    print(f"Updated at: {body['updated_at']}")
+    print(f"Last used: {body['last_used_at'] or 'never'}")
+    print(f"Revoked at: {body['revoked_at'] or '-'}")
+    if include_masked:
+        print(f"Secret mask: {body['secret_masked']}")
+
+
+async def create_friend_key_cli(
+    settings: Settings,
+    *,
+    label: str | None,
+    courses: list[str] | None,
+    all_courses: bool = False,
+    expires_at: str | None = None,
+    note: str | None = None,
+    as_json: bool = False,
+    db: Database | None = None,
+) -> int:
+    scopes = list(courses or [])
+    if all_courses:
+        scopes.append("all")
+    owns_db = db is None
+    database = db or Database(settings.database_dsn)
+    try:
+        expiry = parse_expiry_text(expires_at) if expires_at is not None else None
+        async with database.session() as session:
+            row, secret = await create_friend_key(
+                session,
+                label=label,
+                course_scopes=scopes,
+                expires_at=expiry,
+                note=note,
+                actor=settings.admin_username,
+                source="cli",
+            )
+    except ApiError as exc:
+        print(f"{exc.code}: {exc.message}", file=sys.stderr)
+        return 1
+    finally:
+        if owns_db:
+            await database.dispose()
+
+    body = friend_key_dict(row)
+    if as_json:
+        print(json.dumps({**body, "secret": secret}, ensure_ascii=False, indent=2))
+        return 0
+    _print_friend_key_metadata(body, include_masked=False)
+    print(f"Secret (shown once): {secret}")
+    return 0
+
+
+async def list_friend_keys_cli(
+    settings: Settings,
+    *,
+    as_json: bool = False,
+    db: Database | None = None,
+) -> int:
+    owns_db = db is None
+    database = db or Database(settings.database_dsn)
+    try:
+        async with database.session() as session:
+            rows = await list_friend_keys(session)
+    except ApiError as exc:
+        print(f"{exc.code}: {exc.message}", file=sys.stderr)
+        return 1
+    finally:
+        if owns_db:
+            await database.dispose()
+
+    bodies = [friend_key_dict(row) for row in rows]
+    if as_json:
+        print(json.dumps(bodies, ensure_ascii=False, indent=2))
+        return 0
+    if not bodies:
+        print("No friend API keys.")
+        return 0
+    for body in bodies:
+        print(
+            f"{body['id']}  {body['label']}  status={body['status']}  "
+            f"courses={','.join(body['course_scopes'])}  "
+            f"expires={body['expires_at'] or '-'}  "
+            f"last_used={body['last_used_at'] or 'never'}  "
+            f"created={body['created_at']}  secret={body['secret_masked']}"
+        )
+    return 0
+
+
+async def show_friend_key_cli(
+    settings: Settings,
+    key_id: str,
+    *,
+    as_json: bool = False,
+    db: Database | None = None,
+) -> int:
+    owns_db = db is None
+    database = db or Database(settings.database_dsn)
+    try:
+        async with database.session() as session:
+            row = await get_friend_key(session, key_id)
+    except ApiError as exc:
+        print(f"{exc.code}: {exc.message}", file=sys.stderr)
+        return 1
+    finally:
+        if owns_db:
+            await database.dispose()
+
+    body = friend_key_dict(row)
+    if as_json:
+        print(json.dumps(body, ensure_ascii=False, indent=2))
+        return 0
+    _print_friend_key_metadata(body)
+    return 0
+
+
+async def update_friend_key_cli(
+    settings: Settings,
+    key_id: str,
+    *,
+    label: str | None = None,
+    courses: list[str] | None = None,
+    all_courses: bool = False,
+    expires_at: str | None = None,
+    clear_expiry: bool = False,
+    note: str | None = None,
+    clear_note: bool = False,
+    as_json: bool = False,
+    db: Database | None = None,
+) -> int:
+    if expires_at is not None and clear_expiry:
+        print("Use either --expires-at or --clear-expiry, not both.", file=sys.stderr)
+        return 1
+    if note is not None and clear_note:
+        print("Use either --note or --clear-note, not both.", file=sys.stderr)
+        return 1
+
+    updates: dict[str, object] = {}
+    if label is not None:
+        updates["label"] = label
+    if courses is not None or all_courses:
+        scopes = list(courses or [])
+        if all_courses:
+            scopes.append("all")
+        updates["course_scopes"] = scopes
+    if clear_expiry:
+        updates["expires_at"] = None
+    elif expires_at is not None:
+        try:
+            updates["expires_at"] = parse_expiry_text(expires_at)
+        except ApiError as exc:
+            print(f"{exc.code}: {exc.message}", file=sys.stderr)
+            return 1
+    if clear_note:
+        updates["note"] = None
+    elif note is not None:
+        updates["note"] = note
+    if not updates:
+        print("No friend key changes were specified.", file=sys.stderr)
+        return 1
+
+    owns_db = db is None
+    database = db or Database(settings.database_dsn)
+    try:
+        async with database.session() as session:
+            row = await update_friend_key(
+                session,
+                key_id,
+                actor=settings.admin_username,
+                source="cli",
+                **updates,
+            )
+    except ApiError as exc:
+        print(f"{exc.code}: {exc.message}", file=sys.stderr)
+        return 1
+    finally:
+        if owns_db:
+            await database.dispose()
+
+    body = friend_key_dict(row)
+    if as_json:
+        print(json.dumps(body, ensure_ascii=False, indent=2))
+        return 0
+    _print_friend_key_metadata(body)
+    return 0
+
+
+async def revoke_friend_key_cli(
+    settings: Settings,
+    key_id: str,
+    *,
+    as_json: bool = False,
+    db: Database | None = None,
+) -> int:
+    owns_db = db is None
+    database = db or Database(settings.database_dsn)
+    try:
+        async with database.session() as session:
+            row = await revoke_friend_key(
+                session,
+                key_id,
+                actor=settings.admin_username,
+                source="cli",
+            )
+    except ApiError as exc:
+        print(f"{exc.code}: {exc.message}", file=sys.stderr)
+        return 1
+    finally:
+        if owns_db:
+            await database.dispose()
+
+    body = friend_key_dict(row)
+    if as_json:
+        print(json.dumps(body, ensure_ascii=False, indent=2))
+        return 0
+    _print_friend_key_metadata(body)
     return 0
 
 

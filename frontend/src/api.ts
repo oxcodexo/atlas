@@ -64,6 +64,7 @@ export interface User {
   id: number;
   username: string;
   language: "en" | "fr";
+  is_owner: boolean;
 }
 
 export interface Session {
@@ -798,6 +799,74 @@ export async function resetIngestionSettings(): Promise<SettingsSnapshot> {
   return request<SettingsSnapshot>("/api/settings/ingestion", {
     method: "DELETE",
   });
+}
+
+export type FriendApiKeyStatus = "active" | "expired" | "revoked";
+
+export interface FriendApiKey {
+  id: string;
+  label: string;
+  note: string | null;
+  course_scopes: SourceCourse[];
+  expires_at: string | null;
+  created_at: string;
+  updated_at: string;
+  last_used_at: string | null;
+  revoked_at: string | null;
+  status: FriendApiKeyStatus;
+  secret_masked: string;
+}
+
+export interface FriendApiKeyCreated extends FriendApiKey {
+  secret: string;
+}
+
+export interface FriendApiKeyCreateInput {
+  label: string;
+  course_scopes: SourceCourse[] | ["all"];
+  expires_at?: string | null;
+  note?: string | null;
+}
+
+export interface FriendApiKeyUpdateInput {
+  label?: string;
+  course_scopes?: SourceCourse[] | ["all"];
+  expires_at?: string | null;
+  note?: string | null;
+}
+
+export async function getFriendKeys(): Promise<FriendApiKey[]> {
+  const body = await request<{ items: FriendApiKey[] }>("/api/friend-keys");
+  return body.items;
+}
+
+export async function createFriendKey(
+  values: FriendApiKeyCreateInput,
+): Promise<FriendApiKeyCreated> {
+  return request<FriendApiKeyCreated>("/api/friend-keys", {
+    method: "POST",
+    body: JSON.stringify(values),
+  });
+}
+
+export async function updateFriendKey(
+  keyId: string,
+  values: FriendApiKeyUpdateInput,
+): Promise<FriendApiKey> {
+  return request<FriendApiKey>(
+    `/api/friend-keys/${encodeURIComponent(keyId)}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify(values),
+    },
+  );
+}
+
+export async function revokeFriendKey(keyId: string): Promise<FriendApiKey> {
+  return request<FriendApiKey>(
+    `/api/friend-keys/${encodeURIComponent(keyId)}/revoke`,
+    { method: "POST" },
+  );
 }
 
 export type WikiPageType =
