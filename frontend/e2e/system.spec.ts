@@ -545,6 +545,118 @@ test("System shows an error state in each operations card", async ({ page }) => 
   await expect(page.getByTestId("system-quick-links")).toBeVisible();
 });
 
+test("System keeps long audit content inside the viewport on mobile and desktop", async ({
+  page,
+}) => {
+  const longToken = "unbroken".repeat(24);
+  const timestamp = "2026-12-27T07:00:00Z";
+  const auditItems = [
+    {
+      id: 9001,
+      actor: `student-${longToken}`,
+      action: `custom.${longToken}`,
+      target_type: "source",
+      target_id: longToken,
+      details: {
+        title: `Title ${longToken}`,
+        reason: `Reason ${longToken}`,
+        changed_fields: ["title"],
+      },
+      created_at: timestamp,
+    },
+    {
+      id: 9002,
+      actor: "student",
+      action: "source.metadata_update",
+      target_type: "source",
+      target_id: "long-metadata-source",
+      details: {
+        title: `Metadata ${longToken}`,
+        changed_fields: ["title"],
+        before: { title: `Old ${longToken}` },
+        after: { title: `New ${longToken}` },
+      },
+      created_at: timestamp,
+    },
+  ];
+
+  await signIn(page);
+  await useEnglish(page);
+  await page.route(/\/api\/system\/audit(\?.*)?$/, (route) =>
+    route.fulfill({ json: { items: auditItems } }),
+  );
+
+  for (const viewport of [
+    { width: 390, height: 844 },
+    { width: 1280, height: 900 },
+  ]) {
+    await page.setViewportSize(viewport);
+    await page.goto("/system");
+    await expect(page.getByTestId("system-audit-entry-9001")).toBeVisible();
+    await expect(page.getByTestId("system-audit-entry-9002")).toBeVisible();
+    await expect(page.getByTestId("system-audit-entry-9002")).toContainText(
+      "Metadata",
+    );
+
+    const metrics = await page.evaluate(() => ({
+      scrollWidth: document.documentElement.scrollWidth,
+      clientWidth: document.documentElement.clientWidth,
+    }));
+    expect(metrics.scrollWidth).toBeLessThanOrEqual(metrics.clientWidth);
+
+    const overflowing = await page.evaluate(() => {
+      const root = document.querySelector('[data-testid="system-page"]');
+      if (!root) {
+        return ["missing system page"];
+      }
+      return Array.from(root.querySelectorAll("*"))
+        .filter((element) => {
+          const style = getComputedStyle(element);
+          return (
+            element.clientWidth > 0 &&
+            element.scrollWidth > element.clientWidth + 1 &&
+            style.overflowX === "visible"
+          );
+        })
+        .map((element) => `${element.tagName}.${element.className}`);
+    });
+    expect(overflowing).toEqual([]);
+  }
+});
+
+test("System and Approvals render French labels without horizontal overflow", async ({
+  page,
+}) => {
+  await signIn(page);
+  await page.goto("/settings");
+  await page.locator('input[name="language"][value="fr"]').click();
+  await expect(
+    page.getByRole("heading", { name: "Paramètres", exact: true }),
+  ).toBeVisible();
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  for (const destination of [
+    { path: "/system", heading: "Système" },
+    { path: "/system/approvals", heading: "Approbations" },
+  ]) {
+    await page.goto(destination.path);
+    await expect(
+      page.getByRole("heading", { name: destination.heading, exact: true }),
+    ).toBeVisible();
+    const metrics = await page.evaluate(() => ({
+      scrollWidth: document.documentElement.scrollWidth,
+      clientWidth: document.documentElement.clientWidth,
+    }));
+    expect(metrics.scrollWidth).toBeLessThanOrEqual(metrics.clientWidth);
+  }
+
+  await page.goto("/settings");
+  await page.locator('input[name="language"][value="en"]').click();
+  await expect(
+    page.getByRole("heading", { name: "Settings", exact: true }),
+  ).toBeVisible();
+});
+
 test("legacy routes redirect or point to ATLAS chat", async ({ page }) => {
   await signIn(page);
   await useEnglish(page);
