@@ -1,9 +1,9 @@
 import type { ReactNode } from "react";
-import { CheckCircle2, TriangleAlert, type LucideIcon } from "lucide-react";
+import { CheckCircle2, Info, TriangleAlert, type LucideIcon } from "lucide-react";
 
 import { cn } from "../../lib/utils";
 
-type NoticeVariant = "success" | "warning";
+type NoticeVariant = "success" | "warning" | "info";
 
 const VARIANT_STYLES: Record<
   NoticeVariant,
@@ -18,6 +18,11 @@ const VARIANT_STYLES: Record<
     className:
       "border-warning/30 border-l-warning bg-warning-soft text-warning",
     icon: TriangleAlert,
+  },
+  info: {
+    className:
+      "border-primary/30 border-l-primary bg-accent text-accent-foreground",
+    icon: Info,
   },
 };
 
