@@ -18,6 +18,7 @@ import {
 
 import { useAuth } from "../auth";
 import { AccountMenu } from "../components/AccountMenu";
+import { BrandMark } from "../components/BrandMark";
 import { OpenAtlasLink } from "../components/OpenAtlasLink";
 import { ThemeMenu } from "../components/ThemeMenu";
 import { Button } from "../components/ui/button";
@@ -89,12 +90,7 @@ function Brand({ onNavigate }: { onNavigate?: () => void }) {
       onClick={onNavigate}
       className="flex items-center gap-3 rounded-lg px-2 py-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-sidebar"
     >
-      <span
-        className="grid size-9 shrink-0 place-items-center rounded-lg bg-primary text-sm font-extrabold text-primary-foreground shadow-sm ring-1 ring-inset ring-white/15"
-        aria-hidden="true"
-      >
-        A
-      </span>
+      <BrandMark />
       <span className="flex min-w-0 flex-col leading-tight">
         <span className="text-sm font-extrabold tracking-[0.12em] text-sidebar-foreground">
           ATLAS
@@ -123,7 +119,7 @@ function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
               cn(
                 "relative flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-semibold transition-[color,background-color,box-shadow] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-sidebar motion-reduce:transition-none",
                 isActive
-                  ? "bg-sidebar-accent text-sidebar-accent-foreground shadow-sm ring-1 ring-inset ring-white/10"
+                  ? "bg-sidebar-accent text-sidebar-accent-foreground shadow-sm ring-1 ring-inset ring-sidebar-foreground/10"
                   : "text-sidebar-foreground/80 hover:bg-sidebar-accent/60 hover:text-sidebar-foreground",
               )
             }
@@ -233,12 +229,11 @@ export function AppLayout() {
           >
             <Menu aria-hidden="true" />
           </Button>
-          <span
-            className="hidden size-8 shrink-0 place-items-center rounded-lg bg-primary text-xs font-extrabold text-primary-foreground sm:grid md:hidden"
-            aria-hidden="true"
-          >
-            A
-          </span>
+          <BrandMark
+            size="sm"
+            framed={false}
+            className="hidden sm:grid md:hidden"
+          />
           <span
             className="hidden h-5 w-px bg-border md:inline-block"
             aria-hidden="true"

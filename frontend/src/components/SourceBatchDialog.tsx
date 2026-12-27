@@ -108,7 +108,7 @@ function batchStatusLabel(t: TFunction, status: SourceBatchStatus): string {
   return hasTranslation(key) ? t(key) : status;
 }
 
-const DESKTOP_STAGED_QUERY = "(min-width: 1024px)";
+const DESKTOP_STAGED_QUERY = "(min-width: 1280px)";
 
 function subscribeDesktopStagedLayout(callback: () => void) {
   const mediaQuery = window.matchMedia(DESKTOP_STAGED_QUERY);
@@ -661,7 +661,7 @@ export function SourceBatchDialog({
                   <Badge variant="muted">{staged.length}</Badge>
                 </div>
                 {desktopStaged ? (
-                  <div className="min-w-0 overflow-hidden rounded-lg border border-border bg-card">
+                  <div className="min-w-0 overflow-x-auto rounded-lg border border-border bg-card">
                     <table
                       className="w-full table-fixed border-collapse text-sm"
                       aria-label={t("sources.batchStagedTitle")}
@@ -679,31 +679,31 @@ export function SourceBatchDialog({
                         <tr className="bg-muted/60">
                           <th
                             scope="col"
-                            className="whitespace-nowrap px-2 py-2 text-left text-xs font-semibold text-muted-foreground"
+                            className="break-words px-2 py-2 text-left align-bottom text-xs font-semibold text-muted-foreground"
                           >
                             {t("sources.file")}
                           </th>
                           <th
                             scope="col"
-                            className="whitespace-nowrap px-2 py-2 text-left text-xs font-semibold text-muted-foreground"
+                            className="break-words px-2 py-2 text-left align-bottom text-xs font-semibold text-muted-foreground"
                           >
                             {t("sources.titleLabel")}
                           </th>
                           <th
                             scope="col"
-                            className="whitespace-nowrap px-2 py-2 text-left text-xs font-semibold text-muted-foreground"
+                            className="break-words px-2 py-2 text-left align-bottom text-xs font-semibold text-muted-foreground"
                           >
                             {t("sources.kind")}
                           </th>
                           <th
                             scope="col"
-                            className="whitespace-nowrap px-2 py-2 text-left text-xs font-semibold text-muted-foreground"
+                            className="break-words px-2 py-2 text-left align-bottom text-xs font-semibold text-muted-foreground"
                           >
                             {t("sources.course")}
                           </th>
                           <th
                             scope="col"
-                            className="whitespace-nowrap px-2 py-2 text-left text-xs font-semibold text-muted-foreground"
+                            className="break-words px-2 py-2 text-left align-bottom text-xs font-semibold text-muted-foreground"
                           >
                             {t("sources.sensitivity")}
                           </th>

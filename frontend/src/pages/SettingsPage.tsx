@@ -195,21 +195,14 @@ export function SettingsPage() {
   const thresholdRef = useRef<HTMLInputElement>(null);
   const formulaRef = useRef<HTMLButtonElement>(null);
   const fallbackRef = useRef<HTMLButtonElement>(null);
+  const fieldRefs = {
+    quality_threshold: thresholdRef,
+    formula_enrichment: formulaRef,
+    llamaparse_fallback_enabled: fallbackRef,
+  } as const;
 
   const dirty =
     snapshot !== null && draft !== null && isDirty(snapshot, draft);
-
-  useEffect(() => {
-    if (!dirty) {
-      return;
-    }
-    function handleBeforeUnload(event: BeforeUnloadEvent) {
-      event.preventDefault();
-      event.returnValue = "";
-    }
-    window.addEventListener("beforeunload", handleBeforeUnload);
-    return () => window.removeEventListener("beforeunload", handleBeforeUnload);
-  }, [dirty]);
 
   useEffect(() => {
     let cancelled = false;
@@ -257,13 +250,8 @@ export function SettingsPage() {
   }
 
   function focusField(name: string) {
-    if (name === "quality_threshold") {
-      thresholdRef.current?.focus();
-    } else if (name === "formula_enrichment") {
-      formulaRef.current?.focus();
-    } else if (name === "llamaparse_fallback_enabled") {
-      fallbackRef.current?.focus();
-    }
+    const ref = fieldRefs[name as keyof typeof fieldRefs];
+    ref?.current?.focus();
   }
 
   function updateDraft(patch: Partial<IngestionDraft>) {
@@ -308,7 +296,7 @@ export function SettingsPage() {
           const nextFields = fields as FieldErrors;
           setFieldErrors(nextFields);
           const firstInvalid = Object.keys(nextFields).find(
-            (name) => name in nextFields,
+            (name) => name in fieldRefs,
           );
           if (firstInvalid) {
             focusField(firstInvalid);

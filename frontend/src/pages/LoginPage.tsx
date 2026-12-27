@@ -4,6 +4,7 @@ import { Navigate, useLocation, useNavigate } from "react-router-dom";
 import { ShieldCheck } from "lucide-react";
 
 import { useAuth } from "../auth";
+import { BrandMark } from "../components/BrandMark";
 import { LoadingScreen } from "../components/LoadingScreen";
 import { ThemeMenu } from "../components/ThemeMenu";
 import { Button } from "../components/ui/button";
@@ -76,12 +77,7 @@ export function LoginPage() {
               <CardHeader className="relative m-0 flex flex-col justify-between gap-8 border-b border-sidebar-border bg-sidebar p-6 text-sidebar-foreground sm:p-8 md:border-b-0 md:border-r">
                 <div className="space-y-3">
                   <div className="flex items-center gap-3">
-                    <span
-                      className="grid size-11 shrink-0 place-items-center rounded-lg bg-primary text-base font-extrabold text-primary-foreground shadow-sm ring-1 ring-inset ring-white/15"
-                      aria-hidden="true"
-                    >
-                      A
-                    </span>
+                    <BrandMark size="lg" />
                     <p
                       className={cn(
                         eyebrowClass,

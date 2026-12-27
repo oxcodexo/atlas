@@ -495,7 +495,7 @@ export function SystemPage() {
         data-testid="system-quick-links"
       >
         <div className="flex min-w-0 items-center gap-3">
-          <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-primary text-primary-foreground shadow-sm ring-1 ring-inset ring-white/15">
+          <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-primary text-primary-foreground shadow-sm ring-1 ring-inset ring-primary-foreground/15">
             <ListChecks className="size-4" aria-hidden="true" />
           </span>
           <h2 className={sectionTitleClass}>{t("system.quickLinks")}</h2>

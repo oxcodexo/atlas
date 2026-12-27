@@ -157,6 +157,7 @@ export function ApprovalsPage() {
   const [reason, setReason] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [detailError, setDetailError] = useState<string | null>(null);
   const [reasonInvalid, setReasonInvalid] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
@@ -189,10 +190,12 @@ export function ApprovalsPage() {
     if (!selectedId) {
       setDetail(null);
       setDetailLoading(false);
+      setDetailError(null);
       return;
     }
     let active = true;
     setDetailLoading(true);
+    setDetailError(null);
     setReasonInvalid(false);
     getReviewItem(selectedId)
       .then((body) => {
@@ -200,12 +203,14 @@ export function ApprovalsPage() {
           setDetail(body.item);
           setReason("");
           setActionError(null);
+          setDetailError(null);
           setReasonInvalid(false);
         }
       })
       .catch((caught) => {
         if (active) {
-          setActionError(translateApiError(caught, t, "review.detailFailed"));
+          setDetail(null);
+          setDetailError(translateApiError(caught, t, "review.detailFailed"));
         }
       })
       .finally(() => {
@@ -280,6 +285,14 @@ export function ApprovalsPage() {
     detail?.status === "pending" &&
     detail.evidence.required &&
     !detail.evidence.satisfied;
+
+  const actionErrorNotice = actionError ? (
+    <ErrorState
+      id="review-action-error"
+      message={actionError}
+      testId="review-action-error"
+    />
+  ) : null;
 
   return (
     <section
@@ -491,11 +504,11 @@ export function ApprovalsPage() {
                 label={t("review.detailLoading")}
                 testId="review-detail-loading"
               />
-            ) : actionError ? (
+            ) : detailError ? (
               <ErrorState
-                id="review-action-error"
-                message={actionError}
-                testId="review-action-error"
+                id="review-detail-error"
+                message={detailError}
+                testId="review-detail-error"
               />
             ) : (
               <EmptyState
@@ -840,13 +853,7 @@ export function ApprovalsPage() {
                       {t("review.approveBlocked")}
                     </Notice>
                   ) : null}
-                  {actionError ? (
-                    <ErrorState
-                      id="review-action-error"
-                      message={actionError}
-                      testId="review-action-error"
-                    />
-                  ) : null}
+                  {actionErrorNotice}
                   <div className="flex min-w-0 flex-wrap items-center gap-2">
                     <Button
                       type="button"
@@ -888,13 +895,9 @@ export function ApprovalsPage() {
                     </Button>
                   </div>
                 </div>
-              ) : actionError ? (
-                <ErrorState
-                  id="review-action-error"
-                  message={actionError}
-                  testId="review-action-error"
-                />
-              ) : null}
+              ) : (
+                actionErrorNotice
+              )}
             </>
           )}
         </Card>

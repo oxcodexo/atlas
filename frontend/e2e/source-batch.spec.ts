@@ -144,6 +144,17 @@ async function useEnglish(page: Page) {
   }
 }
 
+async function useFrench(page: Page) {
+  await page.goto("/settings");
+  const french = page.locator('input[name="language"][value="fr"]');
+  if (!(await french.isChecked())) {
+    await french.click();
+    await expect(
+      page.getByRole("heading", { name: "Paramètres" }),
+    ).toBeVisible();
+  }
+}
+
 function errorBody(code: string) {
   return {
     error: { code, message: "Unexpected request in batch browser test." },
@@ -1053,4 +1064,217 @@ test("staged review renders stacked cards on mobile without horizontal overflow"
   await expect(remove).toHaveText("");
   await remove.click();
   await expect(page.getByTestId("batch-staged-row-1")).toHaveCount(0);
+});
+
+test("staged review renders fitted cards on tablet in French without horizontal overflow", async ({
+  page,
+}) => {
+  const longName =
+    "introduction_aux_algorithmes_et_structures_de_donnees_notes_de_cours_semaine_12_revision_finale.pdf";
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await signIn(page);
+  await useFrench(page);
+  await mockEmptyLibrary(page);
+
+  await page.goto("/sources");
+  await page.getByTestId("add-sources-button").click();
+  const dialog = page.getByTestId("add-sources-dialog");
+  await expect(dialog).toBeVisible();
+
+  await page.getByTestId("batch-files-input").setInputFiles([
+    {
+      name: longName,
+      mimeType: "application/pdf",
+      buffer: Buffer.from("%PDF-1.4 long name"),
+    },
+    {
+      name: "ada_td.docx",
+      mimeType:
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      buffer: Buffer.from("docx bytes"),
+    },
+  ]);
+
+  await expect(page.getByTestId("batch-staged-table")).toHaveCount(0);
+  const cards = page.getByTestId("batch-staged-cards");
+  await expect(cards).toBeVisible();
+
+  const dialogBox = await dialog.boundingBox();
+  expect(dialogBox).not.toBeNull();
+  expect(dialogBox!.x).toBeGreaterThanOrEqual(0);
+  expect(dialogBox!.x + dialogBox!.width).toBeLessThanOrEqual(1024);
+
+  const first = page.getByTestId("batch-staged-row-0");
+  const second = page.getByTestId("batch-staged-row-1");
+  await expect(first).toBeVisible();
+  await expect(second).toBeVisible();
+  await expect(first).toContainText("Titre");
+  await expect(first).toContainText("Type de document");
+  await expect(first).toContainText("Cours");
+  await expect(first).toContainText("Sensibilité");
+
+  const firstBox = await first.boundingBox();
+  const secondBox = await second.boundingBox();
+  expect(firstBox).not.toBeNull();
+  expect(secondBox).not.toBeNull();
+  expect(secondBox!.y).toBeGreaterThanOrEqual(firstBox!.y + firstBox!.height - 1);
+  expect(Math.abs(firstBox!.width - secondBox!.width)).toBeLessThanOrEqual(1);
+
+  await assertNoHorizontalOverflow(page, [
+    "add-sources-dialog",
+    "batch-staged",
+    "batch-staged-cards",
+    "batch-staged-row-0",
+    "batch-staged-row-1",
+  ]);
+
+  for (const index of [0, 1]) {
+    const row = page.getByTestId(`batch-staged-row-${index}`);
+    const rowBox = await row.boundingBox();
+    expect(rowBox).not.toBeNull();
+    for (const [locator, label] of [
+      [row.locator("code"), "filename"],
+      [page.getByTestId(`batch-title-${index}`), "title input"],
+      [page.getByTestId(`batch-kind-${index}`), "document type select"],
+      [page.getByTestId(`batch-course-${index}`), "course select"],
+      [page.getByTestId(`batch-sensitivity-${index}`), "sensitivity select"],
+      [page.getByTestId(`batch-remove-${index}`), "remove button"],
+    ] as Array<[Locator, string]>) {
+      await assertWithinBox(locator, rowBox!, `tablet row ${index} ${label}`);
+    }
+  }
+
+  const filename = first.locator("code");
+  await expect(filename).toHaveAttribute("title", longName);
+  const remove = page.getByTestId("batch-remove-0");
+  await expect(remove).toHaveAttribute(
+    "aria-label",
+    `Retirer ${longName} du lot`,
+  );
+  await expect(remove).toHaveText("");
+
+  await page.getByTestId("batch-title-0").fill("Titre tablette");
+  await page.getByTestId("batch-kind-0").selectOption("exam");
+  await page.getByTestId("batch-course-0").selectOption("euler");
+  await page.getByTestId("batch-sensitivity-0").selectOption("personal");
+  await expect(page.getByTestId("batch-title-0")).toHaveValue(
+    "Titre tablette",
+  );
+  await expect(page.getByTestId("batch-kind-0")).toHaveValue("exam");
+  await expect(page.getByTestId("batch-course-0")).toHaveValue("euler");
+  await expect(page.getByTestId("batch-sensitivity-0")).toHaveValue("personal");
+  await expect(page.getByTestId("batch-sensitivity-warning")).toBeVisible();
+
+  await page.getByTestId("batch-remove-1").click();
+  await expect(page.getByTestId("batch-staged-row-1")).toHaveCount(0);
+});
+
+test("staged review keeps all French table columns contained on desktop without clipping", async ({
+  page,
+}) => {
+  const longName =
+    "introduction_aux_algorithmes_et_structures_de_donnees_notes_de_cours_semaine_12_revision_finale.pdf";
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await signIn(page);
+  await useFrench(page);
+  await mockEmptyLibrary(page);
+
+  await page.goto("/sources");
+  await page.getByTestId("add-sources-button").click();
+  const dialog = page.getByTestId("add-sources-dialog");
+  await expect(dialog).toBeVisible();
+
+  await page.getByTestId("batch-files-input").setInputFiles([
+    {
+      name: longName,
+      mimeType: "application/pdf",
+      buffer: Buffer.from("%PDF-1.4 long name"),
+    },
+    {
+      name: "ada_td.docx",
+      mimeType:
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      buffer: Buffer.from("docx bytes"),
+    },
+  ]);
+
+  const table = page.getByTestId("batch-staged-table");
+  await expect(table).toBeVisible();
+  await expect(page.getByTestId("batch-staged-cards")).toHaveCount(0);
+  const row = page.getByTestId("batch-staged-row-0");
+  await expect(row).toContainText(longName);
+
+  const dialogBox = await dialog.boundingBox();
+  const tableBox = await table.boundingBox();
+  expect(dialogBox).not.toBeNull();
+  expect(tableBox).not.toBeNull();
+  expect(dialogBox!.x).toBeGreaterThanOrEqual(0);
+  expect(dialogBox!.x + dialogBox!.width).toBeLessThanOrEqual(1280);
+
+  await assertNoHorizontalOverflow(page, [
+    "add-sources-dialog",
+    "batch-staged",
+    "batch-staged-table",
+  ]);
+
+  const headers = table.locator("thead th");
+  await expect(headers).toHaveCount(6);
+  await expect(table.locator("thead")).toContainText("Type de document");
+  await expect(table.locator("thead")).toContainText("Sensibilité");
+  for (let index = 0; index < 6; index += 1) {
+    await assertWithinBox(
+      headers.nth(index),
+      tableBox!,
+      `French table header ${index}`,
+    );
+  }
+
+  const clippedCells = await table.evaluate((element) =>
+    Array.from(element.querySelectorAll("th, td"))
+      .filter((cell) => cell.scrollWidth > cell.clientWidth + 1)
+      .map((cell) => cell.textContent?.trim() ?? ""),
+  );
+  expect(clippedCells).toEqual([]);
+
+  const filename = row.locator("code");
+  await expect(filename).toHaveAttribute("title", longName);
+  const controls: Array<[Locator, string]> = [
+    [filename, "filename"],
+    [page.getByTestId("batch-title-0"), "title input"],
+    [page.getByTestId("batch-kind-0"), "document type select"],
+    [page.getByTestId("batch-course-0"), "course select"],
+    [page.getByTestId("batch-sensitivity-0"), "sensitivity select"],
+    [page.getByTestId("batch-remove-0"), "remove button"],
+  ];
+  for (const [locator, label] of controls) {
+    await assertWithinBox(locator, tableBox!, `French ${label}`);
+  }
+
+  const titleBox = await page.getByTestId("batch-title-0").boundingBox();
+  const kindBox = await page.getByTestId("batch-kind-0").boundingBox();
+  const courseBox = await page.getByTestId("batch-course-0").boundingBox();
+  const sensitivityBox = await page
+    .getByTestId("batch-sensitivity-0")
+    .boundingBox();
+  expect(titleBox).not.toBeNull();
+  expect(kindBox).not.toBeNull();
+  expect(courseBox).not.toBeNull();
+  expect(sensitivityBox).not.toBeNull();
+  expect(titleBox!.width).toBeGreaterThan(kindBox!.width);
+  expect(titleBox!.width).toBeGreaterThan(courseBox!.width);
+  expect(titleBox!.width).toBeGreaterThan(sensitivityBox!.width);
+
+  const remove = page.getByTestId("batch-remove-0");
+  await expect(remove).toHaveAttribute(
+    "aria-label",
+    `Retirer ${longName} du lot`,
+  );
+  await expect(remove).toHaveText("");
+
+  await page.getByTestId("batch-title-0").fill("Titre bureau");
+  await page.getByTestId("batch-kind-0").selectOption("exam");
+  await page.getByTestId("batch-course-0").selectOption("euler");
+  await expect(page.getByTestId("batch-title-0")).toHaveValue("Titre bureau");
+  await expect(page.getByTestId("batch-kind-0")).toHaveValue("exam");
+  await expect(page.getByTestId("batch-course-0")).toHaveValue("euler");
 });
