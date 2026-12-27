@@ -835,6 +835,15 @@ export interface FriendApiKeyUpdateInput {
   note?: string | null;
 }
 
+export interface ConnectInfo {
+  mcp_url: string;
+  prompt: string;
+}
+
+export async function getConnectInfo(): Promise<ConnectInfo> {
+  return request<ConnectInfo>("/api/connect");
+}
+
 export async function getFriendKeys(): Promise<FriendApiKey[]> {
   const body = await request<{ items: FriendApiKey[] }>("/api/friend-keys");
   return body.items;
