@@ -66,9 +66,11 @@ services:
       <<: *database-env
       ATLAS_ENVIRONMENT: local
       # Blank values keep the loopback defaults unless ATLAS_DUCKDNS_BASE is
-      # set; the Study app then derives https://study|ctrl|sandbox.<base>.
+      # set; the Study app then derives https://study|mcp|auth|ctrl|sandbox.<base>.
       ATLAS_DUCKDNS_BASE: ${ATLAS_DUCKDNS_BASE:-}
       ATLAS_PUBLIC_BASE_URL: ${ATLAS_PUBLIC_BASE_URL:-}
+      ATLAS_MCP_ORIGIN: ${ATLAS_MCP_ORIGIN:-}
+      ATLAS_AUTH_ORIGIN: ${ATLAS_AUTH_ORIGIN:-}
       ATLAS_CONTROL_UI_ORIGIN: ${ATLAS_CONTROL_UI_ORIGIN:-}
       ATLAS_SANDBOX_ORIGIN: ${ATLAS_SANDBOX_ORIGIN:-}
       ATLAS_EXTRA_ALLOWED_ORIGINS: ${ATLAS_EXTRA_ALLOWED_ORIGINS:-}

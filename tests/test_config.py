@@ -77,6 +77,8 @@ def test_public_origin_defaults_are_loopback() -> None:
     assert settings.public_base_url == "http://127.0.0.1:8000"
     assert settings.control_ui_origin == "http://127.0.0.1:18789"
     assert settings.sandbox_origin == "http://127.0.0.1:18790"
+    assert settings.mcp_origin == "http://127.0.0.1:8000"
+    assert settings.auth_origin == "http://127.0.0.1:8000"
     assert settings.allowed_origins == [
         "http://127.0.0.1:8000",
         "http://127.0.0.1:18789",
@@ -111,12 +113,16 @@ def test_origin_settings_are_loaded_from_generic_environment_names(
 ) -> None:
     monkeypatch.setenv("ATLAS_CONTROL_UI_ORIGIN", "https://ctrl.example.test")
     monkeypatch.setenv("ATLAS_SANDBOX_ORIGIN", "https://sandbox.example.test")
+    monkeypatch.setenv("ATLAS_MCP_ORIGIN", "https://mcp.example.test")
+    monkeypatch.setenv("ATLAS_AUTH_ORIGIN", "https://auth.example.test")
     monkeypatch.setenv("ATLAS_EXTRA_ALLOWED_ORIGINS", "https://preview.example.test")
 
     settings = _settings()
 
     assert settings.control_ui_origin == "https://ctrl.example.test"
     assert settings.sandbox_origin == "https://sandbox.example.test"
+    assert settings.mcp_origin == "https://mcp.example.test"
+    assert settings.auth_origin == "https://auth.example.test"
     assert settings.allowed_origins == [
         "http://127.0.0.1:8000",
         "https://ctrl.example.test",
@@ -130,6 +136,8 @@ def test_origin_settings_are_loaded_from_generic_environment_names(
         ("public_base_url", "ATLAS_PUBLIC_BASE_URL"),
         ("control_ui_origin", "ATLAS_CONTROL_UI_ORIGIN"),
         ("sandbox_origin", "ATLAS_SANDBOX_ORIGIN"),
+        ("mcp_origin", "ATLAS_MCP_ORIGIN"),
+        ("auth_origin", "ATLAS_AUTH_ORIGIN"),
     ],
 )
 @pytest.mark.parametrize(
@@ -175,7 +183,9 @@ def test_duckdns_base_derives_public_origins() -> None:
     assert settings.public_base_url == "https://study.atlas-demo.duckdns.org"
     assert settings.control_ui_origin == "https://ctrl.atlas-demo.duckdns.org"
     assert settings.sandbox_origin == "https://sandbox.atlas-demo.duckdns.org"
-    # The sandbox origin is for OpenClaw widgets, not a Study API origin.
+    assert settings.mcp_origin == "https://mcp.atlas-demo.duckdns.org"
+    assert settings.auth_origin == "https://auth.atlas-demo.duckdns.org"
+    # The sandbox, MCP, and auth origins are not Study browser API origins.
     assert settings.allowed_origins == [
         "https://study.atlas-demo.duckdns.org",
         "https://ctrl.atlas-demo.duckdns.org",
@@ -188,11 +198,15 @@ def test_duckdns_base_localhost_keeps_loopback_origins() -> None:
         public_base_url="",
         control_ui_origin="",
         sandbox_origin="",
+        mcp_origin="",
+        auth_origin="",
     )
 
     assert settings.public_base_url == "http://127.0.0.1:8000"
     assert settings.control_ui_origin == "http://127.0.0.1:18789"
     assert settings.sandbox_origin == "http://127.0.0.1:18790"
+    assert settings.mcp_origin == "http://127.0.0.1:8000"
+    assert settings.auth_origin == "http://127.0.0.1:8000"
 
 
 def test_explicit_origins_override_derived_duckdns_origins() -> None:
@@ -201,11 +215,15 @@ def test_explicit_origins_override_derived_duckdns_origins() -> None:
         public_base_url="https://study.custom.example/",
         control_ui_origin="https://ctrl.custom.example",
         sandbox_origin="https://sandbox.custom.example",
+        mcp_origin="https://mcp.custom.example/",
+        auth_origin="https://auth.custom.example",
     )
 
     assert settings.public_base_url == "https://study.custom.example"
     assert settings.control_ui_origin == "https://ctrl.custom.example"
     assert settings.sandbox_origin == "https://sandbox.custom.example"
+    assert settings.mcp_origin == "https://mcp.custom.example"
+    assert settings.auth_origin == "https://auth.custom.example"
 
 
 def test_blank_origin_environment_derives_from_duckdns_base(
@@ -215,12 +233,16 @@ def test_blank_origin_environment_derives_from_duckdns_base(
     monkeypatch.setenv("ATLAS_PUBLIC_BASE_URL", "")
     monkeypatch.setenv("ATLAS_CONTROL_UI_ORIGIN", "")
     monkeypatch.setenv("ATLAS_SANDBOX_ORIGIN", "")
+    monkeypatch.setenv("ATLAS_MCP_ORIGIN", "")
+    monkeypatch.setenv("ATLAS_AUTH_ORIGIN", "")
 
     settings = _settings()
 
     assert settings.public_base_url == "https://study.atlas-demo.duckdns.org"
     assert settings.control_ui_origin == "https://ctrl.atlas-demo.duckdns.org"
     assert settings.sandbox_origin == "https://sandbox.atlas-demo.duckdns.org"
+    assert settings.mcp_origin == "https://mcp.atlas-demo.duckdns.org"
+    assert settings.auth_origin == "https://auth.atlas-demo.duckdns.org"
 
 
 @pytest.mark.parametrize(

@@ -39,6 +39,8 @@ class Settings(BaseSettings):
     public_base_url: str = "http://127.0.0.1:8000"
     control_ui_origin: str = "http://127.0.0.1:18789"
     sandbox_origin: str = "http://127.0.0.1:18790"
+    mcp_origin: str = "http://127.0.0.1:8000"
+    auth_origin: str = "http://127.0.0.1:8000"
     extra_allowed_origins: str = ""
     # Interactive API docs and the OpenAPI schema are disabled by default so a
     # public deployment never exposes them; the Caddy edge blocks them too.
@@ -245,6 +247,8 @@ class Settings(BaseSettings):
             ("public_base_url", "http://127.0.0.1:8000", "study"),
             ("control_ui_origin", "http://127.0.0.1:18789", "ctrl"),
             ("sandbox_origin", "http://127.0.0.1:18790", "sandbox"),
+            ("mcp_origin", "http://127.0.0.1:8000", "mcp"),
+            ("auth_origin", "http://127.0.0.1:8000", "auth"),
         )
         public_hosts = bool(self.duckdns_base) and self.duckdns_base != "localhost"
         for field, loopback_default, subdomain in origin_specs:
@@ -263,6 +267,8 @@ class Settings(BaseSettings):
         self.public_base_url = _validate_origin(self.public_base_url, "ATLAS_PUBLIC_BASE_URL")
         self.control_ui_origin = _validate_origin(self.control_ui_origin, "ATLAS_CONTROL_UI_ORIGIN")
         self.sandbox_origin = _validate_origin(self.sandbox_origin, "ATLAS_SANDBOX_ORIGIN")
+        self.mcp_origin = _validate_origin(self.mcp_origin, "ATLAS_MCP_ORIGIN")
+        self.auth_origin = _validate_origin(self.auth_origin, "ATLAS_AUTH_ORIGIN")
         extra_origins = [
             _validate_origin(origin, "ATLAS_EXTRA_ALLOWED_ORIGINS")
             for origin in self.extra_allowed_origins.split(",")
