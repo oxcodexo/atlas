@@ -240,12 +240,14 @@ addresses or key-based login as usual.
 
 ### Configure public origins
 
-Set the DuckDNS base in `.env` and leave the three origin variables blank so
-Study, worker, and gateway derive the exact public origins:
+Set the DuckDNS base in `.env` and leave the origin variables blank so Study,
+worker, and gateway derive the exact public origins:
 
 ```text
 ATLAS_DUCKDNS_BASE=atlas-demo.duckdns.org
 ATLAS_PUBLIC_BASE_URL=
+ATLAS_MCP_ORIGIN=
+ATLAS_AUTH_ORIGIN=
 ATLAS_CONTROL_UI_ORIGIN=
 ATLAS_SANDBOX_ORIGIN=
 ATLAS_API_DOCS_ENABLED=false
@@ -258,18 +260,23 @@ With `ATLAS_DUCKDNS_BASE` set, blank values resolve as follows:
 | Variable | Derived value |
 |---|---|
 | `ATLAS_PUBLIC_BASE_URL` | `https://study.atlas-demo.duckdns.org` |
+| `ATLAS_MCP_ORIGIN` | `https://mcp.atlas-demo.duckdns.org` |
+| `ATLAS_AUTH_ORIGIN` | `https://auth.atlas-demo.duckdns.org` |
 | `ATLAS_CONTROL_UI_ORIGIN` | `https://ctrl.atlas-demo.duckdns.org` |
 | `ATLAS_SANDBOX_ORIGIN` | `https://sandbox.atlas-demo.duckdns.org` |
 
 `ATLAS_PUBLIC_BASE_URL` is used for citation and approval links and for CSRF
-and CORS origin checks; `ATLAS_CONTROL_UI_ORIGIN` is added to the gateway's
-Control UI allowed origins and is the target of the Study app's **Open ATLAS**
-link; `ATLAS_SANDBOX_ORIGIN` is written to `mcp.apps.sandboxOrigin` for pinned
-widget iframes. The loopback defaults remain in place when
-`ATLAS_DUCKDNS_BASE` is blank or `localhost`. Explicit non-empty origin values
-override the derivation after validation as exact `http(s)` origins with no
-path, query, or credentials; use `ATLAS_EXTRA_ALLOWED_ORIGINS` only for
-additional exact comma-separated origins. The values returned by
+and CORS origin checks; `ATLAS_MCP_ORIGIN` is the public MCP endpoint origin
+used in OAuth challenges and protected-resource metadata; `ATLAS_AUTH_ORIGIN`
+is the OAuth authorization-server origin; `ATLAS_CONTROL_UI_ORIGIN` is added to
+the gateway's Control UI allowed origins and is the target of the Study app's
+**Open ATLAS** link; `ATLAS_SANDBOX_ORIGIN` is written to
+`mcp.apps.sandboxOrigin` for pinned widget iframes. The loopback defaults
+remain in place when `ATLAS_DUCKDNS_BASE` is blank or `localhost`. Explicit
+non-empty origin values override the derivation after validation as exact
+`http(s)` origins with no path, query, or credentials; use
+`ATLAS_EXTRA_ALLOWED_ORIGINS` only for additional exact comma-separated
+origins. The values returned by
 `https://study.atlas-demo.duckdns.org/api/config` are the resolved origins.
 
 If you change the public origin variables, recreate Study, worker, gateway,
@@ -360,8 +367,9 @@ To move to a different DuckDNS base (or a different hostname arrangement):
    base and VPS IPv4 address; confirm the five names resolve with `getent hosts`.
 2. Set the new `ATLAS_DUCKDNS_BASE` in `.env`. Blank origin variables derive
    from the new base automatically; if you set explicit
-   `ATLAS_PUBLIC_BASE_URL`, `ATLAS_CONTROL_UI_ORIGIN`, or
-   `ATLAS_SANDBOX_ORIGIN` overrides, update them to the new exact origins.
+   `ATLAS_PUBLIC_BASE_URL`, `ATLAS_MCP_ORIGIN`, `ATLAS_AUTH_ORIGIN`,
+   `ATLAS_CONTROL_UI_ORIGIN`, or `ATLAS_SANDBOX_ORIGIN` overrides, update them
+   to the new exact origins.
 3. Recreate the affected services:
    `docker compose up -d --force-recreate study worker gateway caddy`.
 4. Watch `docker compose logs caddy` while Caddy obtains new Let's Encrypt

@@ -23,10 +23,11 @@ from atlas.config import Settings, get_settings
 from atlas.db import Database
 from atlas.embeddings import EmbeddingService
 from atlas.errors import ApiError, error_payload
+from atlas.friend_mcp import FriendMCPEndpoint
 from atlas.health import HealthChecker
 from atlas.logging import configure_logging
 from atlas.mcp import MCPEndpoint
-from atlas.middleware import CsrfMiddleware, SecurityHeadersMiddleware
+from atlas.middleware import CsrfMiddleware, McpCorsFilterMiddleware, SecurityHeadersMiddleware
 from atlas.review import ReviewError
 from atlas.security import Security
 from atlas.wiki import WikiError, WikiService
@@ -82,7 +83,7 @@ def create_app(
                 except Exception:
                     logger.exception("embedding index check failed")
             logger.info("study service started", extra={"service": "study"})
-            async with app.state.mcp.manager.run():
+            async with app.state.mcp.manager.run(), app.state.friend_mcp.manager.run():
                 yield
         finally:
             await db.dispose()
@@ -111,6 +112,9 @@ def create_app(
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=["Accept", "Authorization", "Content-Type", "X-CSRF-Token"],
     )
+    # The public MCP endpoint is not a browser surface; strip any CORS headers
+    # the global middleware would otherwise add for configured Study origins.
+    app.add_middleware(McpCorsFilterMiddleware)
 
     app.include_router(auth.router)
     app.include_router(settings_api.router)
@@ -125,6 +129,9 @@ def create_app(
 
     mcp = MCPEndpoint(app)
     app.state.mcp = mcp
+    friend_mcp = FriendMCPEndpoint(app)
+    app.state.friend_mcp = friend_mcp
+    app.add_route("/mcp", cast(Any, friend_mcp), include_in_schema=False)
     app.add_route("/mcp/{scope}", cast(Any, mcp), include_in_schema=False)
 
     @app.get("/health", tags=["system"])

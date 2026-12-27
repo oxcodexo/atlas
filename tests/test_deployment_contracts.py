@@ -330,6 +330,8 @@ def test_compose_wires_duckdns_base_and_derived_origins_to_services() -> None:
 
     assert study_env["ATLAS_DUCKDNS_BASE"] == "${ATLAS_DUCKDNS_BASE:-}"
     assert study_env["ATLAS_PUBLIC_BASE_URL"] == "${ATLAS_PUBLIC_BASE_URL:-}"
+    assert study_env["ATLAS_MCP_ORIGIN"] == "${ATLAS_MCP_ORIGIN:-}"
+    assert study_env["ATLAS_AUTH_ORIGIN"] == "${ATLAS_AUTH_ORIGIN:-}"
     assert study_env["ATLAS_CONTROL_UI_ORIGIN"] == "${ATLAS_CONTROL_UI_ORIGIN:-}"
     assert study_env["ATLAS_SANDBOX_ORIGIN"] == "${ATLAS_SANDBOX_ORIGIN:-}"
     assert study_env["ATLAS_API_DOCS_ENABLED"] == "${ATLAS_API_DOCS_ENABLED:-false}"
@@ -365,6 +367,8 @@ def test_env_example_documents_duckdns_and_derived_origins_without_secrets() -> 
 
     assert "ATLAS_DUCKDNS_BASE=\n" in env_example
     assert "ATLAS_PUBLIC_BASE_URL=\n" in env_example
+    assert "ATLAS_MCP_ORIGIN=\n" in env_example
+    assert "ATLAS_AUTH_ORIGIN=\n" in env_example
     assert "ATLAS_CONTROL_UI_ORIGIN=\n" in env_example
     assert "ATLAS_SANDBOX_ORIGIN=\n" in env_example
     assert "ATLAS_API_DOCS_ENABLED=false" in env_example
@@ -393,6 +397,8 @@ def test_operations_docs_cover_vps_duckdns_caddy_ssh_and_verification() -> None:
         "https://ctrl.atlas-demo.duckdns.org",
         "https://sandbox.atlas-demo.duckdns.org",
         "ATLAS_PUBLIC_BASE_URL",
+        "ATLAS_MCP_ORIGIN",
+        "ATLAS_AUTH_ORIGIN",
         "ATLAS_CONTROL_UI_ORIGIN",
         "ATLAS_SANDBOX_ORIGIN",
         "ssh -L 8000:127.0.0.1:8000",
