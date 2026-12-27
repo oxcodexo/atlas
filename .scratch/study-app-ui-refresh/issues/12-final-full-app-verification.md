@@ -74,3 +74,35 @@ amendment, and regression tests are complete and consistent.
   branch product changes are limited to frontend/e2e/docs/skills (plus ticket
   records under `.scratch/`); no backend, API, schema, migration, MCP, gateway,
   or Python files were changed.
+
+### Code-review follow-up
+
+- Commit `6910768` fixes the code-review findings on
+  `fix/study-app-ui-refresh-review`: select trigger/items use focus-visible
+  border and ring tokens; a shared `BrandMark` with semantic ring tokens
+  replaces the raw white palette rings (including the active sidebar ring);
+  Add Sources uses the 1280px desktop table breakpoint with wrapping headers
+  and an overflow guard; Settings uses ref-based field focus and drops the
+  `beforeunload` guard; Approvals separates detail-load errors from action
+  errors and shares one `review-action-error` notice; the Wiki revert flow is
+  unchanged.
+- `npm --prefix frontend run build` passed (locale parity 861 keys,
+  `tsc --noEmit`, Vite production build).
+- Full serialized Playwright e2e suite passed: 70/70 tests
+  (`flock /tmp/opencode/playwright-8010.lock ... npx playwright test`). One
+  earlier run hit a timing-sensitive dark-theme focus test; the spec passed on
+  isolated rerun and a clean full rerun passed 70/70.
+- Playwright CLI browser checks (Chromium, Vite dev server, real local
+  backend) confirmed: French staged Add Sources at 1024x768 renders cards with
+  no overflow and all controls inside their row/dialog bounds; French
+  1280x900 table keeps all 6 columns and controls contained with no clipped
+  cells; Settings validation focuses the threshold input, wires
+  `aria-describedby`, and shows/clears the `ingestion-dirty` status; Approvals
+  empty-reason actions show `review-action-error` and focus/link the reason
+  textarea, while detail-load failures show `review-detail-error`; keyboard
+  focus shows the semantic border/ring on the native select; `BrandMark`
+  renders at the expected desktop/sidebar, tablet top-bar, and mobile drawer
+  sizes with `ring-primary-foreground/15` and no `ring-white` classes.
+- Restored the user language to English, signed out, stopped the Vite server,
+  and removed temporary verification files. No backend/API/schema files were
+  touched.
