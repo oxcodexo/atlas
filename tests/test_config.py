@@ -69,3 +69,100 @@ def test_cookie_secure_boolean_forces_the_class_of_service() -> None:
 def test_cookie_secure_rejects_unknown_modes() -> None:
     with pytest.raises(ValidationError):
         _settings(cookie_secure="sometimes")
+
+
+def test_public_origin_defaults_are_loopback() -> None:
+    settings = _settings()
+
+    assert settings.public_base_url == "http://127.0.0.1:8000"
+    assert settings.control_ui_origin == "http://127.0.0.1:18789"
+    assert settings.sandbox_origin == "http://127.0.0.1:18790"
+    assert settings.allowed_origins == [
+        "http://127.0.0.1:8000",
+        "http://127.0.0.1:18789",
+    ]
+
+
+def test_allowed_origins_include_configured_public_origins_and_extras() -> None:
+    settings = _settings(
+        public_base_url="https://study.example.test/",
+        control_ui_origin="https://ctrl.example.test/",
+        sandbox_origin="https://sandbox.example.test/",
+        extra_allowed_origins=(
+            "https://preview.example.test/, https://study.example.test, https://other.example.test "
+        ),
+    )
+
+    assert settings.public_base_url == "https://study.example.test"
+    assert settings.control_ui_origin == "https://ctrl.example.test"
+    assert settings.sandbox_origin == "https://sandbox.example.test"
+    assert settings.allowed_origins == [
+        "https://study.example.test",
+        "https://ctrl.example.test",
+        "https://preview.example.test",
+        "https://other.example.test",
+    ]
+    # The widget sandbox origin is for OpenClaw widgets, not a Study API origin.
+    assert "https://sandbox.example.test" not in settings.allowed_origins
+
+
+def test_origin_settings_are_loaded_from_generic_environment_names(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ATLAS_CONTROL_UI_ORIGIN", "https://ctrl.example.test")
+    monkeypatch.setenv("ATLAS_SANDBOX_ORIGIN", "https://sandbox.example.test")
+    monkeypatch.setenv("ATLAS_EXTRA_ALLOWED_ORIGINS", "https://preview.example.test")
+
+    settings = _settings()
+
+    assert settings.control_ui_origin == "https://ctrl.example.test"
+    assert settings.sandbox_origin == "https://sandbox.example.test"
+    assert settings.allowed_origins == [
+        "http://127.0.0.1:8000",
+        "https://ctrl.example.test",
+        "https://preview.example.test",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("field", "env_name"),
+    [
+        ("public_base_url", "ATLAS_PUBLIC_BASE_URL"),
+        ("control_ui_origin", "ATLAS_CONTROL_UI_ORIGIN"),
+        ("sandbox_origin", "ATLAS_SANDBOX_ORIGIN"),
+    ],
+)
+@pytest.mark.parametrize(
+    "value",
+    [
+        "study.example.test",
+        "https://",
+        "//study.example.test",
+        "ftp://study.example.test",
+        "https://study.example.test/path",
+        "https://study.example.test/?query=1",
+        "https://study.example.test/#fragment",
+        "https://exa mple.test",
+        "https://study.example.test:notaport",
+    ],
+)
+def test_malformed_origin_settings_are_rejected(
+    field: str,
+    env_name: str,
+    value: str,
+) -> None:
+    with pytest.raises(ValidationError) as exc_info:
+        _settings(**{field: value})
+
+    message = str(exc_info.value)
+    assert env_name in message
+    assert "origin" in message.lower()
+
+
+def test_malformed_extra_allowed_origins_are_rejected() -> None:
+    with pytest.raises(ValidationError) as exc_info:
+        _settings(extra_allowed_origins="https://ok.example.test,not-an-origin")
+
+    message = str(exc_info.value)
+    assert "ATLAS_EXTRA_ALLOWED_ORIGINS" in message
+    assert "not-an-origin" in message

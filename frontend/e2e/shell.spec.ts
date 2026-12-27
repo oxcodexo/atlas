@@ -187,7 +187,7 @@ test("the compact top bar fits narrow viewports without overflow", async ({
   expect(fits).toBe(true);
 });
 
-test("the top bar Open ATLAS link follows the browser origin without a gateway token", async ({
+test("the top bar Open ATLAS link opens the configured Control UI without a gateway token", async ({
   page,
 }) => {
   await signIn(page);
