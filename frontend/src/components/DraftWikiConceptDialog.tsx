@@ -21,6 +21,7 @@ import {
 import { Input } from "./ui/input";
 import { Label } from "./ui/label";
 import { NativeSelect } from "./ui/native-select";
+import { Notice } from "./ui/notice";
 import { ErrorState } from "./ui/state";
 
 export function DraftWikiConceptDialog({
@@ -38,8 +39,10 @@ export function DraftWikiConceptDialog({
   const [examCritical, setExamCritical] = useState(false);
   const [drafting, setDrafting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [missingTopic, setMissingTopic] = useState(false);
   const [savedDraftId, setSavedDraftId] = useState<string | null>(null);
   const pendingRef = useRef(false);
+  const topicRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!open) {
@@ -50,8 +53,14 @@ export function DraftWikiConceptDialog({
     setLanguage("auto");
     setExamCritical(false);
     setError(null);
+    setMissingTopic(false);
     setSavedDraftId(null);
   }, [open]);
+
+  function clearError() {
+    setError(null);
+    setMissingTopic(false);
+  }
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -60,11 +69,14 @@ export function DraftWikiConceptDialog({
     }
     const cleanedTopic = topic.trim();
     if (!cleanedTopic) {
+      setMissingTopic(true);
       setError(t("wiki.draft.topicRequired"));
+      topicRef.current?.focus();
       return;
     }
     pendingRef.current = true;
     setDrafting(true);
+    setMissingTopic(false);
     setError(null);
     setSavedDraftId(null);
     try {
@@ -99,96 +111,125 @@ export function DraftWikiConceptDialog({
       <DialogContent
         closeLabel={t("common.close")}
         data-testid="wiki-ai-draft"
-        className="max-h-[calc(100vh-2rem)] max-w-xl overflow-y-auto"
+        className="max-h-[calc(100dvh-2rem)] max-w-xl grid-cols-1 overflow-y-auto"
       >
         <DialogHeader className="pr-8">
           <DialogTitle>{t("wiki.draft.title")}</DialogTitle>
           <DialogDescription>{t("wiki.draft.lead")}</DialogDescription>
         </DialogHeader>
 
-        <form className="grid gap-4" onSubmit={(event) => void handleSubmit(event)}>
-          <div className="grid gap-1.5">
-            <Label htmlFor="wiki-draft-course">{t("wiki.draft.course")}</Label>
-            <NativeSelect
-              id="wiki-draft-course"
-              data-testid="wiki-draft-course"
-              value={course}
-              onChange={(event) => {
-                setCourse(event.target.value as SourceCourse);
-                setError(null);
-              }}
-            >
-              {COURSE_CODES.map((item) => (
-                <option key={item} value={item}>
-                  {courseDescription(t, item)}
-                </option>
-              ))}
-            </NativeSelect>
+        <form
+          className="grid min-w-0 gap-4"
+          noValidate
+          onSubmit={(event) => void handleSubmit(event)}
+        >
+          <div className="grid min-w-0 gap-4 sm:grid-cols-2">
+            <div className="grid min-w-0 gap-1.5">
+              <Label htmlFor="wiki-draft-course">{t("wiki.draft.course")}</Label>
+              <NativeSelect
+                id="wiki-draft-course"
+                name="course"
+                data-testid="wiki-draft-course"
+                className="min-w-0"
+                value={course}
+                onChange={(event) => {
+                  setCourse(event.target.value as SourceCourse);
+                  clearError();
+                }}
+              >
+                {COURSE_CODES.map((item) => (
+                  <option key={item} value={item}>
+                    {courseDescription(t, item)}
+                  </option>
+                ))}
+              </NativeSelect>
+            </div>
+
+            <div className="grid min-w-0 gap-1.5">
+              <Label htmlFor="wiki-draft-language">
+                {t("wiki.draft.language")}
+              </Label>
+              <NativeSelect
+                id="wiki-draft-language"
+                name="language"
+                data-testid="wiki-draft-language"
+                className="min-w-0"
+                value={language}
+                onChange={(event) => {
+                  setLanguage(event.target.value as "auto" | "en" | "fr");
+                  clearError();
+                }}
+              >
+                <option value="auto">{t("wiki.draft.languageAuto")}</option>
+                <option value="en">{t("wiki.draft.languageEn")}</option>
+                <option value="fr">{t("wiki.draft.languageFr")}</option>
+              </NativeSelect>
+            </div>
           </div>
 
-          <div className="grid gap-1.5">
+          <div className="grid min-w-0 gap-1.5">
             <Label htmlFor="wiki-draft-topic">{t("wiki.draft.topic")}</Label>
             <Input
+              ref={topicRef}
               id="wiki-draft-topic"
+              name="topic"
               data-testid="wiki-draft-topic"
               type="text"
               maxLength={300}
               value={topic}
               placeholder={t("wiki.draft.topicPlaceholder")}
+              required
+              autoComplete="off"
               autoFocus
+              aria-invalid={missingTopic || undefined}
+              aria-describedby={error ? "wiki-draft-error" : undefined}
               onChange={(event) => {
                 setTopic(event.target.value);
-                setError(null);
+                clearError();
               }}
             />
           </div>
 
-          <div className="grid gap-1.5">
-            <Label htmlFor="wiki-draft-language">
-              {t("wiki.draft.language")}
-            </Label>
-            <NativeSelect
-              id="wiki-draft-language"
-              data-testid="wiki-draft-language"
-              value={language}
-              onChange={(event) => {
-                setLanguage(event.target.value as "auto" | "en" | "fr");
-                setError(null);
-              }}
-            >
-              <option value="auto">{t("wiki.draft.languageAuto")}</option>
-              <option value="en">{t("wiki.draft.languageEn")}</option>
-              <option value="fr">{t("wiki.draft.languageFr")}</option>
-            </NativeSelect>
-          </div>
-
-          <label className="flex items-start gap-2 text-sm font-medium text-foreground">
+          <label
+            htmlFor="wiki-draft-exam-critical"
+            className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-border bg-muted/30 px-3 py-2.5 text-sm font-medium text-foreground transition-colors hover:border-primary/40 has-[:focus-visible]:border-primary"
+          >
             <input
               id="wiki-draft-exam-critical"
+              name="exam_critical"
               type="checkbox"
-              className="mt-0.5 size-4 shrink-0 accent-primary"
+              className="mt-0.5 size-4 shrink-0 cursor-pointer accent-primary"
               data-testid="wiki-draft-exam-critical"
               checked={examCritical}
               onChange={(event) => setExamCritical(event.target.checked)}
             />
-            <span>{t("wiki.draft.examCritical")}</span>
+            <span className="min-w-0 break-words">
+              {t("wiki.draft.examCritical")}
+            </span>
           </label>
 
-          {error ? <ErrorState message={error} testId="wiki-draft-error" /> : null}
+          {error ? (
+            <ErrorState
+              id="wiki-draft-error"
+              message={error}
+              testId="wiki-draft-error"
+            />
+          ) : null}
           {savedDraftId ? (
-            <p
-              className="m-0 rounded-md border border-warning/40 bg-warning-soft/60 px-3 py-2 text-sm text-foreground"
-              data-testid="wiki-draft-saved"
+            <Notice
+              variant="warning"
+              role="status"
+              testId="wiki-draft-saved"
             >
               {t("wiki.draft.savedDraft")}{" "}
               <Link
                 to={`/wiki/${encodeURIComponent(savedDraftId)}`}
-                className="font-semibold underline-offset-4 hover:underline"
+                className="rounded-sm font-bold text-foreground underline underline-offset-4 hover:no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
                 onClick={() => onOpenChange(false)}
               >
                 {t("wiki.draft.openSavedDraft")}
               </Link>
-            </p>
+            </Notice>
           ) : null}
 
           <DialogFooter>

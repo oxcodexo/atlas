@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
@@ -49,6 +49,7 @@ import { EmptyState, ErrorState, LoadingState } from "../components/ui/state";
 import { Textarea } from "../components/ui/input";
 import {
   eyebrowClass,
+  hintClass,
   metaLabelClass,
   metaValueClass,
   mutedClass,
@@ -109,7 +110,7 @@ const DECISION_FAILED: Record<ReviewDecision, string> = {
 };
 
 const filterLabelClass =
-  "grid gap-1.5 text-xs font-semibold text-muted-foreground";
+  "grid min-w-0 gap-1.5 text-xs font-semibold text-muted-foreground";
 
 function tierLabel(t: TFunction, tier: ReviewTier): string {
   return t(`review.tier.${tier}`);
@@ -156,8 +157,10 @@ export function ApprovalsPage() {
   const [reason, setReason] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [reasonInvalid, setReasonInvalid] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
+  const reasonRef = useRef<HTMLTextAreaElement>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -185,16 +188,19 @@ export function ApprovalsPage() {
   useEffect(() => {
     if (!selectedId) {
       setDetail(null);
+      setDetailLoading(false);
       return;
     }
     let active = true;
     setDetailLoading(true);
+    setReasonInvalid(false);
     getReviewItem(selectedId)
       .then((body) => {
         if (active) {
           setDetail(body.item);
           setReason("");
           setActionError(null);
+          setReasonInvalid(false);
         }
       })
       .catch((caught) => {
@@ -218,10 +224,13 @@ export function ApprovalsPage() {
     }
     if (decision !== "approved" && !reason.trim()) {
       setActionError(t("review.reasonRequired"));
+      setReasonInvalid(true);
+      reasonRef.current?.focus();
       return;
     }
     setBusy(decision);
     setActionError(null);
+    setReasonInvalid(false);
     setNotice(null);
     try {
       const body = await decideReviewItem(
@@ -232,6 +241,7 @@ export function ApprovalsPage() {
       setDetail(body.item);
       setNotice(t(DECISION_NOTICE[decision]));
       setReason("");
+      setReasonInvalid(false);
       setReloadKey((value) => value + 1);
     } catch (caught) {
       setActionError(
@@ -245,6 +255,7 @@ export function ApprovalsPage() {
   async function handleSeed() {
     setBusy("seed");
     setActionError(null);
+    setReasonInvalid(false);
     setNotice(null);
     try {
       const body = await seedReviewItem();
@@ -255,6 +266,7 @@ export function ApprovalsPage() {
       setSelectedId(body.item.id);
       setDetail(body.item);
       setReason("");
+      setReasonInvalid(false);
       setNotice(t("review.seededNotice"));
       setReloadKey((value) => value + 1);
     } catch (caught) {
@@ -270,16 +282,19 @@ export function ApprovalsPage() {
     !detail.evidence.satisfied;
 
   return (
-    <section className="grid gap-6" data-testid="review-page">
-      <header className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+    <section
+      className="grid min-w-0 grid-cols-1 gap-6"
+      data-testid="review-page"
+    >
+      <header className="grid min-w-0 gap-4">
         <div className="min-w-0 max-w-3xl space-y-2">
           <p className={eyebrowClass}>{t("review.eyebrow")}</p>
-          <h1 className="m-0 text-3xl font-bold tracking-tight text-foreground sm:text-4xl">
+          <h1 className="m-0 break-words text-3xl font-extrabold tracking-[-0.03em] text-foreground sm:text-4xl">
             {t("review.title")}
           </h1>
           <p className={mutedClass}>{t("review.lead")}</p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
           <Button asChild variant="outline" size="sm">
             <Link to="/system">
               <ArrowLeft aria-hidden="true" />
@@ -290,6 +305,7 @@ export function ApprovalsPage() {
             type="button"
             variant="outline"
             size="sm"
+            className="h-auto min-h-9 max-w-full whitespace-normal py-2 text-left"
             data-testid="review-seed"
             disabled={busy !== null}
             onClick={() => void handleSeed()}
@@ -309,11 +325,12 @@ export function ApprovalsPage() {
         </div>
       </header>
 
-      <Card className="grid gap-3 p-4">
-        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <Card className="grid min-w-0 grid-cols-1 gap-3 p-4 sm:p-5">
+        <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
           <label className={filterLabelClass}>
             <span>{t("review.filters.kind")}</span>
             <NativeSelect
+              className="min-w-0"
               data-testid="review-filter-kind"
               value={kind}
               onChange={(event) =>
@@ -331,6 +348,7 @@ export function ApprovalsPage() {
           <label className={filterLabelClass}>
             <span>{t("review.filters.tier")}</span>
             <NativeSelect
+              className="min-w-0"
               data-testid="review-filter-tier"
               value={tier}
               onChange={(event) =>
@@ -348,6 +366,7 @@ export function ApprovalsPage() {
           <label className={filterLabelClass}>
             <span>{t("review.filters.status")}</span>
             <NativeSelect
+              className="min-w-0"
               data-testid="review-filter-status"
               value={status}
               onChange={(event) =>
@@ -365,6 +384,7 @@ export function ApprovalsPage() {
           <label className={filterLabelClass}>
             <span>{t("review.filters.course")}</span>
             <NativeSelect
+              className="min-w-0"
               data-testid="review-filter-course"
               value={course}
               onChange={(event) =>
@@ -389,13 +409,11 @@ export function ApprovalsPage() {
       ) : null}
       {error ? <ErrorState message={error} testId="review-error" /> : null}
 
-      <div className="grid items-start gap-4 lg:grid-cols-[minmax(16rem,22rem)_minmax(0,1fr)]">
-        <Card className="grid content-start gap-3 p-4 lg:sticky lg:top-4">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="m-0 text-base font-semibold tracking-tight text-foreground">
-              {t("review.queue.title")}
-            </h2>
-            <Badge variant="muted">
+      <div className="grid min-w-0 grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(16rem,22rem)_minmax(0,1fr)]">
+        <Card className="grid min-w-0 grid-cols-1 content-start gap-3 p-4 lg:sticky lg:top-20">
+          <div className="flex min-w-0 items-center justify-between gap-2">
+            <h2 className={sectionTitleClass}>{t("review.queue.title")}</h2>
+            <Badge variant="muted" className="shrink-0">
               {t("review.queue.count", { count: items.length })}
             </Badge>
           </div>
@@ -415,32 +433,32 @@ export function ApprovalsPage() {
             />
           ) : (
             <ul
-              className="m-0 grid list-none gap-2 p-0"
+              className="m-0 grid min-w-0 list-none gap-2 p-0"
               data-testid="review-items"
             >
               {items.map((item) => {
                 const selected = selectedId === item.id;
                 return (
-                  <li key={item.id}>
+                  <li key={item.id} className="min-w-0">
                     <button
                       type="button"
                       aria-pressed={selected}
                       className={cn(
-                        "grid w-full cursor-pointer gap-1.5 rounded-lg border px-3 py-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
+                        "grid w-full min-w-0 cursor-pointer gap-1.5 rounded-lg border px-3 py-2.5 text-left transition-[color,background-color,border-color,box-shadow] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background motion-reduce:transition-none",
                         selected
-                          ? "border-primary bg-accent text-accent-foreground shadow-sm"
+                          ? "border-primary bg-accent text-accent-foreground shadow-sm ring-1 ring-inset ring-primary/15"
                           : "border-border bg-card text-foreground hover:border-primary/50 hover:bg-accent/50",
                       )}
                       data-testid={`review-item-${item.id}`}
                       onClick={() => setSelectedId(item.id)}
                     >
-                      <span className="flex items-start justify-between gap-2">
-                        <strong className="min-w-0 break-words text-sm font-semibold leading-snug text-foreground">
+                      <span className="flex min-w-0 items-start justify-between gap-2">
+                        <strong className="min-w-0 break-words text-sm font-semibold leading-snug text-foreground [overflow-wrap:anywhere]">
                           {item.title}
                         </strong>
                         <StatusBadge status={item.status} />
                       </span>
-                      <span className="flex flex-wrap items-center gap-1">
+                      <span className="flex min-w-0 flex-wrap items-center gap-1">
                         <TierBadge tier={item.tier} />
                         <Badge variant="muted">
                           {kindLabel(t, item.kind)}
@@ -449,7 +467,7 @@ export function ApprovalsPage() {
                           {item.course.toUpperCase()}
                         </Badge>
                       </span>
-                      <span className="text-[11px] text-muted-foreground">
+                      <span className="min-w-0 break-words text-xs leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
                         {t("review.requestedBy", { name: item.requester })}
                         {item.created_at
                           ? ` · ${formatDate(item.created_at, i18n.language)}`
@@ -464,7 +482,7 @@ export function ApprovalsPage() {
         </Card>
 
         <Card
-          className="grid content-start gap-4 p-5"
+          className="grid min-w-0 content-start gap-4 p-4 sm:p-5"
           data-testid="review-detail"
         >
           {!detail ? (
@@ -472,6 +490,12 @@ export function ApprovalsPage() {
               <LoadingState
                 label={t("review.detailLoading")}
                 testId="review-detail-loading"
+              />
+            ) : actionError ? (
+              <ErrorState
+                id="review-action-error"
+                message={actionError}
+                testId="review-action-error"
               />
             ) : (
               <EmptyState
@@ -482,14 +506,14 @@ export function ApprovalsPage() {
             )
           ) : (
             <>
-              <div className="flex flex-col gap-3 border-b border-border pb-4 sm:flex-row sm:items-start sm:justify-between">
+              <div className="flex min-w-0 flex-col gap-3 border-b border-border pb-4 sm:flex-row sm:items-start sm:justify-between">
                 <div className="min-w-0 space-y-1.5">
-                  <h2 className="m-0 break-words text-xl font-bold tracking-tight text-foreground">
+                  <h2 className="m-0 min-w-0 break-words text-xl font-bold tracking-[-0.02em] text-foreground [overflow-wrap:anywhere]">
                     {detail.title}
                   </h2>
-                  <p className="m-0 text-xs text-muted-foreground">
+                  <p className="m-0 min-w-0 break-words text-xs text-muted-foreground [overflow-wrap:anywhere]">
                     {t("review.target")}:{" "}
-                    <code className="break-all rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground">
+                    <code className="inline-block max-w-full break-all rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground">
                       {detail.target_id}
                     </code>
                   </p>
@@ -509,7 +533,7 @@ export function ApprovalsPage() {
                 ) : null}
               </div>
 
-              <div className="flex flex-wrap items-center gap-1.5">
+              <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                 <StatusBadge status={detail.status} />
                 <TierBadge tier={detail.tier} />
                 <Badge variant="muted">{kindLabel(t, detail.kind)}</Badge>
@@ -518,18 +542,18 @@ export function ApprovalsPage() {
                 </Badge>
               </div>
 
-              <dl className="m-0 grid grid-cols-2 gap-3 rounded-lg border border-border bg-muted/30 p-3 sm:grid-cols-3">
-                <div className="grid gap-0.5">
+              <dl className="m-0 grid min-w-0 grid-cols-2 gap-3 rounded-xl border border-border bg-muted/30 p-3.5 sm:grid-cols-3">
+                <div className="grid min-w-0 gap-0.5">
                   <dt className={metaLabelClass}>{t("review.requester")}</dt>
                   <dd className={metaValueClass}>{detail.requester}</dd>
                 </div>
-                <div className="grid gap-0.5">
+                <div className="grid min-w-0 gap-0.5">
                   <dt className={metaLabelClass}>{t("review.assignee")}</dt>
                   <dd className={metaValueClass}>
                     {detail.assignee ?? t("review.unassigned")}
                   </dd>
                 </div>
-                <div className="grid gap-0.5">
+                <div className="grid min-w-0 gap-0.5">
                   <dt className={metaLabelClass}>{t("review.created")}</dt>
                   <dd className={metaValueClass}>
                     {detail.created_at
@@ -538,7 +562,7 @@ export function ApprovalsPage() {
                   </dd>
                 </div>
                 {detail.decided_by ? (
-                  <div className="grid gap-0.5">
+                  <div className="grid min-w-0 gap-0.5">
                     <dt className={metaLabelClass}>
                       {t("review.decidedBy")}
                     </dt>
@@ -551,10 +575,10 @@ export function ApprovalsPage() {
                   </div>
                 ) : null}
                 {detail.commit ? (
-                  <div className="grid gap-0.5">
+                  <div className="grid min-w-0 gap-0.5">
                     <dt className={metaLabelClass}>{t("review.commit")}</dt>
                     <dd className={metaValueClass}>
-                      <code className="font-mono">
+                      <code className="break-all font-mono">
                         {detail.commit.slice(0, 12)}
                       </code>
                     </dd>
@@ -563,7 +587,7 @@ export function ApprovalsPage() {
               </dl>
 
               {detail.reason ? (
-                <p className="m-0 border-l-4 border-border bg-muted/40 px-3 py-2 text-sm leading-relaxed text-foreground">
+                <p className="m-0 min-w-0 break-words whitespace-pre-wrap rounded-r-lg border-l-4 border-primary/60 bg-accent/35 px-3.5 py-2.5 text-sm leading-relaxed text-foreground [overflow-wrap:anywhere]">
                   <strong>{t("review.reasonRecorded")}</strong>{" "}
                   {detail.reason}
                 </p>
@@ -576,15 +600,15 @@ export function ApprovalsPage() {
                 />
               ) : (
                 <>
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <div className="grid gap-1 rounded-lg border border-border bg-muted/30 p-3">
+                  <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div className="grid min-w-0 gap-1 rounded-lg border border-border bg-muted/30 p-3">
                       <span className={metaLabelClass}>
                         {t("review.current")}
                       </span>
-                      <strong className="break-words text-sm font-semibold text-foreground">
+                      <strong className="min-w-0 break-words text-sm font-semibold text-foreground [overflow-wrap:anywhere]">
                         {detail.current?.title ?? "—"}
                       </strong>
-                      <span className="text-xs text-muted-foreground">
+                      <span className="min-w-0 break-words text-xs text-muted-foreground [overflow-wrap:anywhere]">
                         {detail.current?.status
                           ? wikiStatusLabel(t, detail.current.status)
                           : ""}
@@ -593,14 +617,14 @@ export function ApprovalsPage() {
                           : ""}
                       </span>
                     </div>
-                    <div className="grid gap-1 rounded-lg border border-border bg-muted/30 p-3">
+                    <div className="grid min-w-0 gap-1 rounded-lg border border-primary/25 bg-accent/25 p-3">
                       <span className={metaLabelClass}>
                         {t("review.proposed")}
                       </span>
-                      <strong className="break-words text-sm font-semibold text-foreground">
+                      <strong className="min-w-0 break-words text-sm font-semibold text-foreground [overflow-wrap:anywhere]">
                         {detail.proposed?.title ?? "—"}
                       </strong>
-                      <span className="text-xs text-muted-foreground">
+                      <span className="min-w-0 break-words text-xs text-muted-foreground [overflow-wrap:anywhere]">
                         {detail.proposed?.status
                           ? wikiStatusLabel(t, detail.proposed.status)
                           : ""}
@@ -611,34 +635,40 @@ export function ApprovalsPage() {
                     </div>
                   </div>
 
-                  <section className="grid gap-2">
-                    <h3 className={sectionTitleClass}>{t("review.diff")}</h3>
+                  <section
+                    className="grid min-w-0 gap-2"
+                    aria-labelledby="review-diff-heading"
+                  >
+                    <h3
+                      id="review-diff-heading"
+                      className={sectionTitleClass}
+                    >
+                      {t("review.diff")}
+                    </h3>
                     {detail.diff.length === 0 ? (
-                      <p className="m-0 text-sm text-muted-foreground">
-                        {t("review.diffEmpty")}
-                      </p>
+                      <p className={mutedClass}>{t("review.diffEmpty")}</p>
                     ) : (
                       <div
-                        className="overflow-x-auto rounded-lg border border-border bg-card font-mono text-xs"
+                        className="min-w-0 overflow-x-auto rounded-lg border border-border bg-card font-mono text-xs"
                         data-testid="review-diff"
                       >
                         {detail.diff.map((line, index) => (
                           <div
                             key={`${line.kind}-${line.old_line}-${line.new_line}-${index}`}
                             className={cn(
-                              "grid min-w-[28rem] grid-cols-[3rem_3rem_minmax(0,1fr)]",
+                              "grid min-w-0 grid-cols-[2.5rem_2.5rem_minmax(0,1fr)] sm:grid-cols-[3rem_3rem_minmax(0,1fr)]",
                               line.kind === "added" && "bg-success-soft",
                               line.kind === "removed" && "bg-destructive-soft",
                               line.kind === "equal" && "text-muted-foreground",
                             )}
                           >
-                            <span className="select-none border-r border-border px-1.5 py-0.5 text-right text-muted-foreground">
+                            <span className="min-w-0 select-none border-r border-border px-1.5 py-0.5 text-right text-muted-foreground">
                               {line.old_line ?? ""}
                             </span>
-                            <span className="select-none border-r border-border px-1.5 py-0.5 text-right text-muted-foreground">
+                            <span className="min-w-0 select-none border-r border-border px-1.5 py-0.5 text-right text-muted-foreground">
                               {line.new_line ?? ""}
                             </span>
-                            <span className="whitespace-pre-wrap break-words px-2 py-0.5">
+                            <span className="min-w-0 whitespace-pre-wrap break-words px-2 py-0.5 [overflow-wrap:anywhere]">
                               {line.kind === "added" ? (
                                 <span
                                   className="mr-1 text-success"
@@ -664,11 +694,17 @@ export function ApprovalsPage() {
                 </>
               )}
 
-              <section className="grid gap-2 border-t border-border pt-4">
-                <h3 className={sectionTitleClass}>
+              <section
+                className="grid min-w-0 gap-2 border-t border-border pt-4"
+                aria-labelledby="review-evidence-heading"
+              >
+                <h3
+                  id="review-evidence-heading"
+                  className={sectionTitleClass}
+                >
                   {t("review.evidence.title")}
                 </h3>
-                <p className="m-0 text-xs text-muted-foreground">
+                <p className={hintClass}>
                   {t("review.evidence.summary", {
                     resolved: detail.evidence.resolved,
                     total: detail.evidence.total,
@@ -690,24 +726,25 @@ export function ApprovalsPage() {
                   />
                 ) : null}
                 {detail.evidence.sources.length > 0 ? (
-                  <ul className="m-0 grid list-none gap-2 p-0">
+                  <ul className="m-0 grid min-w-0 list-none gap-2 p-0">
                     {detail.evidence.sources.map((source, index) => (
                       <li
                         key={`${source.source_id}-${source.page}-${index}`}
-                        className="grid gap-1 rounded-lg border border-border bg-muted/30 px-3 py-2 text-sm"
+                        className="grid min-w-0 gap-1.5 rounded-lg border border-border bg-muted/30 px-3 py-2.5 text-sm"
                       >
-                        <div className="flex flex-wrap items-center gap-1.5">
+                        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                           <Badge
                             variant={
                               source.resolved ? "success" : "destructive"
                             }
+                            className="shrink-0"
                           >
                             {source.resolved
                               ? t("review.evidence.resolved")
                               : t("review.evidence.unresolved")}
                           </Badge>
                           {source.kind ? (
-                            <Badge variant="muted">
+                            <Badge variant="muted" className="shrink-0">
                               {sourceKindLabel(t, source.kind)}
                             </Badge>
                           ) : null}
@@ -720,7 +757,7 @@ export function ApprovalsPage() {
                             </Link>
                           ) : null}
                         </div>
-                        <span className="break-all text-xs text-muted-foreground">
+                        <span className="min-w-0 break-words text-xs text-muted-foreground [overflow-wrap:anywhere]">
                           {source.title ?? source.source_id}
                           {source.page ? ` · ${source.page}` : ""}
                         </span>
@@ -728,31 +765,30 @@ export function ApprovalsPage() {
                     ))}
                   </ul>
                 ) : (
-                  <p className="m-0 text-sm text-muted-foreground">
-                    {t("review.evidence.none")}
-                  </p>
+                  <p className={mutedClass}>{t("review.evidence.none")}</p>
                 )}
               </section>
 
-              <section className="grid gap-2 border-t border-border pt-4">
-                <h3 className={sectionTitleClass}>
+              <section
+                className="grid min-w-0 gap-2 border-t border-border pt-4"
+                aria-labelledby="review-audit-heading"
+              >
+                <h3 id="review-audit-heading" className={sectionTitleClass}>
                   {t("review.audit.title")}
                 </h3>
                 {detail.audit.length === 0 ? (
-                  <p className="m-0 text-sm text-muted-foreground">
-                    {t("review.audit.empty")}
-                  </p>
+                  <p className={mutedClass}>{t("review.audit.empty")}</p>
                 ) : (
-                  <ol className="m-0 grid list-none gap-1.5 p-0 text-xs">
+                  <ol className="m-0 grid min-w-0 list-none gap-1.5 p-0 text-xs">
                     {detail.audit.map((entry, index) => (
                       <li
                         key={`${entry.action}-${index}`}
-                        className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 rounded-md bg-muted/30 px-2.5 py-1.5"
+                        className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 gap-y-0.5 rounded-md bg-muted/30 px-2.5 py-1.5"
                       >
-                        <strong className="font-semibold text-foreground">
+                        <strong className="min-w-0 break-words font-semibold text-foreground [overflow-wrap:anywhere]">
                           {auditLabel(t, entry.action)}
                         </strong>
-                        <span className="text-muted-foreground">
+                        <span className="min-w-0 break-words text-muted-foreground [overflow-wrap:anywhere]">
                           {entry.actor}
                           {entry.created_at
                             ? ` · ${formatDate(entry.created_at, i18n.language)}`
@@ -769,16 +805,29 @@ export function ApprovalsPage() {
               </section>
 
               {detail.status === "pending" ? (
-                <section className="grid gap-3 border-t border-border pt-4">
-                  <div className="grid gap-1.5">
+                <div className="grid min-w-0 gap-3 rounded-xl border border-border bg-muted/20 p-4">
+                  <div className="grid min-w-0 gap-1.5">
                     <Label htmlFor="review-reason">{t("review.reason")}</Label>
                     <Textarea
+                      ref={reasonRef}
                       id="review-reason"
                       data-testid="review-reason"
                       rows={3}
                       value={reason}
                       placeholder={t("review.reasonPlaceholder")}
-                      onChange={(event) => setReason(event.target.value)}
+                      aria-invalid={reasonInvalid || undefined}
+                      aria-describedby={
+                        reasonInvalid ? "review-action-error" : undefined
+                      }
+                      className={cn(
+                        reasonInvalid &&
+                          "border-destructive focus-visible:border-destructive",
+                      )}
+                      onChange={(event) => {
+                        setReason(event.target.value);
+                        setActionError(null);
+                        setReasonInvalid(false);
+                      }}
                     />
                   </div>
                   {approveBlocked ? (
@@ -793,11 +842,12 @@ export function ApprovalsPage() {
                   ) : null}
                   {actionError ? (
                     <ErrorState
+                      id="review-action-error"
                       message={actionError}
                       testId="review-action-error"
                     />
                   ) : null}
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex min-w-0 flex-wrap items-center gap-2">
                     <Button
                       type="button"
                       data-testid="review-approve"
@@ -837,9 +887,10 @@ export function ApprovalsPage() {
                         : t("review.reject")}
                     </Button>
                   </div>
-                </section>
+                </div>
               ) : actionError ? (
                 <ErrorState
+                  id="review-action-error"
                   message={actionError}
                   testId="review-action-error"
                 />

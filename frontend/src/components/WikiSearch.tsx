@@ -1,8 +1,8 @@
 import type { ReactNode } from "react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useSearchParams } from "react-router-dom";
-import { Search, SearchX, TriangleAlert } from "lucide-react";
+import { Search, SearchX, TriangleAlert, X } from "lucide-react";
 
 import {
   listWikiPages,
@@ -43,7 +43,10 @@ import { Card } from "./ui/card";
 import { Input } from "./ui/input";
 import { Label } from "./ui/label";
 import { NativeSelect } from "./ui/native-select";
+import { Notice } from "./ui/notice";
 import { EmptyState, ErrorState, LoadingState } from "./ui/state";
+import { hintClass, mutedClass, sectionTitleClass } from "../lib/styles";
+import { cn } from "../lib/utils";
 
 type FilterValue<T extends string> = T | "all";
 
@@ -68,16 +71,23 @@ function FilterSelect({
   children: ReactNode;
 }) {
   return (
-    <label className="grid gap-1.5 text-xs font-semibold text-muted-foreground">
-      <span>{label}</span>
+    <div className="grid min-w-0 gap-1.5">
+      <Label
+        htmlFor={`${testId}-select`}
+        className="text-xs font-semibold text-muted-foreground"
+      >
+        {label}
+      </Label>
       <NativeSelect
+        id={`${testId}-select`}
         data-testid={testId}
+        className="min-w-0"
         value={value}
         onChange={(event) => onChange(event.target.value)}
       >
         {children}
       </NativeSelect>
-    </label>
+    </div>
   );
 }
 
@@ -114,15 +124,15 @@ function SourceResultCard({ result }: { result: HybridSourceSearchResult }) {
   const id = result.chunk_id;
   return (
     <Card
-      className="p-4 shadow-none"
+      className="min-w-0 p-4 transition-colors hover:border-primary/35 sm:p-5"
       data-testid={`wiki-search-source-${id}`}
     >
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+      <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0 flex-1 space-y-2">
           <div className="flex flex-wrap items-center gap-1.5">
             <Link
               to={result.citation_anchor}
-              className="break-words text-base font-semibold text-foreground underline-offset-4 transition-colors hover:text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+              className="min-w-0 break-words rounded-sm text-base font-semibold text-foreground underline-offset-4 transition-colors [overflow-wrap:anywhere] hover:text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
               data-testid={`wiki-search-source-link-${id}`}
             >
               {result.source.title}
@@ -154,7 +164,7 @@ function SourceResultCard({ result }: { result: HybridSourceSearchResult }) {
               })}
             </Badge>
           </div>
-          <p className="m-0 text-xs leading-relaxed text-muted-foreground">
+          <p className="m-0 break-words text-xs leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
             {courseDescription(t, result.source.course)}
             {" · "}
             {result.source.filename}
@@ -162,7 +172,7 @@ function SourceResultCard({ result }: { result: HybridSourceSearchResult }) {
             {formatNumber(result.source.version, i18n.language)}
           </p>
           <p
-            className="m-0 whitespace-pre-wrap text-sm leading-relaxed text-foreground"
+            className="m-0 whitespace-pre-wrap break-words text-sm leading-relaxed text-foreground [overflow-wrap:anywhere]"
             data-testid={`wiki-search-source-snippet-${id}`}
           >
             <HighlightedSnippet snippet={result.snippet} />
@@ -177,6 +187,7 @@ function SourceResultCard({ result }: { result: HybridSourceSearchResult }) {
           <Link
             to={result.citation_anchor}
             data-testid={`wiki-search-source-open-${id}`}
+            className="rounded-md"
           >
             {t("wiki.search.openPassage")}
           </Link>
@@ -193,15 +204,15 @@ function WikiResultCard({ result }: { result: HybridWikiSearchResult }) {
   );
   return (
     <Card
-      className="p-4 shadow-none"
+      className="min-w-0 p-4 transition-colors hover:border-primary/35 sm:p-5"
       data-testid={`wiki-search-wiki-${result.id}`}
     >
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+      <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0 flex-1 space-y-2">
           <div className="flex flex-wrap items-center gap-1.5">
             <Link
               to={result.citation_anchor}
-              className="break-words text-base font-semibold text-foreground underline-offset-4 transition-colors hover:text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+              className="min-w-0 break-words rounded-sm text-base font-semibold text-foreground underline-offset-4 transition-colors [overflow-wrap:anywhere] hover:text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
               data-testid={`wiki-search-wiki-link-${result.id}`}
             >
               {result.title}
@@ -228,19 +239,19 @@ function WikiResultCard({ result }: { result: HybridWikiSearchResult }) {
               <Badge variant="warning">{t("wiki.badge.ai")}</Badge>
             ) : null}
           </div>
-          <p className="m-0 text-xs leading-relaxed text-muted-foreground">
+          <p className="m-0 break-words text-xs leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
             {courseDescription(t, result.course)}
             {" · "}
             {result.path}
           </p>
           <p
-            className="m-0 whitespace-pre-wrap text-sm leading-relaxed text-foreground"
+            className="m-0 whitespace-pre-wrap break-words text-sm leading-relaxed text-foreground [overflow-wrap:anywhere]"
             data-testid={`wiki-search-wiki-snippet-${result.id}`}
           >
             <HighlightedSnippet snippet={result.snippet} />
           </p>
           <p
-            className="m-0 text-xs leading-relaxed text-muted-foreground"
+            className="m-0 break-words text-xs leading-relaxed text-muted-foreground"
             data-testid={`wiki-search-wiki-evidence-${result.id}`}
           >
             {t("wiki.search.evidence", {
@@ -252,7 +263,7 @@ function WikiResultCard({ result }: { result: HybridWikiSearchResult }) {
                 {" · "}
                 <Link
                   to={firstCitation.citation_anchor}
-                  className="font-medium text-primary underline-offset-4 hover:underline"
+                  className="rounded-sm text-xs font-semibold text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
                   data-testid={`wiki-search-wiki-evidence-link-${result.id}`}
                 >
                   {t("wiki.search.openEvidence")}
@@ -270,6 +281,7 @@ function WikiResultCard({ result }: { result: HybridWikiSearchResult }) {
           <Link
             to={result.citation_anchor}
             data-testid={`wiki-search-wiki-open-${result.id}`}
+            className="rounded-md"
           >
             {t("wiki.search.openPage")}
           </Link>
@@ -287,16 +299,16 @@ function BrowseResults({ pages }: { pages: WikiPageSummary[] }) {
       data-testid="wiki-results"
     >
       {pages.map((page) => (
-        <li key={page.id}>
+        <li key={page.id} className="min-w-0">
           <Card
-            className="h-full p-4 shadow-none"
+            className="h-full min-w-0 p-4 transition-colors hover:border-primary/35"
             data-testid={`wiki-result-${page.id}`}
           >
-            <div className="space-y-2">
-              <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="min-w-0 space-y-2">
+              <div className="flex min-w-0 flex-wrap items-start justify-between gap-2">
                 <Link
                   to={`/wiki/${encodeURIComponent(page.id)}`}
-                  className="break-words text-base font-semibold text-foreground underline-offset-4 transition-colors hover:text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+                  className="min-w-0 break-words rounded-sm text-base font-semibold text-foreground underline-offset-4 transition-colors [overflow-wrap:anywhere] hover:text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
                 >
                   <strong>{page.title}</strong>
                 </Link>
@@ -313,11 +325,11 @@ function BrowseResults({ pages }: { pages: WikiPageSummary[] }) {
                   ) : null}
                 </div>
               </div>
-              <p className="m-0 text-xs leading-relaxed text-muted-foreground">
+              <p className="m-0 break-words text-xs leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
                 {page.course.toUpperCase()} · {page.path}
               </p>
               {page.snippet ? (
-                <p className="m-0 text-sm leading-relaxed text-foreground">
+                <p className="m-0 break-words text-sm leading-relaxed text-foreground [overflow-wrap:anywhere]">
                   {page.snippet}
                 </p>
               ) : null}
@@ -345,6 +357,7 @@ export function WikiSearch({ statusPanel }: { statusPanel: ReactNode }) {
   const [pages, setPages] = useState<WikiPageSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     setTerm(query);
@@ -445,6 +458,7 @@ export function WikiSearch({ statusPanel }: { statusPanel: ReactNode }) {
         next.delete(key);
       }
     });
+    searchInputRef.current?.focus();
   }
 
   const results = response?.items ?? [];
@@ -468,19 +482,37 @@ export function WikiSearch({ statusPanel }: { statusPanel: ReactNode }) {
   const searching = loading && query !== "";
 
   return (
-    <div className="grid gap-4" data-testid="wiki-search-panel">
-      <Card className="border-primary/25 bg-gradient-to-br from-primary/10 via-card to-card p-5 sm:p-6">
-        <div className="max-w-3xl space-y-1.5">
-          <h2 className="m-0 text-lg font-semibold tracking-tight text-foreground">
-            {t("wiki.search.title")}
-          </h2>
-          <p className="m-0 text-sm leading-relaxed text-muted-foreground">
-            {t("wiki.search.lead")}
-          </p>
+    <div className="grid min-w-0 gap-4" data-testid="wiki-search-panel">
+      <Card className="min-w-0 overflow-hidden border-primary/25 bg-gradient-to-br from-primary/10 via-card to-card p-5 shadow-[var(--shadow-card)] sm:p-6">
+        <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+          <div className="min-w-0 max-w-3xl flex-1 space-y-1.5">
+            <h2 className={cn(sectionTitleClass, "text-lg")}>
+              {t("wiki.search.title")}
+            </h2>
+            <p className={mutedClass}>{t("wiki.search.lead")}</p>
+          </div>
+          {hasActiveFilters ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="shrink-0 self-start"
+              data-testid="wiki-search-clear-filters"
+              onClick={clearFilters}
+            >
+              <X aria-hidden="true" />
+              {t("wiki.search.clearFilters")}
+            </Button>
+          ) : null}
         </div>
 
-        <form className="mt-4 grid gap-4" onSubmit={handleSubmit}>
-          <div className="flex flex-col gap-2 sm:flex-row">
+        <form
+          className="mt-5 grid min-w-0 gap-4"
+          role="search"
+          aria-label={t("wiki.search.title")}
+          onSubmit={handleSubmit}
+        >
+          <div className="flex min-w-0 flex-col gap-2 sm:flex-row">
             <div className="relative min-w-0 flex-1">
               <Search
                 className="pointer-events-none absolute left-3.5 top-1/2 size-5 -translate-y-1/2 text-muted-foreground"
@@ -490,13 +522,17 @@ export function WikiSearch({ statusPanel }: { statusPanel: ReactNode }) {
                 {t("wiki.search.query")}
               </Label>
               <Input
+                ref={searchInputRef}
                 id="wiki-search-input"
+                name="q"
                 type="search"
                 data-testid="wiki-search"
                 value={term}
                 maxLength={200}
                 placeholder={t("wiki.search.queryPlaceholder")}
-                className="h-12 pl-11 text-base shadow-none"
+                autoComplete="off"
+                enterKeyHint="search"
+                className="h-12 min-w-0 pl-11 text-base shadow-none"
                 onChange={(event) => setTerm(event.target.value)}
               />
             </div>
@@ -512,7 +548,7 @@ export function WikiSearch({ statusPanel }: { statusPanel: ReactNode }) {
             </Button>
           </div>
 
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid min-w-0 gap-3 sm:grid-cols-2 lg:grid-cols-3">
             <FilterSelect
               label={t("wiki.search.course")}
               testId="wiki-search-course"
@@ -587,19 +623,6 @@ export function WikiSearch({ statusPanel }: { statusPanel: ReactNode }) {
               </>
             )}
 
-            {hasActiveFilters ? (
-              <div className="flex items-end">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  data-testid="wiki-search-clear-filters"
-                  onClick={clearFilters}
-                >
-                  {t("wiki.search.clearFilters")}
-                </Button>
-              </div>
-            ) : null}
           </div>
         </form>
       </Card>
@@ -607,22 +630,19 @@ export function WikiSearch({ statusPanel }: { statusPanel: ReactNode }) {
       {statusPanel}
 
       {query ? (
-        <div className="grid gap-4">
+        <div className="grid min-w-0 gap-4">
           {error ? (
             <ErrorState message={error} testId="wiki-search-error" />
           ) : null}
           {!loading && response?.degraded ? (
-            <div
-              className="flex items-start gap-2 rounded-lg border border-warning/40 bg-warning-soft/60 px-3 py-2 text-sm text-warning"
-              data-testid="wiki-search-degraded"
+            <Notice
+              variant="warning"
               role="status"
+              testId="wiki-search-degraded"
+              icon={TriangleAlert}
             >
-              <TriangleAlert
-                className="mt-0.5 size-4 shrink-0"
-                aria-hidden="true"
-              />
-              <p className="m-0">{degradedMessage}</p>
-            </div>
+              {degradedMessage}
+            </Notice>
           ) : null}
           {loading ? (
             <LoadingState
@@ -639,28 +659,28 @@ export function WikiSearch({ statusPanel }: { statusPanel: ReactNode }) {
             />
           ) : null}
           {!loading && !error && response && results.length > 0 ? (
-            <div className="grid gap-4 xl:grid-cols-2 xl:items-start">
+            <div className="grid min-w-0 gap-4 xl:grid-cols-2 xl:items-start">
               <section
-                className="grid gap-3"
+                className="grid min-w-0 content-start gap-3"
                 data-testid="wiki-search-wiki-group"
                 aria-labelledby="wiki-search-wiki-heading"
               >
                 <h2
                   id="wiki-search-wiki-heading"
-                  className="m-0 flex items-center gap-2 text-base font-semibold text-foreground"
+                  className={cn(sectionTitleClass, "flex flex-wrap items-center gap-2")}
                 >
                   {t("wiki.search.wikiGroup")}
                   <Badge variant="muted">{wikiResults.length}</Badge>
                 </h2>
                 {wikiResults.length === 0 ? (
                   <p
-                    className="m-0 rounded-lg border border-dashed border-border bg-card px-4 py-6 text-center text-sm text-muted-foreground"
+                    className="m-0 min-w-0 rounded-lg border border-dashed border-border bg-card px-4 py-6 text-center text-sm text-muted-foreground"
                     data-testid="wiki-search-wiki-empty"
                   >
                     {t("wiki.search.wikiGroupEmpty")}
                   </p>
                 ) : (
-                  <div className="grid gap-3">
+                  <div className="grid min-w-0 gap-3">
                     {wikiResults.map((result) => (
                       <WikiResultCard key={result.result_id} result={result} />
                     ))}
@@ -668,26 +688,26 @@ export function WikiSearch({ statusPanel }: { statusPanel: ReactNode }) {
                 )}
               </section>
               <section
-                className="grid gap-3"
+                className="grid min-w-0 content-start gap-3"
                 data-testid="wiki-search-source-group"
                 aria-labelledby="wiki-search-source-heading"
               >
                 <h2
                   id="wiki-search-source-heading"
-                  className="m-0 flex items-center gap-2 text-base font-semibold text-foreground"
+                  className={cn(sectionTitleClass, "flex flex-wrap items-center gap-2")}
                 >
                   {t("wiki.search.sourceGroup")}
                   <Badge variant="muted">{sourceResults.length}</Badge>
                 </h2>
                 {sourceResults.length === 0 ? (
                   <p
-                    className="m-0 rounded-lg border border-dashed border-border bg-card px-4 py-6 text-center text-sm text-muted-foreground"
+                    className="m-0 min-w-0 rounded-lg border border-dashed border-border bg-card px-4 py-6 text-center text-sm text-muted-foreground"
                     data-testid="wiki-search-source-empty"
                   >
                     {t("wiki.search.sourceGroupEmpty")}
                   </p>
                 ) : (
-                  <div className="grid gap-3">
+                  <div className="grid min-w-0 gap-3">
                     {sourceResults.map((result) => (
                       <SourceResultCard
                         key={result.result_id}
@@ -701,19 +721,19 @@ export function WikiSearch({ statusPanel }: { statusPanel: ReactNode }) {
           ) : null}
         </div>
       ) : (
-        <Card className="p-5 sm:p-6" data-testid="wiki-search-browse">
-          <div className="flex flex-wrap items-start justify-between gap-2">
-            <h2 className="m-0 text-base font-semibold text-foreground">
+        <Card className="min-w-0 p-5 sm:p-6" data-testid="wiki-search-browse">
+          <div className="flex min-w-0 flex-wrap items-start justify-between gap-2">
+            <h2 className={sectionTitleClass}>
               {t("wiki.search.browseTitle")}
             </h2>
-            <span className="text-xs text-muted-foreground">
+            <span className={cn(hintClass, "break-words [overflow-wrap:anywhere]")}>
               {t("wiki.search.signedInAs", {
                 username: user?.username ?? "",
               })}
             </span>
           </div>
 
-          <div className="mt-4 grid gap-4">
+          <div className="mt-4 grid min-w-0 gap-4">
             {error ? (
               <ErrorState message={error} testId="wiki-search-error" />
             ) : null}
