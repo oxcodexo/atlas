@@ -7,7 +7,9 @@ import sys
 import uuid
 from datetime import UTC, datetime
 
+import pytest
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from tests.conftest import REPO_ROOT, TEST_SECRET
@@ -53,13 +55,14 @@ async def test_migrations_are_idempotent_and_record_the_revision(postgres_url: s
     finally:
         await engine.dispose()
 
-    assert revision == "0020_review_item_withdrawn"
+    assert revision == "0021_friend_api_keys"
     assert vector == "vector"
     assert {
         "users",
         "auth_sessions",
         "login_attempts",
         "mcp_tokens",
+        "friend_api_keys",
         "jobs",
         "worker_heartbeats",
         "doctor_runs",
@@ -100,7 +103,7 @@ async def test_a_fresh_database_can_run_the_whole_migration_chain(postgres_url: 
             revision = await connection.scalar(text("SELECT version_num FROM alembic_version"))
     finally:
         await engine.dispose()
-    assert revision == "0020_review_item_withdrawn"
+    assert revision == "0021_friend_api_keys"
 
 
 async def test_trash_migration_groups_archived_documents_and_infers_safe_states(
@@ -523,6 +526,144 @@ async def test_withdrawn_review_items_downgrade_to_rejected(postgres_url: str) -
     assert rows[plain_id]["decision"] is None
     assert constraint is not None
     assert "withdrawn" not in constraint
+
+    restore = _alembic(postgres_url, "upgrade", "head")
+    assert restore.returncode == 0, restore.stderr
+
+
+async def test_friend_api_key_migration_preserves_existing_rows_and_enforces_constraints(
+    postgres_url: str,
+) -> None:
+    down = _alembic(postgres_url, "downgrade", "0020_review_item_withdrawn")
+    assert down.returncode == 0, down.stderr
+
+    owner_hash = "a" * 64
+    engine = create_async_engine(postgres_url)
+    try:
+        async with engine.begin() as connection:
+            await connection.execute(
+                text("INSERT INTO mcp_tokens (scope, token_hash) VALUES ('ada', :token_hash)"),
+                {"token_hash": owner_hash},
+            )
+    finally:
+        await engine.dispose()
+
+    up = _alembic(postgres_url, "upgrade", "head")
+    assert up.returncode == 0, up.stderr
+
+    key_id = uuid.uuid4()
+    friend_hash = "b" * 64
+    engine = create_async_engine(postgres_url)
+    try:
+        async with engine.connect() as connection:
+            owner_rows = (
+                (await connection.execute(text("SELECT scope, token_hash FROM mcp_tokens")))
+                .mappings()
+                .all()
+            )
+            revision = await connection.scalar(text("SELECT version_num FROM alembic_version"))
+            indexes = set(
+                (
+                    await connection.execute(
+                        text(
+                            "SELECT indexname FROM pg_indexes "
+                            "WHERE schemaname = 'public' AND tablename = 'friend_api_keys'"
+                        )
+                    )
+                ).scalars()
+            )
+            constraints = set(
+                (
+                    await connection.execute(
+                        text(
+                            "SELECT conname FROM pg_constraint "
+                            "WHERE conrelid = 'public.friend_api_keys'::regclass"
+                        )
+                    )
+                ).scalars()
+            )
+        assert revision == "0021_friend_api_keys"
+        assert [(row["scope"], row["token_hash"]) for row in owner_rows] == [("ada", owner_hash)]
+        assert {
+            "friend_api_keys_pkey",
+            "ix_friend_api_keys_token_hash",
+            "ix_friend_api_keys_created_at",
+            "ix_friend_api_keys_revoked_at",
+        } <= indexes
+        assert {
+            "ck_friend_api_keys_label",
+            "ck_friend_api_keys_course_scopes",
+        } <= constraints
+
+        async with engine.begin() as connection:
+            await connection.execute(
+                text(
+                    "INSERT INTO friend_api_keys "
+                    "(id, label, course_scopes, token_hash) VALUES "
+                    "(:id, 'Valid key', CAST(:scopes AS jsonb), :token_hash)"
+                ),
+                {
+                    "id": key_id,
+                    "scopes": json.dumps(["ada", "euler"]),
+                    "token_hash": friend_hash,
+                },
+            )
+
+        invalid_rows = [
+            (["ada"], "c" * 64, "   "),
+            ([], "d" * 64, "Empty scopes"),
+            (["biology"], "e" * 64, "Unknown course"),
+            (["atlas"], "f" * 64, "Owner scope"),
+        ]
+        for scopes, token_hash, label in invalid_rows:
+            with pytest.raises(IntegrityError):
+                async with engine.begin() as connection:
+                    await connection.execute(
+                        text(
+                            "INSERT INTO friend_api_keys "
+                            "(id, label, course_scopes, token_hash) VALUES "
+                            "(:id, :label, CAST(:scopes AS jsonb), :token_hash)"
+                        ),
+                        {
+                            "id": uuid.uuid4(),
+                            "label": label,
+                            "scopes": json.dumps(scopes),
+                            "token_hash": token_hash,
+                        },
+                    )
+
+        with pytest.raises(IntegrityError):
+            async with engine.begin() as connection:
+                await connection.execute(
+                    text(
+                        "INSERT INTO friend_api_keys "
+                        "(id, label, course_scopes, token_hash) VALUES "
+                        "(:id, 'Duplicate hash', CAST(:scopes AS jsonb), :token_hash)"
+                    ),
+                    {
+                        "id": uuid.uuid4(),
+                        "scopes": json.dumps(["ada"]),
+                        "token_hash": friend_hash,
+                    },
+                )
+    finally:
+        await engine.dispose()
+
+    rollback = _alembic(postgres_url, "downgrade", "0020_review_item_withdrawn")
+    assert rollback.returncode == 0, rollback.stderr
+    engine = create_async_engine(postgres_url)
+    try:
+        async with engine.connect() as connection:
+            table = await connection.scalar(text("SELECT to_regclass('public.friend_api_keys')"))
+            owner_rows = (
+                (await connection.execute(text("SELECT scope, token_hash FROM mcp_tokens")))
+                .mappings()
+                .all()
+            )
+        assert table is None
+        assert [(row["scope"], row["token_hash"]) for row in owner_rows] == [("ada", owner_hash)]
+    finally:
+        await engine.dispose()
 
     restore = _alembic(postgres_url, "upgrade", "head")
     assert restore.returncode == 0, restore.stderr

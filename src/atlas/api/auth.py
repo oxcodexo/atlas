@@ -19,7 +19,7 @@ from atlas.api.deps import (
 )
 from atlas.config import Settings
 from atlas.language import UserLanguage
-from atlas.models import AuthSession
+from atlas.models import AuthSession, User
 from atlas.security import Security
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
@@ -38,6 +38,7 @@ class UserResponse(BaseModel):
     id: int
     username: str
     language: UserLanguage
+    is_owner: bool
 
 
 class LanguageUpdate(BaseModel):
@@ -88,7 +89,7 @@ async def login(
     auth_session = await auth_service.get_active_session(db, session_token)
     assert auth_session is not None
     return SessionResponse(
-        user=UserResponse(id=user.id, username=user.username, language=user.language),
+        user=_user_response(user, settings),
         csrf_token=csrf_token,
         expires_at=auth_session.expires_at,
     )
@@ -113,11 +114,7 @@ async def read_session(
         _set_csrf_cookie(request, response, settings, csrf_token)
 
     return SessionResponse(
-        user=UserResponse(
-            id=session.user.id,
-            username=session.user.username,
-            language=session.user.language,
-        ),
+        user=_user_response(session.user, settings),
         csrf_token=csrf_token,
         expires_at=session.expires_at,
     )
@@ -127,10 +124,11 @@ async def read_session(
 async def update_me(
     payload: LanguageUpdate,
     db: Db,
+    settings: SettingsDep,
     session: Annotated[AuthSession, Depends(require_session_csrf)],
 ) -> UserResponse:
     user = await auth_service.update_user_language(db, session.user, payload.language)
-    return UserResponse(id=user.id, username=user.username, language=user.language)
+    return _user_response(user, settings)
 
 
 @router.post("/logout", status_code=204)
@@ -164,6 +162,15 @@ async def logout(
     )
     response.status_code = 204
     return response
+
+
+def _user_response(user: User, settings: Settings) -> UserResponse:
+    return UserResponse(
+        id=user.id,
+        username=user.username,
+        language=user.language,
+        is_owner=user.username == settings.admin_username,
+    )
 
 
 def _set_session_cookie(
