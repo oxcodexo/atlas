@@ -15,12 +15,14 @@ import uuid
 from collections import defaultdict, deque
 from dataclasses import dataclass
 from datetime import timedelta
+from typing import Any
 from urllib.parse import urlsplit
 
-from sqlalchemy import select, update
+from sqlalchemy import exists, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from atlas.friend_keys import friend_key_status
+from atlas.errors import ApiError
+from atlas.friend_keys import friend_key_status, get_friend_key
 from atlas.models import (
     AuditLog,
     FriendApiKey,
@@ -28,11 +30,13 @@ from atlas.models import (
     OAuthAuthorizationCode,
     OAuthClient,
     OAuthGrant,
+    OAuthRefreshToken,
     utcnow,
 )
 from atlas.security import Security
 
 ACCESS_TOKEN_PREFIX = "atlas_at_"
+REFRESH_TOKEN_PREFIX = "atlas_rt_"
 
 
 class OAuthError(Exception):
@@ -51,6 +55,13 @@ class Connection:
     label: str
     courses: tuple[str, ...]
     client_id: str
+
+
+@dataclass(frozen=True)
+class Tokens:
+    access_token: str
+    refresh_token: str
+    courses: list[str]
 
 
 class SlidingWindowLimiter:
@@ -187,8 +198,9 @@ async def exchange_code(
     redirect_uri: str,
     verifier: str,
     resource: str | None,
-    ttl_seconds: int,
-) -> tuple[str, list[str]]:
+    access_ttl_seconds: int,
+    refresh_ttl_seconds: int,
+) -> Tokens:
     invalid = OAuthError("invalid_grant", "The authorization code is not valid.")
     # The row lock serializes concurrent exchanges, so a code is used once.
     row = await session.scalar(
@@ -212,7 +224,15 @@ async def exchange_code(
             await session.execute(
                 update(OAuthGrant).where(OAuthGrant.id == row.grant_id).values(revoked_at=utcnow())
             )
-        audit(session, "oauth.code_reuse", actor="oauth", target=client.client_id)
+        key = await session.get(FriendApiKey, row.friend_key_id)
+        audit(
+            session,
+            "oauth.code_reuse",
+            actor="oauth",
+            target=client.client_id,
+            oauth_client=client.client_id,
+            key_label=key.label if key else None,
+        )
         await session.commit()
         raise invalid
     key = await session.get(FriendApiKey, row.friend_key_id)
@@ -231,13 +251,8 @@ async def exchange_code(
     )
     session.add(grant)
     await session.flush()
-    token = f"{ACCESS_TOKEN_PREFIX}{secrets.token_urlsafe(32)}"
-    session.add(
-        OAuthAccessToken(
-            token_hash=Security.token_hash(token),
-            grant_id=grant.id,
-            expires_at=utcnow() + timedelta(seconds=ttl_seconds),
-        )
+    access_token, refresh_token = _add_tokens(
+        session, grant.id, access_ttl_seconds, refresh_ttl_seconds
     )
     row.used_at = utcnow()
     row.grant_id = grant.id
@@ -248,10 +263,90 @@ async def exchange_code(
         target=client.client_id,
         key_id=str(key.id),
         key_label=key.label,
+        oauth_client=client.client_id,
         connection_id=str(grant.id),
     )
     await session.commit()
-    return token, courses
+    return Tokens(access_token, refresh_token, courses)
+
+
+def _add_tokens(
+    session: AsyncSession, grant_id: uuid.UUID, access_ttl: int, refresh_ttl: int
+) -> tuple[str, str]:
+    access = f"{ACCESS_TOKEN_PREFIX}{secrets.token_urlsafe(32)}"
+    refresh = f"{REFRESH_TOKEN_PREFIX}{secrets.token_urlsafe(32)}"
+    session.add(
+        OAuthAccessToken(
+            token_hash=Security.token_hash(access),
+            grant_id=grant_id,
+            expires_at=utcnow() + timedelta(seconds=access_ttl),
+        )
+    )
+    session.add(
+        OAuthRefreshToken(
+            token_hash=Security.token_hash(refresh),
+            grant_id=grant_id,
+            expires_at=utcnow() + timedelta(seconds=refresh_ttl),
+        )
+    )
+    return access, refresh
+
+
+async def refresh_tokens(
+    session: AsyncSession,
+    *,
+    client: OAuthClient,
+    refresh_token: str,
+    resource: str | None,
+    scope: str | None,
+    access_ttl_seconds: int,
+    refresh_ttl_seconds: int,
+) -> Tokens:
+    """Rotate a refresh token. Presenting a used one revokes its connection."""
+    invalid = OAuthError("invalid_grant", "The refresh token is not valid.")
+    # The row lock serializes concurrent refreshes: the second one sees a used token.
+    row = await session.scalar(
+        select(OAuthRefreshToken)
+        .where(OAuthRefreshToken.token_hash == Security.token_hash(refresh_token))
+        .with_for_update()
+    )
+    grant = await session.get(OAuthGrant, row.grant_id) if row else None
+    if row is None or grant is None or grant.client_id != client.id:
+        raise invalid
+    key = await session.get(FriendApiKey, grant.friend_key_id)
+    if key is None:
+        raise invalid
+    details = {
+        "key_id": str(key.id),
+        "key_label": key.label,
+        "oauth_client": client.client_id,
+        "connection_id": str(grant.id),
+    }
+    if row.used_at is not None:
+        grant.revoked_at = grant.revoked_at or utcnow()
+        audit(session, "oauth.refresh_reuse", actor="oauth", target=client.client_id, **details)
+        await session.commit()
+        raise invalid
+    if grant.revoked_at or row.expires_at <= utcnow() or friend_key_status(key) != "active":
+        raise invalid
+    if resource is not None and resource != grant.resource:
+        raise OAuthError("invalid_target", "The resource does not match the authorization.")
+    courses = [course for course in grant.course_scopes if course in key.course_scopes]
+    if not courses:
+        raise invalid
+    if scope and not set(scope.split()) <= set(grant.course_scopes):
+        raise OAuthError("invalid_scope", "The scope exceeds what was authorized.")
+    row.used_at = grant.last_used_at = utcnow()
+    access, refresh = _add_tokens(session, grant.id, access_ttl_seconds, refresh_ttl_seconds)
+    audit(
+        session,
+        "oauth.token_refreshed",
+        actor=f"friend:{key.label}",
+        target=client.client_id,
+        **details,
+    )
+    await session.commit()
+    return Tokens(access, refresh, courses)
 
 
 async def resolve_access_token(
@@ -282,10 +377,92 @@ async def resolve_access_token(
     return Connection(str(key.id), key.label, courses, client.client_id)
 
 
-async def revoke_grant(session: AsyncSession, grant_id: uuid.UUID, *, actor: str) -> None:
-    grant = await session.get(OAuthGrant, grant_id)
-    if grant is None or grant.revoked_at is not None:
-        return
-    grant.revoked_at = utcnow()
-    audit(session, "oauth.connection_revoke", actor=actor, target=str(grant.id))
-    await session.commit()
+def _connection_not_found(connection_id: object) -> ApiError:
+    return ApiError(
+        "oauth_connection.not_found",
+        "The requested OAuth connection was not found.",
+        status_code=404,
+        details={"connection_id": str(connection_id)},
+    )
+
+
+async def _has_live_token(session: AsyncSession, grant_id: uuid.UUID) -> bool:
+    now = utcnow()
+    live_refresh = select(OAuthRefreshToken.grant_id).where(
+        OAuthRefreshToken.grant_id == grant_id,
+        OAuthRefreshToken.used_at.is_(None),
+        OAuthRefreshToken.expires_at > now,
+    )
+    live_access = select(OAuthAccessToken.grant_id).where(
+        OAuthAccessToken.grant_id == grant_id, OAuthAccessToken.expires_at > now
+    )
+    return bool(await session.scalar(select(exists(live_refresh) | exists(live_access))))
+
+
+async def _connection_dict(
+    session: AsyncSession, grant: OAuthGrant, key: FriendApiKey, client: OAuthClient
+) -> dict[str, Any]:
+    courses = [course for course in grant.course_scopes if course in key.course_scopes]
+    key_status = friend_key_status(key)
+    if grant.revoked_at is not None:
+        status = "revoked"
+    elif key_status != "active":
+        status = f"key_{key_status}"
+    elif not await _has_live_token(session, grant.id):
+        status = "expired"
+    else:
+        status = "active" if courses else "no_courses"
+    return {
+        "id": str(grant.id),
+        "client_id": client.client_id,
+        "client_name": client.name,
+        "course_scopes": list(grant.course_scopes),
+        "effective_course_scopes": courses,
+        "created_at": grant.created_at.isoformat(),
+        "last_used_at": grant.last_used_at.isoformat() if grant.last_used_at else None,
+        "status": status,
+    }
+
+
+async def list_connections(session: AsyncSession, key_id: uuid.UUID | str) -> list[dict[str, Any]]:
+    key = await get_friend_key(session, key_id)
+    rows = await session.execute(
+        select(OAuthGrant, OAuthClient)
+        .join(OAuthClient, OAuthClient.id == OAuthGrant.client_id)
+        .where(OAuthGrant.friend_key_id == key.id)
+        .order_by(OAuthGrant.created_at.desc(), OAuthGrant.id)
+    )
+    return [await _connection_dict(session, grant, key, client) for grant, client in rows.all()]
+
+
+async def revoke_connection(
+    session: AsyncSession,
+    key_id: uuid.UUID | str,
+    connection_id: uuid.UUID | str,
+    *,
+    actor: str,
+    source: str | None = None,
+) -> dict[str, Any]:
+    key = await get_friend_key(session, key_id)
+    try:
+        grant = await session.get(OAuthGrant, uuid.UUID(str(connection_id)))
+    except ValueError as exc:
+        raise _connection_not_found(connection_id) from exc
+    if grant is None or grant.friend_key_id != key.id:
+        raise _connection_not_found(connection_id)
+    client = await session.get(OAuthClient, grant.client_id)
+    assert client is not None  # grants cascade with their client
+    if grant.revoked_at is None:
+        grant.revoked_at = utcnow()
+        audit(
+            session,
+            "oauth.connection_revoke",
+            actor=actor,
+            target=str(grant.id),
+            key_id=str(key.id),
+            key_label=key.label,
+            oauth_client=client.client_id,
+            source=source,
+        )
+        await session.commit()
+    return await _connection_dict(session, grant, key, client)

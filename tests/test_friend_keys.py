@@ -286,7 +286,7 @@ async def test_list_reports_masked_metadata_status_and_last_used(
             "status",
             "secret_masked",
         }
-        assert set(item) == expected
+        assert set(item) == expected | {"active_connections"}
 
     listing_text = (await client.get("/api/friend-keys")).text
     for item in (active, expired, revoked):

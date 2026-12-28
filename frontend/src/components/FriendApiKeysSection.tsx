@@ -22,6 +22,7 @@ import {
   type FriendApiKeyStatus,
   type FriendApiKeyUpdateInput,
 } from "../api";
+import { FriendKeyConnections } from "./FriendKeyConnections";
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -1077,6 +1078,13 @@ export function FriendApiKeysSection() {
                       </div>
                     ) : null}
                   </dl>
+
+                  {item.status === "active" ? (
+                    <FriendKeyConnections
+                      key={item.updated_at}
+                      keyId={item.id}
+                    />
+                  ) : null}
                 </li>
               );
             })}

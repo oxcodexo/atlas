@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import { expect, test, type Page } from "@playwright/test";
 
 const password = process.env.ATLAS_E2E_PASSWORD ?? "atlas-e2e-password";
@@ -224,4 +226,84 @@ test("expired keys show expired status and can be extended", async ({
   await page.getByTestId("friend-key-edit-expiry").fill("2031-06-01T10:00");
   await page.getByTestId("friend-key-edit-save").click();
   await expect(row.getByTestId("friend-key-status")).toHaveText("Active");
+});
+
+async function connectClient(page: Page, key: string): Promise<string> {
+  const redirectUri = "http://127.0.0.1:8010/e2e-callback";
+  const verifier = "e2e-verifier-".repeat(5);
+  const challenge = createHash("sha256").update(verifier).digest("base64url");
+  const hidden = (html: string) =>
+    Object.fromEntries(
+      [...html.matchAll(/type="hidden" name="([^"]+)" value="([^"]*)"/g)].map(
+        (match) => [match[1], match[2]],
+      ),
+    );
+  const authorize = await page.request.get("/authorize", {
+    params: {
+      response_type: "code",
+      client_id: "atlas_client_e2e",
+      redirect_uri: redirectUri,
+      code_challenge: challenge,
+      code_challenge_method: "S256",
+    },
+  });
+  const review = await page.request.post("/consent", {
+    form: { ...hidden(await authorize.text()), api_key: key },
+  });
+  const approved = await page.request.post("/consent", {
+    form: { ...hidden(await review.text()), decision: "approve" },
+    maxRedirects: 0,
+  });
+  const code = new URL(approved.headers()["location"]).searchParams.get("code");
+  const token = await page.request.post("/token", {
+    form: {
+      grant_type: "authorization_code",
+      client_id: "atlas_client_e2e",
+      code: code ?? "",
+      redirect_uri: redirectUri,
+      code_verifier: verifier,
+    },
+  });
+  expect(token.status()).toBe(200);
+  return (await token.json()).refresh_token;
+}
+
+test("owner revokes one OAuth connection from Settings", async ({ page }) => {
+  await login(page);
+  await page.goto("/settings");
+  const label = `Connected key ${Date.now()}`;
+  await page.getByTestId("friend-key-label").fill(label);
+  await page.getByTestId("friend-key-course-ada").check();
+  await page.getByTestId("friend-key-create-submit").click();
+  const secret = await page.getByTestId("friend-key-secret-value").inputValue();
+  const first = await connectClient(page, secret);
+  const second = await connectClient(page, secret);
+
+  const row = page.getByTestId("friend-key-row").filter({ hasText: label });
+  await row.getByTestId("friend-key-connections-toggle").click();
+  const connections = row.getByTestId("friend-key-connection");
+  await expect(connections).toHaveCount(2);
+  await expect(connections.first()).toContainText("E2E client");
+  await expect(row.getByTestId("friend-key-connections")).toContainText(
+    "authorize again",
+  );
+
+  // Newest first, so this revokes the second connection.
+  const revoke = connections.first().getByTestId("friend-key-connection-revoke");
+  await revoke.click();
+  await expect(revoke).toHaveText("Confirm revoke");
+  await revoke.click();
+  await expect(connections).toHaveCount(1);
+  await expect(row.getByTestId("friend-key-status")).toHaveText("Active");
+
+  const refresh = (token: string) =>
+    page.request.post("/token", {
+      form: {
+        grant_type: "refresh_token",
+        client_id: "atlas_client_e2e",
+        refresh_token: token,
+      },
+    });
+  expect((await refresh(second)).status()).toBe(400);
+  expect((await refresh(first)).status()).toBe(200);
 });
