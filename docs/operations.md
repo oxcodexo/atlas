@@ -466,6 +466,13 @@ it needs outbound https), Dynamic Client Registration at `/register` (limited to
 Loopback `http` redirect URIs match on any port; all others must match exactly.
 Dynamically registered clients are not purged.
 
+Each friend key may make 60 requests a minute to the MCP endpoint
+(`ATLAS_FRIEND_RATE_LIMIT_PER_MINUTE`), shared by the key and its OAuth
+connections; above that the answer is `429` with `Retry-After`. Token lifetimes
+are `ATLAS_OAUTH_ACCESS_TOKEN_SECONDS` and `ATLAS_OAUTH_REFRESH_TOKEN_SECONDS`.
+The audit log records tool calls, rate-limit denials, key and connection changes,
+and rejected credentials (at most 10 per address every five minutes).
+
 ## Code sandbox
 
 `make dev` and `make up` build `atlas-sandbox:0.1.0` from

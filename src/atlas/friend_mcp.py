@@ -8,7 +8,9 @@ credential, and never mutates internal tool definitions or owner data.
 
 from __future__ import annotations
 
+import json
 import logging
+import re
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -29,7 +31,7 @@ from atlas.config import Settings
 from atlas.evidence import citation_anchor
 from atlas.formats import SourceFormat
 from atlas.friend_guidance import FRIEND_INSTRUCTIONS, FRIEND_USAGE_PROMPT
-from atlas.friend_keys import resolve_friend_key
+from atlas.friend_keys import FRIEND_KEY_PREFIX, resolve_friend_key
 from atlas.mcp import (
     MCPAuthError,
     MCPToolError,
@@ -105,6 +107,38 @@ from atlas.wiki import (
 )
 
 logger = logging.getLogger("atlas.friend_mcp")
+
+# Anything shaped like a credential this service issues.
+_SECRET_PATTERN = re.compile(r"atlas_[a-z]{2}_[A-Za-z0-9_-]+")
+# How much of a refused request is read to name the tool it asked for.
+_MAX_PEEK_BYTES = 64 * 1024
+# Rejected credentials recorded per address in each window.
+_AUTH_AUDIT_LIMIT = 10
+_AUTH_AUDIT_WINDOW_SECONDS = 300
+
+
+def _safe_name(value: str) -> str:
+    """A caller-chosen name, fit for the audit log."""
+    return _SECRET_PATTERN.sub("[redacted]", value)[:100]
+
+
+async def _requested_tool(receive: Receive) -> str | None:
+    """The tool a ``tools/call`` request names, if it is one."""
+    body = bytearray()
+    more = True
+    while more and len(body) <= _MAX_PEEK_BYTES:
+        message = await receive()
+        body += message.get("body", b"")
+        more = message.get("more_body", False)
+    try:
+        payload = json.loads(body)
+        if payload["method"] != "tools/call":
+            return None
+        name = payload["params"]["name"]
+    except (ValueError, KeyError, TypeError, RecursionError):
+        return None
+    return name if isinstance(name, str) else None
+
 
 FRIEND_PAGE_TYPES = ("concept", "source", "synthesis", "report")
 FriendPageType = Literal["concept", "source", "synthesis", "report"]
@@ -1064,7 +1098,7 @@ class FriendMCPEndpoint:
             "key_id": principal.key_id,
             "key_label": principal.label,
             "auth_type": principal.auth_type,
-            "tool": params.name,
+            "tool": _safe_name(params.name),
             "status": status,
             **_audit_target(arguments),
         }
@@ -1091,14 +1125,14 @@ class FriendMCPEndpoint:
                     actor=principal.actor,
                     action="mcp.tool_call",
                     target_type="mcp_tool",
-                    target_id=params.name,
+                    target_id=_safe_name(params.name),
                     details=details,
                 )
         except Exception:
             # Auditing is best-effort and must never change a tool outcome.
             logger.exception(
                 "friend MCP tool call audit failed",
-                extra={"tool": params.name, "key_id": principal.key_id},
+                extra={"tool": _safe_name(params.name), "key_id": principal.key_id},
             )
 
     async def _call_tool(
@@ -1127,7 +1161,9 @@ class FriendMCPEndpoint:
             )
             return _error_result(exc)
         except Exception:
-            logger.exception("unexpected friend MCP tool failure", extra={"tool": params.name})
+            logger.exception(
+                "unexpected friend MCP tool failure", extra={"tool": _safe_name(params.name)}
+            )
             await self._audit_tool_call(
                 principal,
                 params,
@@ -1190,6 +1226,70 @@ class FriendMCPEndpoint:
             auth_type="api_key",
         )
 
+    async def _audit_refusal(
+        self, *, actor: str, action: str, target_id: str, details: dict[str, Any]
+    ) -> None:
+        """Best-effort record of a request refused before reaching a tool."""
+        try:
+            async with self.app.state.db.session() as session:
+                await _audit_write(
+                    session,
+                    actor=actor,
+                    action=action,
+                    target_type="mcp_tool" if action == "mcp.tool_call" else "mcp",
+                    target_id=target_id,
+                    details=details,
+                )
+        except Exception:
+            logger.exception("friend MCP refusal audit failed", extra={"action": action})
+
+    async def _audit_auth_failure(self, scope: Scope, authorization: str) -> None:
+        client = scope.get("client")
+        address = client[0] if client else "unknown"
+        if self.app.state.oauth_limiter.retry_after(
+            f"auth-audit:{address}",
+            limit=_AUTH_AUDIT_LIMIT,
+            window_seconds=_AUTH_AUDIT_WINDOW_SECONDS,
+        ):
+            return
+        token = authorization.partition(" ")[2].strip()
+        if token.startswith(ACCESS_TOKEN_PREFIX):
+            credential = "oauth"
+        elif token.startswith(FRIEND_KEY_PREFIX):
+            credential = "api_key"
+        else:
+            credential = "unknown"
+        await self._audit_refusal(
+            actor="anonymous",
+            action="mcp.auth_failed",
+            target_id="mcp",
+            details={
+                "credential": credential,
+                "error_code": "mcp.unauthorized",
+                "address": address,
+            },
+        )
+
+    async def _audit_rate_limit(self, principal: FriendPrincipal, receive: Receive) -> None:
+        tool = await _requested_tool(receive)
+        details: dict[str, Any] = {
+            "key_id": principal.key_id,
+            "key_label": principal.label,
+            "auth_type": principal.auth_type,
+            "status": "error",
+            "error_code": "mcp.rate_limited",
+        }
+        if principal.oauth_client is not None:
+            details["oauth_client"] = principal.oauth_client
+        if tool is not None:
+            details["tool"] = _safe_name(tool)
+        await self._audit_refusal(
+            actor=principal.actor,
+            action="mcp.tool_call" if tool is not None else "mcp.rate_limited",
+            target_id=_safe_name(tool) if tool is not None else "mcp",
+            details=details,
+        )
+
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
             return
@@ -1197,6 +1297,10 @@ class FriendMCPEndpoint:
         try:
             principal = await self._authenticate(headers.get("authorization"))
         except MCPAuthError as exc:
+            # No header at all is how OAuth discovery starts, not a failure.
+            authorization = headers.get("authorization")
+            if exc.status_code == 401 and authorization is not None:
+                await self._audit_auth_failure(scope, authorization)
             await _send_error(
                 scope,
                 receive,
@@ -1207,6 +1311,21 @@ class FriendMCPEndpoint:
                 headers={"WWW-Authenticate": self.challenge_header}
                 if exc.status_code == 401
                 else None,
+            )
+            return
+        wait = self.app.state.friend_rate_limiter.retry_after(
+            principal.key_id, per_minute=self.settings.friend_rate_limit_per_minute
+        )
+        if wait:
+            await self._audit_rate_limit(principal, receive)
+            await _send_error(
+                scope,
+                receive,
+                send,
+                status_code=429,
+                code="mcp.rate_limited",
+                message="Too many requests for this key. Try again shortly.",
+                headers={"Retry-After": str(wait)},
             )
             return
         scope["atlas_friend_principal"] = principal

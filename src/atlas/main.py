@@ -35,6 +35,7 @@ from atlas.config import Settings, get_settings
 from atlas.db import Database
 from atlas.embeddings import EmbeddingService
 from atlas.errors import ApiError, error_payload
+from atlas.friend_limits import TokenBucketLimiter
 from atlas.friend_mcp import FriendMCPEndpoint
 from atlas.health import HealthChecker
 from atlas.logging import configure_logging
@@ -137,6 +138,7 @@ def create_app(
     app.include_router(oauth.router)
     app.state.oauth_limiter = SlidingWindowLimiter()
     app.state.client_metadata = ClientMetadataFetcher()
+    app.state.friend_rate_limiter = TokenBucketLimiter()
     app.include_router(sources.router)
     app.include_router(search.router)
     app.include_router(wiki.router)

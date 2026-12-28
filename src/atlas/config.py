@@ -78,6 +78,8 @@ class Settings(BaseSettings):
     oauth_refresh_token_seconds: int = 30 * 24 * 3600
     oauth_consent_max_attempts: int = 10
     oauth_consent_window_seconds: int = 300
+    # Requests to the friend MCP endpoint, per friend key.
+    friend_rate_limit_per_minute: int = Field(default=60, ge=1)
     # Dynamic registration, per address and across all addresses.
     oauth_register_max_attempts: int = 10
     oauth_register_global_max_attempts: int = 100
