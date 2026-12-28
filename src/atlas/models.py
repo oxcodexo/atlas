@@ -141,13 +141,15 @@ class FriendApiKey(Base):
 
 
 class OAuthClient(Base):
-    """A pre-registered OAuth client of the friend MCP authorization server."""
+    """A client of the friend MCP authorization server."""
 
     __tablename__ = "oauth_clients"
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
-    client_id: Mapped[str] = mapped_column(String(64), unique=True)
+    client_id: Mapped[str] = mapped_column(String(512), unique=True)
     name: Mapped[str] = mapped_column(String(120))
+    # "manual", "dcr" (dynamic registration), or "cimd" (metadata document URL)
+    registration: Mapped[str] = mapped_column(String(8), default="manual", server_default="manual")
     redirect_uris: Mapped[list[str]] = mapped_column(JSONB)
     secret_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(

@@ -16,9 +16,9 @@ from collections import defaultdict, deque
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any
-from urllib.parse import urlsplit
 
 from sqlalchemy import exists, select, update
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from atlas.errors import ApiError
@@ -33,18 +33,11 @@ from atlas.models import (
     OAuthRefreshToken,
     utcnow,
 )
+from atlas.oauth_clients import ClientMetadata, OAuthError, check_redirect_uri
 from atlas.security import Security
 
 ACCESS_TOKEN_PREFIX = "atlas_at_"
 REFRESH_TOKEN_PREFIX = "atlas_rt_"
-
-
-class OAuthError(Exception):
-    def __init__(self, error: str, description: str, status_code: int = 400) -> None:
-        super().__init__(description)
-        self.error = error
-        self.description = description
-        self.status_code = status_code
 
 
 @dataclass(frozen=True)
@@ -93,25 +86,10 @@ def audit(
             actor=actor[:64],
             action=action,
             target_type="oauth",
-            target_id=target,
+            target_id=target[:200],
             details=details,
         )
     )
-
-
-def _check_redirect_uri(uri: str) -> str:
-    parsed = urlsplit(uri)
-    loopback = parsed.hostname in {"localhost", "127.0.0.1", "::1"}
-    if (
-        parsed.fragment
-        or not parsed.netloc
-        or not (parsed.scheme == "https" or (parsed.scheme == "http" and loopback))
-    ):
-        raise OAuthError(
-            "invalid_redirect_uri",
-            f"Redirect URIs must be https (or loopback http) without a fragment: {uri}",
-        )
-    return uri
 
 
 async def create_client(
@@ -128,7 +106,7 @@ async def create_client(
     row = OAuthClient(
         client_id=f"atlas_client_{secrets.token_urlsafe(16)}",
         name=name.strip(),
-        redirect_uris=[_check_redirect_uri(uri) for uri in redirect_uris],
+        redirect_uris=[check_redirect_uri(uri) for uri in redirect_uris],
         secret_hash=Security.token_hash(secret) if secret else None,
     )
     session.add(row)
@@ -142,6 +120,44 @@ async def create_client(
     )
     await session.commit()
     return row, secret
+
+
+async def register_client(
+    session: AsyncSession, metadata: ClientMetadata
+) -> tuple[OAuthClient, str | None]:
+    """Store a dynamically registered client, returning any secret once."""
+    secret = f"atlas_cs_{secrets.token_urlsafe(32)}" if metadata.auth_method != "none" else None
+    row = OAuthClient(
+        client_id=f"atlas_client_{secrets.token_urlsafe(16)}",
+        name=metadata.name,
+        redirect_uris=metadata.redirect_uris,
+        secret_hash=Security.token_hash(secret) if secret else None,
+        registration="dcr",
+    )
+    session.add(row)
+    audit(
+        session,
+        "oauth.client_register",
+        actor="oauth",
+        target=row.client_id,
+        client_name=row.name,
+        confidential=secret is not None,
+    )
+    await session.commit()
+    return row, secret
+
+
+async def _store_metadata_client(session: AsyncSession, client: OAuthClient) -> OAuthClient:
+    """Persist a metadata-document client once a friend has approved it."""
+    values = {"name": client.name, "redirect_uris": client.redirect_uris}
+    await session.execute(
+        insert(OAuthClient)
+        .values(id=uuid.uuid4(), client_id=client.client_id, registration="cimd", **values)
+        .on_conflict_do_update(index_elements=[OAuthClient.client_id], set_=values)
+    )
+    stored = await find_client(session, client.client_id)
+    assert stored is not None
+    return stored
 
 
 async def find_client(session: AsyncSession, client_id: str) -> OAuthClient | None:
@@ -159,6 +175,8 @@ async def issue_code(
     code_challenge: str,
     ttl_seconds: int,
 ) -> str:
+    if client.registration == "cimd":
+        client = await _store_metadata_client(session, client)
     code = f"atlas_ac_{secrets.token_urlsafe(32)}"
     session.add(
         OAuthAuthorizationCode(

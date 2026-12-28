@@ -136,7 +136,6 @@ async def test_metadata_advertises_only_what_exists(
         assert meta["code_challenge_methods_supported"] == ["S256"]
         assert meta["authorization_response_iss_parameter_supported"] is True
         assert "ada" in meta["scopes_supported"]
-        assert "registration_endpoint" not in meta
         assert "revocation_endpoint" not in meta
 
 

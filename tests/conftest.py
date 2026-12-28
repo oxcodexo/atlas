@@ -638,7 +638,8 @@ async def clean_database(postgres_url: str, settings: Settings) -> AsyncIterator
                 "concept_mastery, wiki_links, wiki_evidence, "
                 "wiki_pages, embedding_cache, chunk_embeddings, wiki_page_embeddings, "
                 "review_items, quiz_progress, quiz_attempts, quiz_items, quizzes, "
-                "audit_log, mcp_tokens, friend_api_keys, backup_runs, restore_tests, usage_events "
+                "audit_log, mcp_tokens, friend_api_keys, oauth_clients, "
+                "backup_runs, restore_tests, usage_events "
                 "RESTART IDENTITY CASCADE"
             )
         )

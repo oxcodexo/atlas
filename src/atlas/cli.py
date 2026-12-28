@@ -31,7 +31,8 @@ from atlas.friend_keys import (
 )
 from atlas.mcp_tokens import McpTokenError, rotate_mcp_token, token_status
 from atlas.models import BackupRun, WorkerHeartbeat
-from atlas.oauth import OAuthError, create_client, list_connections, revoke_connection
+from atlas.oauth import create_client, list_connections, revoke_connection
+from atlas.oauth_clients import OAuthError
 from atlas.scopes import COURSE_CODES, MCP_SCOPES
 from atlas.security import Security
 from atlas.serialization import backup_dict, restore_test_dict
