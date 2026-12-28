@@ -46,7 +46,7 @@ opt-in Caddy edge service in Compose:
   - `auth.<base>` serves only
     `/.well-known/oauth-authorization-server`,
     `/.well-known/openid-configuration`, `/authorize`, `/consent`, `/token`,
-    `/register`, and `/revoke`.
+    and `/register`.
   - `ctrl.<base>` proxies `gateway:18789` including WebSocket upgrades.
   - `sandbox.<base>` proxies only `gateway:18790` for the widget sandbox; it
     keeps the distinct sandbox origin and omits frame-blocking headers and

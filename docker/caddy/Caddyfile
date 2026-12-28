@@ -95,7 +95,7 @@ auth.{$ATLAS_DUCKDNS_BASE:localhost} {
 	import frame_deny
 	import strip_forwarded_headers
 
-	@auth_allowed path /.well-known/oauth-authorization-server /.well-known/openid-configuration /authorize /consent /token /register /revoke
+	@auth_allowed path /.well-known/oauth-authorization-server /.well-known/openid-configuration /authorize /consent /token /register
 	handle @auth_allowed {
 		rate_limit {
 			zone auth_oauth {

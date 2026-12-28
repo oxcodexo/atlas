@@ -179,7 +179,7 @@ are never published.
 |---|---|---|
 | `https://study.atlas-demo.duckdns.org` | `study:8000` | Study SPA and `/api/*` owner auth, `/login`, `/connect`, `/assets/*`, `/health`, and the SPA's client routes; `/mcp`, `/mcp/*`, `/docs`, `/redoc`, and `/openapi.json` are blocked |
 | `https://mcp.atlas-demo.duckdns.org/mcp` | `study:8000` | Exact `/mcp`, `/.well-known/oauth-protected-resource/mcp`, and `/.well-known/oauth-protected-resource` |
-| `https://auth.atlas-demo.duckdns.org` | `study:8000` | Exact OAuth metadata and flow endpoints: `/.well-known/oauth-authorization-server`, `/.well-known/openid-configuration`, `/authorize`, `/consent`, `/token`, `/register`, `/revoke` |
+| `https://auth.atlas-demo.duckdns.org` | `study:8000` | Exact OAuth metadata and flow endpoints: `/.well-known/oauth-authorization-server`, `/.well-known/openid-configuration`, `/authorize`, `/consent`, `/token`, `/register` |
 | `https://ctrl.atlas-demo.duckdns.org` | `gateway:18789` | OpenClaw Control UI, including WebSocket upgrades, with an edge rate limit |
 | `https://sandbox.atlas-demo.duckdns.org` | `gateway:18790` | OpenClaw widget sandbox only, on its distinct origin, without frame-blocking headers or a rate limit |
 
@@ -274,9 +274,10 @@ the gateway's Control UI allowed origins and is the target of the Study app's
 `mcp.apps.sandboxOrigin` for pinned widget iframes. The loopback defaults
 remain in place when `ATLAS_DUCKDNS_BASE` is blank or `localhost`. Explicit
 non-empty origin values override the derivation after validation as exact
-`http(s)` origins with no path, query, or credentials; use
-`ATLAS_EXTRA_ALLOWED_ORIGINS` only for additional exact comma-separated
-origins. The values returned by
+`http(s)` origins with no path, query, or credentials; values are trimmed,
+their scheme and host lowercased, and a trailing slash removed so browser
+origin checks match. Use `ATLAS_EXTRA_ALLOWED_ORIGINS` only for additional
+exact comma-separated origins. The values returned by
 `https://study.atlas-demo.duckdns.org/api/config` are the resolved origins.
 
 If you change the public origin variables, recreate Study, worker, gateway,
@@ -407,8 +408,8 @@ Run these checks from a machine outside the VPS network:
 - [ ] MCP and auth allowlists: `https://mcp.atlas-demo.duckdns.org/mcp` and
       `/.well-known/oauth-protected-resource/mcp` are reachable while other MCP
       paths return 404; `https://auth.atlas-demo.duckdns.org` exposes only the
-      listed metadata, authorize, consent, token, register, and revoke paths
-      and returns 404 for other paths.
+      listed metadata, authorize, consent, token, and register paths and
+      returns 404 for other paths.
 - [ ] Owner login: open `https://study.atlas-demo.duckdns.org/`, log in with the
       owner password, confirm **Wiki** loads, and inspect the `atlas_session`
       cookie for `Secure`, `HttpOnly`, and `SameSite=Lax` and the `atlas_csrf`
@@ -450,9 +451,11 @@ already-used refresh token revokes that connection (`oauth.refresh_reuse` in the
 audit log), and the friend has to connect again.
 
 Narrowing a key's courses applies to its tokens at once. Added courses need a new
-authorization. Revoking or expiring the key stops every connection; extending an
-expired key makes its unexpired tokens work again, so revoke a key you no longer
-trust. Revoke a single connection in Settings or with:
+authorization. Revoking or expiring the key stops every connection immediately.
+Expiry is permanent for existing credentials: extending an expired key does not
+make its old tokens or connections work again, so issue a new key if access is
+still needed, and revoke a key you no longer trust. Revoke a single connection
+in Settings or with:
 
 ```bash
 atlas friend-key-connection-list KEY_ID
@@ -464,7 +467,6 @@ Document (the `client_id` is an https URL that the study service downloads, so
 it needs outbound https), Dynamic Client Registration at `/register` (limited to
 10 per address and 100 overall per hour), or `atlas oauth-client-create`.
 Loopback `http` redirect URIs match on any port; all others must match exactly.
-Dynamically registered clients are not purged.
 
 Each friend key may make 60 requests a minute to the MCP endpoint
 (`ATLAS_FRIEND_RATE_LIMIT_PER_MINUTE`), shared by the key and its OAuth
@@ -472,6 +474,11 @@ connections; above that the answer is `429` with `Retry-After`. Token lifetimes
 are `ATLAS_OAUTH_ACCESS_TOKEN_SECONDS` and `ATLAS_OAUTH_REFRESH_TOKEN_SECONDS`.
 The audit log records tool calls, rate-limit denials, key and connection changes,
 and rejected credentials (at most 10 per address every five minutes).
+
+Rate-limit and rejected-credential abuse-limiter buckets are held in process
+memory: they are per Study process and reset on reload or restart. Dynamically
+registered OAuth clients, expired authorization codes, and expired or revoked
+OAuth tokens and connections are not currently purged from the database.
 
 ## Code sandbox
 

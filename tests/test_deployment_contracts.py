@@ -279,8 +279,8 @@ def test_caddyfile_mcp_and_auth_hosts_route_only_exact_oauth_paths() -> None:
         "/consent",
         "/token",
         "/register",
-        "/revoke",
     }
+    assert "/revoke" not in auth
     assert "reverse_proxy study:8000" in auth
     assert "handle @auth_allowed" in auth
     assert "handle {\n\t\trespond 404" in auth
@@ -412,6 +412,7 @@ def test_operations_docs_cover_vps_duckdns_caddy_ssh_and_verification() -> None:
         "Strict-Transport-Security",
     ):
         assert phrase in docs, phrase
+    assert "/revoke" not in docs
     assert "docker compose port study 8000" not in docs
     assert ("tail" + "scale") not in docs.casefold()
 

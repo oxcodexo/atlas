@@ -122,9 +122,13 @@ docker compose up -d caddy
 Caddy obtains automatic Let's Encrypt HTTP-01 certificates for `study`, `mcp`,
 `auth`, `ctrl`, and `sandbox` under that base and proxies only the exact paths
 listed in the [operations guide](docs/operations.md#public-deployment-with-duckdns-and-caddy).
-`ATLAS_PUBLIC_BASE_URL`, `ATLAS_CONTROL_UI_ORIGIN`, and `ATLAS_SANDBOX_ORIGIN`
-derive as `https://study.<base>.duckdns.org`, `https://ctrl.<base>.duckdns.org`,
-and `https://sandbox.<base>.duckdns.org` unless explicitly overridden. HTTPS
+Blank public-origin settings derive all five HTTPS origins from the base:
+`ATLAS_PUBLIC_BASE_URL` (study), `ATLAS_MCP_ORIGIN` (mcp), `ATLAS_AUTH_ORIGIN`
+(auth), `ATLAS_CONTROL_UI_ORIGIN` (ctrl), and `ATLAS_SANDBOX_ORIGIN`
+(sandbox) become `https://<name>.<base>.duckdns.org` unless explicitly
+overridden; see the
+[operations guide](docs/operations.md#configure-public-origins) for exact
+values and validation rules. HTTPS
 sessions get Secure cookies, citation links use the public Study origin, and
 the gateway allowlist includes the public Control UI origin. The Caddy edge
 adds HSTS and security headers, rate-limits public login and Control UI traffic,
@@ -639,7 +643,9 @@ confirmation guard and course-move wiki redirects, sensitivity badges, wiki
 search-first home and create dialogs, wiki create/edit/approve/search, wiki
 deletion with impact and deleted-link state, review approve and
 request-changes flows, saved quiz/attempt history and starter-code feedback,
-hybrid search filters and citation deep links, and logout.
+hybrid search filters and citation deep links, friend key management and
+Settings OAuth connection revocation, the public `/connect` page and copyable
+prompt, public Study/Control UI origin links, and logout.
 
 ## API and security
 

@@ -78,6 +78,52 @@ EOF
   chmod 600 "$plugin_dir/.mcp.json"
 done
 
+# Match Study's origin validation: trim surrounding whitespace, lowercase the
+# scheme and host, and drop a single trailing slash. Any other path, query,
+# fragment, or credentials are rejected at startup instead of silently
+# configuring an origin the browser will never send.
+normalize_origin() {
+  value=$(printf '%s' "$1" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
+  name=$2
+  case "$value" in
+    ""|*[[:space:]]*|*[[:cntrl:]]*)
+      echo "gateway-entrypoint: $name must be a single http(s) origin" >&2
+      return 1
+      ;;
+    *://*) ;;
+    *)
+      echo "gateway-entrypoint: $name must include an http(s) scheme" >&2
+      return 1
+      ;;
+  esac
+  scheme=$(printf '%s' "${value%%://*}" | tr '[:upper:]' '[:lower:]')
+  case "$scheme" in
+    http|https) ;;
+    *)
+      echo "gateway-entrypoint: $name must use http or https" >&2
+      return 1
+      ;;
+  esac
+  netloc=${value#*://}
+  case "$netloc" in
+    *\?*|*\#*|*@*|:*|*:|"")
+      echo "gateway-entrypoint: $name must be an origin without credentials, query, or fragment" >&2
+      return 1
+      ;;
+  esac
+  case "$netloc" in
+    */) netloc=${netloc%/} ;;
+  esac
+  case "$netloc" in
+    ""|*/*)
+      echo "gateway-entrypoint: $name must be an origin without a path" >&2
+      return 1
+      ;;
+  esac
+  netloc=$(printf '%s' "$netloc" | tr '[:upper:]' '[:lower:]')
+  printf '%s://%s' "$scheme" "$netloc"
+}
+
 # Derive generic public origins from the DuckDNS base unless the operator set
 # exact overrides. Compose passes blank values when .env leaves them unset, so
 # do not trust an empty environment value as an origin.
@@ -93,10 +139,14 @@ fi
 control_ui_origin=$(printenv ATLAS_CONTROL_UI_ORIGIN || true)
 if [ -z "$control_ui_origin" ]; then
   control_ui_origin="$derived_control_ui_origin"
+else
+  control_ui_origin=$(normalize_origin "$control_ui_origin" ATLAS_CONTROL_UI_ORIGIN)
 fi
 sandbox_origin=$(printenv ATLAS_SANDBOX_ORIGIN || true)
 if [ -z "$sandbox_origin" ]; then
   sandbox_origin="$derived_sandbox_origin"
+else
+  sandbox_origin=$(normalize_origin "$sandbox_origin" ATLAS_SANDBOX_ORIGIN)
 fi
 export ATLAS_CONTROL_UI_ORIGIN="$control_ui_origin"
 export ATLAS_SANDBOX_ORIGIN="$sandbox_origin"

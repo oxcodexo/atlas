@@ -11,6 +11,7 @@ from __future__ import annotations
 import fnmatch
 import importlib.util
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -463,6 +464,83 @@ def test_entrypoint_generates_one_token_scoped_bundle_per_agent() -> None:
     assert set(plugins["entries"]) == {
         "atlas-scope-guard",
         *(f"atlas-mcp-{scope}" for scope in AGENT_IDS),
+    }
+
+
+def run_gateway_entrypoint(tmp_path: Path, overrides: dict[str, str]) -> dict[str, str]:
+    """Run the entrypoint in a temp tree with a stub node that echoes origins."""
+
+    openclaw_root = tmp_path / "openclaw"
+    openclaw_root.mkdir()
+    workspaces = tmp_path / "workspaces"
+    for scope in AGENT_IDS:
+        source = workspaces / scope
+        source.mkdir(parents=True)
+        (source / "AGENTS.md").write_text(scope, encoding="utf-8")
+
+    script = ENTRYPOINT_PATH.read_text(encoding="utf-8")
+    rewritten = script.replace("/home/node/.openclaw", str(openclaw_root)).replace(
+        "/opt/atlas/workspaces", str(workspaces)
+    )
+    entrypoint = tmp_path / "gateway-entrypoint.sh"
+    entrypoint.write_text(rewritten, encoding="utf-8")
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    node = bin_dir / "node"
+    node.write_text(
+        "#!/bin/sh\n"
+        "printf 'ATLAS_CONTROL_UI_ORIGIN=%s\\n' \"$ATLAS_CONTROL_UI_ORIGIN\"\n"
+        "printf 'ATLAS_SANDBOX_ORIGIN=%s\\n' \"$ATLAS_SANDBOX_ORIGIN\"\n",
+        encoding="utf-8",
+    )
+    node.chmod(0o755)
+
+    env = {
+        "PATH": f"{bin_dir}:{os.environ.get('PATH', '/usr/bin:/bin')}",
+        "HOME": str(tmp_path),
+        **{f"ATLAS_{scope.upper()}_MCP_TOKEN": f"{scope}-token" for scope in AGENT_IDS},
+        **overrides,
+    }
+    result = subprocess.run(
+        ["sh", str(entrypoint)],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    return dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
+
+
+def test_entrypoint_normalizes_explicit_origin_overrides_like_study(tmp_path: Path) -> None:
+    origins = run_gateway_entrypoint(
+        tmp_path,
+        {
+            "ATLAS_DUCKDNS_BASE": "atlas-demo.duckdns.org",
+            "ATLAS_CONTROL_UI_ORIGIN": "  HTTPS://CTRL.Example.TEST/  ",
+            "ATLAS_SANDBOX_ORIGIN": "Https://Sandbox.Example.Test:9443/",
+        },
+    )
+
+    assert origins == {
+        "ATLAS_CONTROL_UI_ORIGIN": "https://ctrl.example.test",
+        "ATLAS_SANDBOX_ORIGIN": "https://sandbox.example.test:9443",
+    }
+
+
+def test_entrypoint_derives_origins_when_overrides_are_blank(tmp_path: Path) -> None:
+    origins = run_gateway_entrypoint(
+        tmp_path,
+        {
+            "ATLAS_DUCKDNS_BASE": "Atlas-Demo.DuckDNS.org",
+            "ATLAS_CONTROL_UI_ORIGIN": "",
+            "ATLAS_SANDBOX_ORIGIN": "",
+        },
+    )
+
+    assert origins == {
+        "ATLAS_CONTROL_UI_ORIGIN": "https://ctrl.atlas-demo.duckdns.org",
+        "ATLAS_SANDBOX_ORIGIN": "https://sandbox.atlas-demo.duckdns.org",
     }
 
 

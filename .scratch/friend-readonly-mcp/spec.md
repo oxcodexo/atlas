@@ -1,6 +1,6 @@
 # Shared read-only MCP for friends
 
-Status: ready-for-agent
+Status: done
 Feature: friend-readonly-mcp
 Date: 2026-12-26
 

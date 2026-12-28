@@ -410,10 +410,11 @@ the loopback-only local stack.
 
 **Public origin** — An exact `http(s)` origin configured or derived for a
 public deployment: `ATLAS_PUBLIC_BASE_URL` (`https://study.<base>`),
-`ATLAS_CONTROL_UI_ORIGIN` (`https://ctrl.<base>`), or `ATLAS_SANDBOX_ORIGIN`
-(`https://sandbox.<base>`). Blank values derive from `ATLAS_DUCKDNS_BASE`, and
-non-empty overrides are validated as exact origins without paths, queries, or
-credentials.
+`ATLAS_MCP_ORIGIN` (`https://mcp.<base>`), `ATLAS_AUTH_ORIGIN`
+(`https://auth.<base>`), `ATLAS_CONTROL_UI_ORIGIN` (`https://ctrl.<base>`), or
+`ATLAS_SANDBOX_ORIGIN` (`https://sandbox.<base>`). Blank values derive from
+`ATLAS_DUCKDNS_BASE`, and non-empty overrides are validated as exact origins
+without paths, queries, or credentials.
 
 **Friend MCP endpoint** — The public read-only MCP boundary under
 `https://mcp.<base>.duckdns.org/mcp`. It uses friend credentials scoped to
@@ -430,7 +431,7 @@ can authorize an OAuth client through the consent page.
 `https://auth.<base>.duckdns.org`, with metadata at
 `/.well-known/oauth-authorization-server` and
 `/.well-known/openid-configuration` and the exact flow endpoints `/authorize`,
-`/consent`, `/token`, `/register`, and `/revoke`. It requires PKCE S256 and
+`/consent`, `/token`, and `/register`. It requires PKCE S256 and
 lets a friend paste a friend API key on the consent page to authorize a client.
 
 **Gateway** — The OpenClaw Gateway container, exposed on the loopback hosts
