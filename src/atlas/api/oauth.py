@@ -21,6 +21,12 @@ from atlas import oauth
 from atlas.config import Settings
 from atlas.friend_keys import friend_key_status, resolve_friend_key
 from atlas.models import FriendApiKey, OAuthClient
+from atlas.oauth_clients import (
+    OAuthError,
+    is_client_id_url,
+    parse_metadata,
+    redirect_allowed,
+)
 from atlas.scopes import COURSE_CODES
 from atlas.security import Security
 
@@ -78,6 +84,8 @@ async def authorization_server(request: Request) -> dict[str, Any]:
         "issuer": issuer,
         "authorization_endpoint": f"{issuer}/authorize",
         "token_endpoint": f"{issuer}/token",
+        "registration_endpoint": f"{issuer}/register",
+        "client_id_metadata_document_supported": True,
         "response_types_supported": ["code"],
         "grant_types_supported": ["authorization_code", "refresh_token"],
         "code_challenge_methods_supported": ["S256"],
@@ -117,16 +125,55 @@ def _redirect(settings: Settings, redirect_uri: str, **values: str) -> RedirectR
     return RedirectResponse(target, status_code=303, headers={"Cache-Control": "no-store"})
 
 
+def _too_many(request: Request, bucket: str, *, limit: int, window: int) -> int:
+    address = request.client.host if request.client else "unknown"
+    wait: int = request.app.state.oauth_limiter.retry_after(
+        f"{bucket}:{address}", limit=limit, window_seconds=window
+    )
+    return wait
+
+
+async def _find_client(request: Request, client_id: str) -> OAuthClient | Response | None:
+    """A registered client, or one described by the metadata document it names."""
+    if not is_client_id_url(client_id):
+        async with request.app.state.db.session() as session:
+            return await oauth.find_client(session, client_id)
+    settings = _settings(request)
+    fetcher = request.app.state.client_metadata
+    if not fetcher.cached(client_id):
+        wait = _too_many(
+            request,
+            "metadata",
+            limit=settings.oauth_metadata_fetch_max_attempts,
+            window=settings.oauth_consent_window_seconds,
+        )
+        if wait:
+            response = _error_page("Too many attempts. Try again later.", 429)
+            response.headers["Retry-After"] = str(wait)
+            return response
+    try:
+        metadata = await fetcher.fetch(client_id)
+    except OAuthError as exc:
+        return _error_page(exc.description)
+    return OAuthClient(
+        client_id=client_id,
+        name=metadata.name,
+        redirect_uris=metadata.redirect_uris,
+        registration="cimd",
+    )
+
+
 async def _validate(
     request: Request, params: dict[str, str]
 ) -> tuple[OAuthClient, list[str]] | Response:
     """Return the client and requested courses, or the error response to send."""
     settings = _settings(request)
-    async with request.app.state.db.session() as session:
-        client = await oauth.find_client(session, params.get("client_id", ""))
+    client = await _find_client(request, params.get("client_id", ""))
+    if isinstance(client, Response):
+        return client
     redirect_uri = params.get("redirect_uri", "")
     # Until both are known good there is nowhere safe to redirect.
-    if client is None or redirect_uri not in client.redirect_uris:
+    if client is None or not redirect_allowed(client.redirect_uris, redirect_uri):
         return _error_page("This application or its return address is not registered.")
 
     def reject(error: str) -> Response:
@@ -140,7 +187,9 @@ async def _validate(
         return reject("invalid_request")
     if params.get("resource", _resource(settings)) != _resource(settings):
         return reject("invalid_target")
-    scopes = params.get("scope", "").split() or list(COURSE_CODES)
+    # Refresh tokens are always issued, so asking for offline access changes nothing.
+    scopes = [s for s in params.get("scope", "").split() if s != "offline_access"]
+    scopes = scopes or list(COURSE_CODES)
     if not set(scopes) <= set(COURSE_CODES):
         return reject("invalid_scope")
     return client, scopes
@@ -183,9 +232,15 @@ async def authorize(request: Request) -> Response:
         return checked
     settings = _settings(request)
     token = request.cookies.get(CSRF_COOKIE) or secrets.token_urlsafe(32)
+    client = checked[0]
+    identity = (
+        f"<p>Application identified by {html.escape(urlsplit(client.client_id).netloc)}.</p>"
+        if client.registration == "cimd"
+        else ""
+    )
     response = _page(
-        f"<p><strong>{html.escape(checked[0].name)}</strong> wants read-only access to "
-        "shared course material.</p>"
+        f"<p><strong>{html.escape(client.name)}</strong> wants read-only access to "
+        f"shared course material.</p>{identity}"
         '<form method="post" action="/consent">'
         f"{_hidden({**params, 'csrf_token': token})}"
         '<label for="api_key">Your ATLAS API key</label>'
@@ -223,11 +278,11 @@ async def consent(request: Request) -> Response:
     decision = form.get("decision")
 
     if decision is None:
-        address = request.client.host if request.client else "unknown"
-        wait = request.app.state.oauth_limiter.retry_after(
-            f"consent:{address}",
+        wait = _too_many(
+            request,
+            "consent",
             limit=settings.oauth_consent_max_attempts,
-            window_seconds=settings.oauth_consent_window_seconds,
+            window=settings.oauth_consent_window_seconds,
         )
         if wait:
             response = _error_page("Too many attempts. Try again later.", 429)
@@ -309,6 +364,57 @@ def _client_credentials(request: Request, form: dict[str, str]) -> tuple[str, st
     return unquote_plus(client_id), unquote_plus(secret)
 
 
+MAX_REGISTRATION_BYTES = 10 * 1024
+
+
+def _oauth_error(error: str, description: str, status_code: int = 400) -> JSONResponse:
+    return JSONResponse(
+        {"error": error, "error_description": description},
+        status_code=status_code,
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@router.post("/register")
+async def register(request: Request) -> Response:
+    settings = _settings(request)
+    window = settings.oauth_register_window_seconds
+    wait = _too_many(
+        request, "register", limit=settings.oauth_register_max_attempts, window=window
+    ) or request.app.state.oauth_limiter.retry_after(
+        "register", limit=settings.oauth_register_global_max_attempts, window_seconds=window
+    )
+    if wait:
+        response = _oauth_error("temporarily_unavailable", "Too many registrations.", 429)
+        response.headers["Retry-After"] = str(wait)
+        return response
+    body = bytearray()
+    async for chunk in request.stream():
+        body += chunk
+        if len(body) > MAX_REGISTRATION_BYTES:
+            return _oauth_error("invalid_client_metadata", "The request is too large.", 413)
+    try:
+        metadata = parse_metadata(json.loads(body), default_auth_method="client_secret_basic")
+    except OAuthError as exc:
+        return _oauth_error(exc.error, exc.description)
+    except (ValueError, RecursionError):
+        return _oauth_error("invalid_client_metadata", "The request is not valid JSON.")
+    async with request.app.state.db.session() as session:
+        client, secret = await oauth.register_client(session, metadata)
+    result: dict[str, Any] = {
+        "client_id": client.client_id,
+        "client_id_issued_at": int(time.time()),
+        "client_name": client.name,
+        "redirect_uris": client.redirect_uris,
+        "grant_types": metadata.grant_types,
+        "response_types": ["code"],
+        "token_endpoint_auth_method": metadata.auth_method,
+    }
+    if secret:
+        result.update(client_secret=secret, client_secret_expires_at=0)
+    return JSONResponse(result, status_code=201, headers={"Cache-Control": "no-store"})
+
+
 @router.post("/token")
 async def token(request: Request) -> Response:
     settings = _settings(request)
@@ -317,7 +423,7 @@ async def token(request: Request) -> Response:
     try:
         grant_type = form.get("grant_type")
         if grant_type not in ("authorization_code", "refresh_token"):
-            raise oauth.OAuthError("unsupported_grant_type", "That grant type is not supported.")
+            raise OAuthError("unsupported_grant_type", "That grant type is not supported.")
         client_id, client_secret = _client_credentials(request, form)
         async with request.app.state.db.session() as session:
             client = await oauth.find_client(session, client_id)
@@ -327,7 +433,7 @@ async def token(request: Request) -> Response:
                     client.secret_hash, Security.token_hash(client_secret)
                 )
             ):
-                raise oauth.OAuthError("invalid_client", "Client authentication failed.", 401)
+                raise OAuthError("invalid_client", "Client authentication failed.", 401)
             lifetimes = {
                 "access_ttl_seconds": settings.oauth_access_token_seconds,
                 "refresh_ttl_seconds": settings.oauth_refresh_token_seconds,
@@ -351,7 +457,7 @@ async def token(request: Request) -> Response:
                     resource=form.get("resource"),
                     **lifetimes,
                 )
-    except oauth.OAuthError as exc:
+    except OAuthError as exc:
         return JSONResponse(
             {"error": exc.error, "error_description": exc.description},
             status_code=exc.status_code,

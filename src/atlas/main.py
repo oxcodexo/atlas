@@ -41,6 +41,7 @@ from atlas.logging import configure_logging
 from atlas.mcp import MCPEndpoint
 from atlas.middleware import CsrfMiddleware, McpCorsFilterMiddleware, SecurityHeadersMiddleware
 from atlas.oauth import SlidingWindowLimiter
+from atlas.oauth_clients import ClientMetadataFetcher
 from atlas.review import ReviewError
 from atlas.security import Security
 from atlas.wiki import WikiError, WikiService
@@ -135,6 +136,7 @@ def create_app(
     app.include_router(connect.router)
     app.include_router(oauth.router)
     app.state.oauth_limiter = SlidingWindowLimiter()
+    app.state.client_metadata = ClientMetadataFetcher()
     app.include_router(sources.router)
     app.include_router(search.router)
     app.include_router(wiki.router)

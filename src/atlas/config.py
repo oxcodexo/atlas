@@ -78,6 +78,12 @@ class Settings(BaseSettings):
     oauth_refresh_token_seconds: int = 30 * 24 * 3600
     oauth_consent_max_attempts: int = 10
     oauth_consent_window_seconds: int = 300
+    # Dynamic registration, per address and across all addresses.
+    oauth_register_max_attempts: int = 10
+    oauth_register_global_max_attempts: int = 100
+    oauth_register_window_seconds: int = 3600
+    # Metadata-document downloads per address, per consent window.
+    oauth_metadata_fetch_max_attempts: int = 20
 
     argon2_time_cost: int = 3
     argon2_memory_cost: int = 65536

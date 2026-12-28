@@ -459,6 +459,13 @@ atlas friend-key-connection-list KEY_ID
 atlas friend-key-connection-revoke KEY_ID CONNECTION_ID
 ```
 
+Clients register themselves in one of three ways: a Client ID Metadata
+Document (the `client_id` is an https URL that the study service downloads, so
+it needs outbound https), Dynamic Client Registration at `/register` (limited to
+10 per address and 100 overall per hour), or `atlas oauth-client-create`.
+Loopback `http` redirect URIs match on any port; all others must match exactly.
+Dynamically registered clients are not purged.
+
 ## Code sandbox
 
 `make dev` and `make up` build `atlas-sandbox:0.1.0` from
