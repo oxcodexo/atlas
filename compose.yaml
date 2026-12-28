@@ -76,6 +76,9 @@ services:
       ATLAS_EXTRA_ALLOWED_ORIGINS: ${ATLAS_EXTRA_ALLOWED_ORIGINS:-}
       ATLAS_API_DOCS_ENABLED: ${ATLAS_API_DOCS_ENABLED:-false}
       ATLAS_COOKIE_SECURE: ${ATLAS_COOKIE_SECURE:-auto}
+      ATLAS_FRIEND_RATE_LIMIT_PER_MINUTE: ${ATLAS_FRIEND_RATE_LIMIT_PER_MINUTE:-60}
+      ATLAS_OAUTH_ACCESS_TOKEN_SECONDS: ${ATLAS_OAUTH_ACCESS_TOKEN_SECONDS:-3600}
+      ATLAS_OAUTH_REFRESH_TOKEN_SECONDS: ${ATLAS_OAUTH_REFRESH_TOKEN_SECONDS:-2592000}
       # Only the loopback host port is published; the Caddy edge reaches study
       # over the shared edge network. Uvicorn accepts forwarded headers only
       # from loopback and private Docker networks, which covers the trusted

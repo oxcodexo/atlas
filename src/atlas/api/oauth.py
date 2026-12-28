@@ -8,6 +8,7 @@ import hashlib
 import hmac
 import html
 import json
+import logging
 import re
 import secrets
 import time
@@ -30,6 +31,7 @@ from atlas.oauth_clients import (
 from atlas.scopes import COURSE_CODES
 from atlas.security import Security
 
+logger = logging.getLogger("atlas.oauth")
 router = APIRouter(include_in_schema=False)
 
 CSRF_COOKIE = "atlas_consent_csrf"
@@ -415,11 +417,34 @@ async def register(request: Request) -> Response:
     return JSONResponse(result, status_code=201, headers={"Cache-Control": "no-store"})
 
 
+async def _audit_token_denial(request: Request, client_id: str, error: str) -> None:
+    """Best-effort record of a refused token request, capped per address."""
+    if _too_many(request, "token-audit", limit=10, window=300):
+        return
+    try:
+        async with request.app.state.db.session() as session:
+            # Only a registered ID is recorded: callers can paste secrets anywhere.
+            client = await oauth.find_client(session, client_id) if client_id else None
+            known = client.client_id if client else "unknown"
+            oauth.audit(
+                session,
+                "oauth.token_denied",
+                actor="oauth",
+                target=known,
+                oauth_client=known,
+                error_code=error,
+            )
+            await session.commit()
+    except Exception:
+        logger.exception("token denial audit failed")
+
+
 @router.post("/token")
 async def token(request: Request) -> Response:
     settings = _settings(request)
     form = {name: str(value) for name, value in (await request.form()).items()}
     headers = {"Cache-Control": "no-store"}
+    client_id = ""
     try:
         grant_type = form.get("grant_type")
         if grant_type not in ("authorization_code", "refresh_token"):
@@ -458,6 +483,7 @@ async def token(request: Request) -> Response:
                     **lifetimes,
                 )
     except OAuthError as exc:
+        await _audit_token_denial(request, client_id, exc.error)
         return JSONResponse(
             {"error": exc.error, "error_description": exc.description},
             status_code=exc.status_code,
