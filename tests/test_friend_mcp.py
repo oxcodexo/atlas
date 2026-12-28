@@ -607,6 +607,33 @@ async def test_public_friend_mcp_filters_links_evidence_and_sources(
             }
         ],
     )
+    deprecated_target = seed_wiki_page(
+        app,
+        course="ada",
+        page_type="concept",
+        slug="deprecated-target",
+        title="Deprecated target",
+        body="Recursion deprecated target.",
+        status="deprecated",
+    )
+    withdrawn_target = seed_wiki_page(
+        app,
+        course="ada",
+        page_type="concept",
+        slug="withdrawn-target",
+        title="Withdrawn target",
+        body="Recursion withdrawn target.",
+        status="withdrawn",
+    )
+    personal_target = seed_wiki_page(
+        app,
+        course="ada",
+        page_type="concept",
+        slug="personal-target",
+        title="Personal target",
+        body="Recursion personal target.",
+        sensitivity="personal",
+    )
     main_page = seed_wiki_page(
         app,
         course="ada",
@@ -614,9 +641,28 @@ async def test_public_friend_mcp_filters_links_evidence_and_sources(
         slug="main",
         title="Main recursion",
         body=(
-            "Recursion main body. Links "
-            f"[[{visible_target}]], [[{draft_target}]], [[{note_target}]], "
-            f"[[{out_of_scope_target}]], [[{hidden_by_evidence}]]."
+            "Recursion main body. "
+            f"[[{draft_target}|Draft target]] Links "
+            f"[[{visible_target}]], [[{visible_target}|Visible target]], "
+            f"[Visible target](/wiki/{visible_target}), "
+            f"[Visible relative](target.md), "
+            f"[Visible section](/wiki/{visible_target}#recursion), "
+            "[External](https://example.test/recursion), "
+            f"[Visible source](/sources/{visible_source}?page=1), "
+            f"[[{draft_target}|Draft target]], [[{note_target}]], "
+            f"[[{out_of_scope_target}]], [[{hidden_by_evidence}]], "
+            f"[[{deprecated_target}]], [[{withdrawn_target}]], "
+            f"[[{personal_target}]], [[ada.concept.missing]], "
+            f"[Draft target](/wiki/{draft_target}), "
+            f"[Note target](/wiki/{note_target}), "
+            f"[Out of scope target](/wiki/{out_of_scope_target}), "
+            f"[Hidden evidence page](/wiki/{hidden_by_evidence}), "
+            f"[Deprecated target](/wiki/{deprecated_target}), "
+            f"[Withdrawn target](/wiki/{withdrawn_target}), "
+            f"[Personal target](/wiki/{personal_target}), "
+            f"[Draft path](../concepts/draft-target.md), "
+            f"[Hidden source](/sources/{euler_source}?page=1), "
+            f"[Personal source](/sources/{personal_source}?page=1)."
         ),
         sources=[
             {
@@ -644,7 +690,51 @@ async def test_public_friend_mcp_filters_links_evidence_and_sources(
 
     async with friend_client(app, secret, mode="2026-07-28") as client:
         detail = await call_ok(client, "wiki_get", {"page_id": main_page})
-        assert detail["links"] == {visible_target: visible_target}
+        assert detail["links"] == {
+            visible_target: visible_target,
+            "target.md": visible_target,
+        }
+        body = detail["body"]
+        assert detail["snippet"].startswith("Recursion main body.")
+        for preserved in (
+            f"[[{visible_target}]]",
+            f"[[{visible_target}|Visible target]]",
+            f"[Visible target](/wiki/{visible_target})",
+            "[Visible relative](target.md)",
+            f"[Visible section](/wiki/{visible_target}#recursion)",
+            "[External](https://example.test/recursion)",
+            f"[Visible source](/sources/{visible_source}?page=1)",
+        ):
+            assert preserved in body, preserved
+        serialized = json.dumps(detail)
+        for hidden_marker in (
+            draft_target,
+            note_target,
+            out_of_scope_target,
+            hidden_by_evidence,
+            deprecated_target,
+            withdrawn_target,
+            personal_target,
+            euler_source,
+            personal_source,
+            "ada.concept.missing",
+            "Draft target",
+            "Note target",
+            "Out of scope target",
+            "Hidden evidence page",
+            "Deprecated target",
+            "Withdrawn target",
+            "Personal target",
+            "draft-target.md",
+            "note-target.md",
+            "graphs.md",
+            "hidden-evidence.md",
+            "deprecated-target.md",
+            "withdrawn-target.md",
+            "personal-target.md",
+        ):
+            assert hidden_marker not in body, hidden_marker
+            assert hidden_marker not in serialized, hidden_marker
         assert detail["citation_url"] == f"{public_base}/wiki/{main_page}"
         assert [item["source_id"] for item in detail["sources"]] == [visible_source]
         assert [item["source_id"] for item in detail["frontmatter"]["sources"]] == [visible_source]

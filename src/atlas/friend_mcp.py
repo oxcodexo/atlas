@@ -12,9 +12,11 @@ import json
 import logging
 import re
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Literal, cast
+from urllib.parse import unquote
 
 from mcp import MCPError, types
 from mcp.server.context import ServerRequestContext
@@ -98,7 +100,10 @@ from atlas.visibility import (
 )
 from atlas.wiki import (
     COURSE_TITLES,
+    EXTERNAL_LINK_PREFIXES,
+    MARKDOWN_LINK_RE,
     PAGE_TYPES,
+    WIKI_LINK_RE,
     WikiError,
     WikiNotFound,
     WikiService,
@@ -333,6 +338,76 @@ def _filter_source_references(value: Any, visible_source_ids: set[str]) -> Any:
     if isinstance(value, list):
         return [_filter_source_references(item, visible_source_ids) for item in value]
     return value
+
+
+def _link_target_visible(
+    raw_target: str,
+    *,
+    links: Mapping[str, str],
+    visible_page_ids: set[str],
+    visible_source_ids: set[str],
+) -> bool:
+    """Whether one Markdown link target stays inside the friend projection."""
+
+    target = raw_target.strip()
+    if not target:
+        return False
+    if target.startswith("/wiki/"):
+        wiki_target = unquote(target[len("/wiki/") :])
+        candidates = [wiki_target]
+        base = wiki_target.split("#", 1)[0].split("?", 1)[0]
+        if base != wiki_target:
+            candidates.append(base)
+        for candidate in candidates:
+            page_id = links.get(candidate)
+            if page_id is not None:
+                return page_id in visible_page_ids
+        return False
+    if target.startswith("/sources/"):
+        rest = unquote(target[len("/sources/") :])
+        source_id = rest.split("/", 1)[0].split("?", 1)[0].split("#", 1)[0]
+        return source_id in visible_source_ids
+    if target.startswith(EXTERNAL_LINK_PREFIXES):
+        return True
+    base = target.split("#", 1)[0].split("?", 1)[0]
+    if target in links or base in links:
+        target_id = links.get(target) or links.get(base)
+        return target_id in visible_page_ids
+    return not base.casefold().endswith(".md")
+
+
+def _sanitize_wiki_body(
+    body: str,
+    *,
+    links: Mapping[str, str],
+    visible_page_ids: set[str],
+    visible_source_ids: set[str],
+) -> str:
+    """Strip body links whose targets are outside the friend projection.
+
+    Internal wiki links to hidden, deleted, or unresolved pages are removed
+    entirely, including any alias/label that could carry a hidden title. Links
+    to visible pages and external URLs are preserved verbatim.
+    """
+
+    def wiki_link(match: re.Match[str]) -> str:
+        target = match.group(1).strip()
+        if links.get(target) in visible_page_ids:
+            return match.group(0)
+        return ""
+
+    def markdown_link(match: re.Match[str]) -> str:
+        if _link_target_visible(
+            match.group(1),
+            links=links,
+            visible_page_ids=visible_page_ids,
+            visible_source_ids=visible_source_ids,
+        ):
+            return match.group(0)
+        return ""
+
+    without_wiki = WIKI_LINK_RE.sub(wiki_link, body)
+    return MARKDOWN_LINK_RE.sub(markdown_link, without_wiki)
 
 
 class FriendMCPTools:
@@ -784,6 +859,14 @@ class FriendMCPTools:
                 page_dict(page, links=filtered_links),
                 visible_source_ids,
             )
+            sanitized_body = _sanitize_wiki_body(
+                page.body,
+                links=links,
+                visible_page_ids=visible_ids,
+                visible_source_ids=visible_source_ids,
+            )
+            detail["body"] = sanitized_body
+            detail["snippet"] = " ".join(sanitized_body.split())[:240]
             detail.update(
                 {
                     "citation_anchor": f"/wiki/{page.id}",
