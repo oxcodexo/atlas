@@ -443,6 +443,34 @@ async def test_metadata_cache_is_bounded_and_expires(web: FakeWeb) -> None:
     assert not fetcher.cached(CIMD_URL)
 
 
+async def test_metadata_cache_evicts_the_oldest_entry(web: FakeWeb) -> None:
+    urls = [f"https://app.example/{name}.json" for name in ("one", "two", "three")]
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        url = f"https://{request.headers['host']}{request.url.path}"
+        return httpx.Response(
+            200,
+            json={
+                "client_id": url,
+                "client_name": "Metadata app",
+                "redirect_uris": ["https://app.example/callback"],
+                "token_endpoint_auth_method": "none",
+            },
+        )
+
+    fetcher = ClientMetadataFetcher(
+        resolve=web.resolve,
+        transport=httpx.MockTransport(handle),
+        max_entries=2,
+        ttl_seconds=3600,
+    )
+    for url in urls:
+        assert (await fetcher.fetch(url)).name == "Metadata app"
+    assert not fetcher.cached(urls[0])
+    assert fetcher.cached(urls[1])
+    assert fetcher.cached(urls[2])
+
+
 async def test_grants_we_do_not_offer_are_dropped_not_fatal(
     http: httpx2.AsyncClient, database: Database, web: FakeWeb
 ) -> None:

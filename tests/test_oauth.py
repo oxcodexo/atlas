@@ -8,7 +8,7 @@ import json
 import re
 import secrets
 from collections.abc import AsyncIterator
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
@@ -293,6 +293,21 @@ async def test_consent_submissions_are_rate_limited(
     assert int(limited.headers["retry-after"]) > 0
 
 
+async def test_consent_decision_submissions_are_rate_limited(
+    http: httpx2.AsyncClient, database: Database, settings: Settings
+) -> None:
+    client_id, _ = await register(database)
+    _, challenge = pkce()
+    page = await http.get("/authorize", params=authorize_params(client_id, challenge))
+    fields = hidden_fields(page.text)
+    for _ in range(settings.oauth_consent_max_attempts):
+        response = await http.post("/consent", data={**fields, "decision": "approve"})
+        assert response.status_code == 400
+    limited = await http.post("/consent", data={**fields, "decision": "approve"})
+    assert limited.status_code == 429
+    assert int(limited.headers["retry-after"]) > 0
+
+
 async def test_codes_are_single_use_bound_and_expiring(
     app: Any,
     http: httpx2.AsyncClient,
@@ -378,6 +393,68 @@ async def test_access_ends_immediately(
             )
             await session.commit()
     assert await mcp_status(app, token) == 401
+
+
+async def test_extending_expired_key_does_not_revive_tokens_or_connections(
+    app: Any, http: httpx2.AsyncClient, database: Database
+) -> None:
+    key_id, key = await issue_friend_key(database, courses=("ada", "codd"))
+    tokens, client_id = await obtain_tokens(http, database, key)
+    assert await mcp_status(app, tokens["access_token"]) == 200
+
+    async with database.session() as session:
+        await update_friend_key(session, key_id, expires_at=datetime(2020, 1, 1), actor="student")
+    assert await mcp_status(app, tokens["access_token"]) == 401
+    denied = await refresh(http, client_id, tokens["refresh_token"])
+    assert denied.status_code == 400
+    assert denied.json()["error"] == "invalid_grant"
+    async with database.session() as session:
+        [connection] = await list_connections(session, key_id)
+    assert connection["status"] == "revoked"
+
+    async with database.session() as session:
+        await update_friend_key(session, key_id, expires_at=datetime(2099, 1, 1), actor="student")
+    # The direct key works again, but old OAuth credentials stay permanently dead.
+    assert await mcp_status(app, key) == 200
+    assert await mcp_status(app, tokens["access_token"]) == 401
+    denied = await refresh(http, client_id, tokens["refresh_token"])
+    assert denied.status_code == 400
+    assert denied.json()["error"] == "invalid_grant"
+    async with database.session() as session:
+        [connection] = await list_connections(session, key_id)
+    assert connection["status"] == "revoked"
+
+
+async def test_naturally_expired_key_revokes_tokens_permanently(
+    app: Any,
+    http: httpx2.AsyncClient,
+    database: Database,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    key_id, key = await issue_friend_key(
+        database, courses=("ada",), expires_at=datetime.now(UTC) + timedelta(hours=1)
+    )
+    tokens, client_id = await obtain_tokens(http, database, key)
+    assert await mcp_status(app, tokens["access_token"]) == 200
+
+    later = datetime.now(UTC) + timedelta(hours=2)
+    monkeypatch.setattr("atlas.friend_keys.utcnow", lambda: later)
+    assert await mcp_status(app, tokens["access_token"]) == 401
+    denied = await refresh(http, client_id, tokens["refresh_token"])
+    assert denied.status_code == 400
+    assert denied.json()["error"] == "invalid_grant"
+    async with database.session() as session:
+        [connection] = await list_connections(session, key_id)
+    assert connection["status"] == "revoked"
+
+    monkeypatch.undo()
+    # Even after the expiry is extended, the old access and refresh tokens stay dead.
+    async with database.session() as session:
+        await update_friend_key(session, key_id, expires_at=datetime(2099, 1, 1), actor="student")
+    assert await mcp_status(app, key) == 200
+    assert await mcp_status(app, tokens["access_token"]) == 401
+    denied = await refresh(http, client_id, tokens["refresh_token"])
+    assert denied.status_code == 400
 
 
 async def test_token_courses_follow_narrowing_but_not_widening(
@@ -501,6 +578,11 @@ async def test_refresh_follows_narrowing_and_never_widens(
             await update_friend_key(session, key_id, course_scopes=courses, actor="student")
 
     await change(["codd", "euler"])
+    # A refresh cannot request a course the live key no longer grants.
+    denied = await refresh(http, client_id, tokens["refresh_token"], scope="ada")
+    assert denied.status_code == 400
+    assert denied.json()["error"] == "invalid_scope"
+    # Omitting scope keeps working with the live-narrowed effective courses.
     narrowed = await rotate(tokens["refresh_token"])
     assert narrowed["scope"] == "codd"
     await change(["ada", "codd", "euler"])

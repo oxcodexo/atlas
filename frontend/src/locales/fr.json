@@ -918,7 +918,7 @@
   "settings.friendKeys.editWarningsLead": "Avant de modifier cette clé :",
   "settings.friendKeys.editNarrowingWarning": "Réduire les cours prend effet immédiatement : les cours retirés cessent de fonctionner dès la requête suivante, y compris pour les connexions existantes.",
   "settings.friendKeys.editWideningWarning": "Élargir les cours nécessite une réautorisation : les connexions OAuth existantes conservent leur ancienne liste de cours jusqu'à ce que l'ami se réautorise.",
-  "settings.friendKeys.editExpiryWarning": "Les changements d'expiration sont évalués à chaque requête. Prolonger une clé expirée la réactive ; fixer une expiration passée la désactive immédiatement.",
+  "settings.friendKeys.editExpiryWarning": "Les changements d'expiration sont évalués à chaque requête. Prolonger une clé expirée réactive son utilisation directe si souhaité, mais ne rétablit pas ses anciens jetons ni ses connexions OAuth ; fixer une expiration passée la désactive immédiatement.",
   "settings.friendKeys.save": "Enregistrer les modifications",
   "settings.friendKeys.saving": "Enregistrement…",
   "settings.friendKeys.saveFailed": "Impossible de mettre à jour la clé d'API amie.",

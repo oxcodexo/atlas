@@ -204,28 +204,57 @@ test("owner creates, copies, edits, and revokes a friend API key", async ({
   expect(await page.content()).not.toContain(secret);
 });
 
-test("expired keys show expired status and can be extended", async ({
+test("extending an expired key does not revive old OAuth connections", async ({
   page,
 }) => {
   await login(page);
   await page.goto("/settings");
-  const label = `Expired key ${Date.now()}`;
+  const label = `Expiring key ${Date.now()}`;
 
   await page.getByTestId("friend-key-label").fill(label);
   await page.getByTestId("friend-key-course-ada").check();
-  await page.getByTestId("friend-key-expiry").fill("2020-01-01T00:00");
+  await page.getByTestId("friend-key-expiry").fill("2031-01-01T00:00");
   await page.getByTestId("friend-key-create-submit").click();
   await expect(page.getByTestId("friend-key-secret-panel")).toBeVisible();
+  const secret = await page.getByTestId("friend-key-secret-value").inputValue();
   await page.getByTestId("friend-key-secret-dismiss").click();
+  const refreshToken = await connectClient(page, secret);
 
   const row = page.getByTestId("friend-key-row").filter({ hasText: label });
   await expect(row).toBeVisible();
+  await expect(row.getByTestId("friend-key-status")).toHaveText("Active");
+  await row.getByTestId("friend-key-connections-toggle").click();
+  await expect(row.getByTestId("friend-key-connection")).toHaveCount(1);
+
+  const refresh = () =>
+    page.request.post("/token", {
+      form: {
+        grant_type: "refresh_token",
+        client_id: "atlas_client_e2e",
+        refresh_token: refreshToken,
+      },
+    });
+
+  await row.getByTestId("friend-key-edit").click();
+  await page.getByTestId("friend-key-edit-expiry").fill("2020-01-01T00:00");
+  await page.getByTestId("friend-key-edit-save").click();
   await expect(row.getByTestId("friend-key-status")).toHaveText("Expired");
+  await expect(
+    row.getByTestId("friend-key-connections-toggle"),
+  ).toHaveCount(0);
+  expect((await refresh()).status()).toBe(400);
 
   await row.getByTestId("friend-key-edit").click();
   await page.getByTestId("friend-key-edit-expiry").fill("2031-06-01T10:00");
   await page.getByTestId("friend-key-edit-save").click();
+  // Direct key use is reactivated, but the old OAuth connection stays dead.
   await expect(row.getByTestId("friend-key-status")).toHaveText("Active");
+  expect((await refresh()).status()).toBe(400);
+  await row.getByTestId("friend-key-connections-toggle").click();
+  await expect(row.getByTestId("friend-key-connection")).toHaveCount(0);
+  await expect(row.getByTestId("friend-key-connections")).toContainText(
+    "No active OAuth connections",
+  );
 });
 
 async function connectClient(page: Page, key: string): Promise<string> {

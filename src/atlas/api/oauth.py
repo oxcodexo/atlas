@@ -272,6 +272,16 @@ async def consent(request: Request) -> Response:
         or (origin is not None and origin != settings.auth_origin)
     ):
         return _error_page("This form has expired. Start again from your application.", 403)
+    wait = _too_many(
+        request,
+        "consent",
+        limit=settings.oauth_consent_max_attempts,
+        window=settings.oauth_consent_window_seconds,
+    )
+    if wait:
+        response = _error_page("Too many attempts. Try again later.", 429)
+        response.headers["Retry-After"] = str(wait)
+        return response
     params = {name: form[name] for name in PARAMS if name in form}
     checked = await _validate(request, params)
     if isinstance(checked, Response):
@@ -280,16 +290,6 @@ async def consent(request: Request) -> Response:
     decision = form.get("decision")
 
     if decision is None:
-        wait = _too_many(
-            request,
-            "consent",
-            limit=settings.oauth_consent_max_attempts,
-            window=settings.oauth_consent_window_seconds,
-        )
-        if wait:
-            response = _error_page("Too many attempts. Try again later.", 429)
-            response.headers["Retry-After"] = str(wait)
-            return response
         async with request.app.state.db.session() as session:
             key = await resolve_friend_key(session, form.get("api_key", "").strip(), touch=False)
             if key is None:

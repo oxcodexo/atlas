@@ -918,7 +918,7 @@
   "settings.friendKeys.editWarningsLead": "Before you change this key:",
   "settings.friendKeys.editNarrowingWarning": "Narrowing courses takes effect immediately: removed courses stop working on the next request, including for existing connections.",
   "settings.friendKeys.editWideningWarning": "Widening courses requires reauthorization: existing OAuth connections keep their old course snapshot until the friend reauthorizes.",
-  "settings.friendKeys.editExpiryWarning": "Expiry changes are evaluated on every request. Extending an expired key makes it active again; setting a past expiry disables it immediately.",
+  "settings.friendKeys.editExpiryWarning": "Expiry changes are evaluated on every request. Extending an expired key reactivates direct key use if intended, but does not revive old OAuth tokens or connections; setting a past expiry disables it immediately.",
   "settings.friendKeys.save": "Save changes",
   "settings.friendKeys.saving": "Saving…",
   "settings.friendKeys.saveFailed": "Unable to update the friend API key.",
