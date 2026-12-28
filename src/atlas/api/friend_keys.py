@@ -23,6 +23,7 @@ from atlas.friend_keys import (
     update_friend_key,
 )
 from atlas.models import AuthSession
+from atlas.oauth import list_connections, revoke_connection
 
 router = APIRouter(prefix="/api/friend-keys", tags=["friend-keys"])
 
@@ -53,7 +54,12 @@ async def list_keys(
     session: Annotated[AuthSession, Depends(get_owner_session)],
 ) -> dict[str, Any]:
     rows = await list_friend_keys(db)
-    return {"items": [friend_key_dict(row) for row in rows]}
+    items = []
+    for row in rows:
+        connections = await list_connections(db, row.id)
+        active = sum(connection["status"] == "active" for connection in connections)
+        items.append({**friend_key_dict(row), "active_connections": active})
+    return {"items": items}
 
 
 @router.post("", status_code=201)
@@ -124,3 +130,24 @@ async def revoke_key(
         source="web",
     )
     return friend_key_dict(row)
+
+
+@router.get("/{key_id}/connections")
+async def list_key_connections(
+    key_id: str,
+    db: Db,
+    session: Annotated[AuthSession, Depends(get_owner_session)],
+) -> dict[str, Any]:
+    return {"items": await list_connections(db, key_id)}
+
+
+@router.post("/{key_id}/connections/{connection_id}/revoke")
+async def revoke_key_connection(
+    key_id: str,
+    connection_id: str,
+    db: Db,
+    session: Annotated[AuthSession, Depends(require_owner_session_csrf)],
+) -> dict[str, Any]:
+    return await revoke_connection(
+        db, key_id, connection_id, actor=session.user.username, source="web"
+    )

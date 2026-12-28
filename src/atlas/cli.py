@@ -31,7 +31,7 @@ from atlas.friend_keys import (
 )
 from atlas.mcp_tokens import McpTokenError, rotate_mcp_token, token_status
 from atlas.models import BackupRun, WorkerHeartbeat
-from atlas.oauth import OAuthError, create_client
+from atlas.oauth import OAuthError, create_client, list_connections, revoke_connection
 from atlas.scopes import COURSE_CODES, MCP_SCOPES
 from atlas.security import Security
 from atlas.serialization import backup_dict, restore_test_dict
@@ -229,6 +229,16 @@ def main(argv: list[str] | None = None) -> None:
 
     subparsers.add_parser("version", help="print the version")
 
+    for command, description in (
+        ("friend-key-connection-list", "list a friend API key's OAuth connections"),
+        ("friend-key-connection-revoke", "revoke one OAuth connection of a friend API key"),
+    ):
+        connections = subparsers.add_parser(command, help=description)
+        connections.add_argument("key_id")
+        if command.endswith("revoke"):
+            connections.add_argument("connection_id")
+        connections.add_argument("--json", action="store_true", dest="as_json")
+
     oauth_create = subparsers.add_parser(
         "oauth-client-create",
         help="pre-register an OAuth client and print any client secret once",
@@ -293,6 +303,17 @@ def main(argv: list[str] | None = None) -> None:
     elif args.command == "friend-key-revoke":
         raise SystemExit(
             asyncio.run(revoke_friend_key_cli(settings, args.key_id, as_json=args.as_json))
+        )
+    elif args.command in ("friend-key-connection-list", "friend-key-connection-revoke"):
+        raise SystemExit(
+            asyncio.run(
+                _friend_key_connections_cli(
+                    settings,
+                    args.key_id,
+                    getattr(args, "connection_id", None),
+                    as_json=args.as_json,
+                )
+            )
         )
     elif args.command == "oauth-client-create":
         raise SystemExit(
@@ -648,6 +669,46 @@ async def revoke_friend_key_cli(
         print(json.dumps(body, ensure_ascii=False, indent=2))
         return 0
     _print_friend_key_metadata(body)
+    return 0
+
+
+async def _friend_key_connections_cli(
+    settings: Settings, key_id: str, connection_id: str | None, *, as_json: bool
+) -> int:
+    """List a key's OAuth connections, or revoke the one named."""
+    database = Database(settings.database_dsn)
+    try:
+        async with database.session() as session:
+            if connection_id is None:
+                items = await list_connections(session, key_id)
+            else:
+                items = [
+                    await revoke_connection(
+                        session,
+                        key_id,
+                        connection_id,
+                        actor=settings.admin_username,
+                        source="cli",
+                    )
+                ]
+    except ApiError as exc:
+        print(f"{exc.code}: {exc.message}", file=sys.stderr)
+        return 1
+    finally:
+        await database.dispose()
+
+    if as_json:
+        body = {"items": items} if connection_id is None else items[0]
+        print(json.dumps(body, ensure_ascii=False, indent=2))
+        return 0
+    if not items:
+        print("No OAuth connections.")
+    for item in items:
+        print(
+            f"{item['id']}  {item['status']}  {item['client_name']} ({item['client_id']})  "
+            f"courses: {','.join(item['course_scopes'])}  created: {item['created_at']}  "
+            f"last used: {item['last_used_at'] or 'never'}"
+        )
     return 0
 
 

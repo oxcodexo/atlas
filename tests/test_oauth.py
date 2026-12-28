@@ -8,9 +8,11 @@ import json
 import re
 import secrets
 from collections.abc import AsyncIterator
+from datetime import datetime
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
+import httpx
 import httpx2
 import pytest
 from sqlalchemy import select, text
@@ -19,7 +21,7 @@ from atlas.config import Settings
 from atlas.db import Database
 from atlas.friend_keys import revoke_friend_key, update_friend_key
 from atlas.models import AuditLog
-from atlas.oauth import create_client, revoke_grant
+from atlas.oauth import create_client, list_connections, revoke_connection
 from tests.test_friend_mcp import friend_client, issue_friend_key, post_jsonrpc
 
 REDIRECT = "https://client.example/callback"
@@ -130,7 +132,7 @@ async def test_metadata_advertises_only_what_exists(
         assert meta["authorization_endpoint"] == f"{issuer}/authorize"
         assert meta["token_endpoint"] == f"{issuer}/token"
         assert meta["response_types_supported"] == ["code"]
-        assert meta["grant_types_supported"] == ["authorization_code"]
+        assert meta["grant_types_supported"] == ["authorization_code", "refresh_token"]
         assert meta["code_challenge_methods_supported"] == ["S256"]
         assert meta["authorization_response_iss_parameter_supported"] is True
         assert "ada" in meta["scopes_supported"]
@@ -369,10 +371,8 @@ async def test_access_ends_immediately(
                 actor="student",
             )
         elif ending == "revoke_grant":
-            grant_id = await session.scalar(
-                text("select id from oauth_grants where friend_key_id = :k"), {"k": key_id}
-            )
-            await revoke_grant(session, grant_id, actor="student")
+            [connection] = await list_connections(session, key_id)
+            await revoke_connection(session, key_id, connection["id"], actor="student")
         else:
             await session.execute(
                 text("update oauth_access_tokens set expires_at = now() - interval '1 second'")
@@ -396,3 +396,186 @@ async def test_token_courses_follow_narrowing_but_not_widening(
     assert await allowed("codd")
     assert not await allowed("ada")
     assert not await allowed("euler")
+
+
+async def obtain_tokens(
+    http: httpx2.AsyncClient, database: Database, key: str, *, scope: str | None = None
+) -> tuple[dict[str, Any], str]:
+    client_id, _ = await register(database)
+    verifier, challenge = pkce()
+    extra = {"scope": scope} if scope else {}
+    result = await approve(http, authorize_params(client_id, challenge, **extra), key)
+    response = await http.post("/token", data=token_form(client_id, result["code"], verifier))
+    assert response.status_code == 200, response.text
+    return response.json(), client_id
+
+
+async def refresh(
+    http: httpx2.AsyncClient, client_id: str, token: str, **extra: str
+) -> httpx2.Response:
+    form = {"grant_type": "refresh_token", "client_id": client_id, "refresh_token": token}
+    return await http.post("/token", data={**form, **extra})
+
+
+async def audit_rows(database: Database) -> list[AuditLog]:
+    async with database.session() as session:
+        return list(await session.scalars(select(AuditLog)))
+
+
+async def test_refresh_rotates_and_reuse_kills_the_connection(
+    app: Any, http: httpx2.AsyncClient, database: Database
+) -> None:
+    _, key = await issue_friend_key(database, label="Alice")
+    first, client_id = await obtain_tokens(http, database, key)
+    other, other_client = await obtain_tokens(http, database, key)
+
+    response = await refresh(http, client_id, first["refresh_token"])
+    assert response.status_code == 200, response.text
+    assert response.headers["cache-control"] == "no-store"
+    second = response.json()
+    assert second["refresh_token"] != first["refresh_token"]
+    assert second["access_token"] != first["access_token"]
+    assert second["expires_in"] == 3600
+    assert await mcp_status(app, second["access_token"]) == 200
+
+    replay = await refresh(http, client_id, first["refresh_token"])
+    assert replay.status_code == 400
+    assert replay.json()["error"] == "invalid_grant"
+    assert await mcp_status(app, second["access_token"]) == 401
+    assert await mcp_status(app, first["access_token"]) == 401
+    assert (await refresh(http, client_id, second["refresh_token"])).status_code == 400
+    # The key's other connection and the key itself are untouched.
+    assert await mcp_status(app, other["access_token"]) == 200
+    assert (await refresh(http, other_client, other["refresh_token"])).status_code == 200
+    assert await mcp_status(app, key) == 200
+
+    rows = await audit_rows(database)
+    for action in ("oauth.token_refreshed", "oauth.refresh_reuse"):
+        row = next(r for r in rows if r.action == action)
+        assert row.details["key_label"] == "Alice"
+        assert row.details["oauth_client"] in (client_id, other_client)
+    logged = json.dumps([r.details for r in rows])
+    for tokens in (first, second, other):
+        assert tokens["refresh_token"] not in logged
+        assert tokens["access_token"] not in logged
+
+
+async def test_refresh_is_bound_to_client_resource_and_lifetime(
+    http: httpx2.AsyncClient,
+    database: Database,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, key = await issue_friend_key(database)
+    tokens, client_id = await obtain_tokens(http, database, key)
+    stranger, _ = await register(database)
+    token = tokens["refresh_token"]
+    for response, error in (
+        (await refresh(http, stranger, token), "invalid_grant"),
+        (await refresh(http, client_id, "atlas_rt_wrong"), "invalid_grant"),
+        (await refresh(http, client_id, token, resource="https://x.example"), "invalid_target"),
+        (await refresh(http, client_id, token, scope="berners admin"), "invalid_scope"),
+    ):
+        assert response.status_code == 400
+        assert response.json()["error"] == error
+    # None of those consumed the token.
+    monkeypatch.setattr(settings, "oauth_refresh_token_seconds", -1)
+    rotated = await refresh(http, client_id, token)
+    assert rotated.status_code == 200
+    expired = await refresh(http, client_id, rotated.json()["refresh_token"])
+    assert expired.json()["error"] == "invalid_grant"
+
+
+async def test_refresh_follows_narrowing_and_never_widens(
+    app: Any, http: httpx2.AsyncClient, database: Database
+) -> None:
+    key_id, key = await issue_friend_key(database, courses=("ada", "codd"))
+    tokens, client_id = await obtain_tokens(http, database, key)
+
+    async def rotate(token: str) -> dict[str, Any]:
+        response = await refresh(http, client_id, token)
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    async def change(courses: list[str]) -> None:
+        async with database.session() as session:
+            await update_friend_key(session, key_id, course_scopes=courses, actor="student")
+
+    await change(["codd", "euler"])
+    narrowed = await rotate(tokens["refresh_token"])
+    assert narrowed["scope"] == "codd"
+    await change(["ada", "codd", "euler"])
+    restored = await rotate(narrowed["refresh_token"])
+    assert restored["scope"] == "ada codd"
+    # Reauthorizing is what picks up the new course.
+    again, _ = await obtain_tokens(http, database, key)
+    assert again["scope"] == "ada euler codd"
+
+
+@pytest.mark.parametrize("ending", ["revoke_key", "expire_key", "revoke_connection"])
+async def test_ending_access_also_ends_refresh(
+    http: httpx2.AsyncClient, database: Database, ending: str
+) -> None:
+    key_id, key = await issue_friend_key(database)
+    tokens, client_id = await obtain_tokens(http, database, key)
+    async with database.session() as session:
+        if ending == "revoke_key":
+            await revoke_friend_key(session, key_id, actor="student")
+        elif ending == "expire_key":
+            await update_friend_key(
+                session, key_id, expires_at=datetime(2020, 1, 1), actor="student"
+            )
+        else:
+            [connection] = await list_connections(session, key_id)
+            await revoke_connection(session, key_id, connection["id"], actor="student")
+    response = await refresh(http, client_id, tokens["refresh_token"])
+    assert response.status_code == 400
+    assert response.json()["error"] == "invalid_grant"
+
+
+async def test_owner_lists_and_revokes_one_connection(
+    app: Any,
+    http: httpx2.AsyncClient,
+    client: httpx.AsyncClient,
+    login: Any,
+    database: Database,
+) -> None:
+    key_id, key = await issue_friend_key(database, label="Alice", courses=("ada", "codd"))
+    other_key, _ = await issue_friend_key(database, label="Bob")
+    first, first_client = await obtain_tokens(http, database, key)
+    second, _ = await obtain_tokens(http, database, key)
+    assert await mcp_status(app, first["access_token"]) == 200
+    base = f"/api/friend-keys/{key_id}/connections"
+    assert (await client.get(base)).status_code == 401
+
+    signed_in = await login(client)
+    csrf = {"X-CSRF-Token": signed_in.json()["csrf_token"]}
+    listed = await client.get(base)
+    assert listed.status_code == 200
+    items = {item["client_id"]: item for item in listed.json()["items"]}
+    mine = items[first_client]
+    assert len(items) == 2
+    assert mine["client_name"] == "Test client"
+    assert mine["course_scopes"] == ["ada", "codd"]
+    assert mine["status"] == "active"
+    assert mine["created_at"] and mine["last_used_at"]
+    for tokens in (first, second):
+        assert tokens["access_token"] not in listed.text
+        assert tokens["refresh_token"] not in listed.text
+    keys = (await client.get("/api/friend-keys")).json()["items"]
+    assert {k["label"]: k["active_connections"] for k in keys} == {"Alice": 2, "Bob": 0}
+
+    target = f"{base}/{mine['id']}/revoke"
+    assert (await client.post(target)).status_code == 403
+    foreign = f"/api/friend-keys/{other_key}/connections/{mine['id']}/revoke"
+    assert (await client.post(foreign, headers=csrf)).status_code == 404
+    revoked = await client.post(target, headers=csrf)
+    assert revoked.status_code == 200
+    assert revoked.json()["status"] == "revoked"
+    assert await mcp_status(app, first["access_token"]) == 401
+    assert await mcp_status(app, second["access_token"]) == 200
+    assert await mcp_status(app, key) == 200
+
+    row = next(r for r in await audit_rows(database) if r.action == "oauth.connection_revoke")
+    assert row.details["key_label"] == "Alice"
+    assert row.details["oauth_client"] == first_client

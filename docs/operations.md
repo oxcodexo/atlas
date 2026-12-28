@@ -442,6 +442,23 @@ Run these checks from a machine outside the VPS network:
 | 9Router cannot be reached from the internet | That is expected. 9Router stays loopback-only on `127.0.0.1:20128`; use the SSH tunnel for administration. |
 | Unknown host or path leaks through | Confirm `docker/caddy/Caddyfile` still has explicit site blocks for only the five names and the `http://`/`https://` 404 catch-alls, then check `docker compose logs caddy`. |
 
+## Friend OAuth connections
+
+Each approved OAuth client is one connection on a friend key. Access tokens last
+one hour; refresh tokens last 30 days and rotate on every use. Presenting an
+already-used refresh token revokes that connection (`oauth.refresh_reuse` in the
+audit log), and the friend has to connect again.
+
+Narrowing a key's courses applies to its tokens at once. Added courses need a new
+authorization. Revoking or expiring the key stops every connection; extending an
+expired key makes its unexpired tokens work again, so revoke a key you no longer
+trust. Revoke a single connection in Settings or with:
+
+```bash
+atlas friend-key-connection-list KEY_ID
+atlas friend-key-connection-revoke KEY_ID CONNECTION_ID
+```
+
 ## Code sandbox
 
 `make dev` and `make up` build `atlas-sandbox:0.1.0` from

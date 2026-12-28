@@ -817,6 +817,23 @@ export interface FriendApiKey {
   secret_masked: string;
 }
 
+export interface FriendKeyConnection {
+  id: string;
+  client_id: string;
+  client_name: string;
+  course_scopes: SourceCourse[];
+  effective_course_scopes: SourceCourse[];
+  created_at: string;
+  last_used_at: string | null;
+  status:
+    | "active"
+    | "no_courses"
+    | "expired"
+    | "revoked"
+    | "key_revoked"
+    | "key_expired";
+}
+
 export interface FriendApiKeyCreated extends FriendApiKey {
   secret: string;
 }
@@ -874,6 +891,25 @@ export async function updateFriendKey(
 export async function revokeFriendKey(keyId: string): Promise<FriendApiKey> {
   return request<FriendApiKey>(
     `/api/friend-keys/${encodeURIComponent(keyId)}/revoke`,
+    { method: "POST" },
+  );
+}
+
+export async function getFriendKeyConnections(
+  keyId: string,
+): Promise<FriendKeyConnection[]> {
+  const body = await request<{ items: FriendKeyConnection[] }>(
+    `/api/friend-keys/${encodeURIComponent(keyId)}/connections`,
+  );
+  return body.items;
+}
+
+export async function revokeFriendKeyConnection(
+  keyId: string,
+  connectionId: string,
+): Promise<FriendKeyConnection> {
+  return request<FriendKeyConnection>(
+    `/api/friend-keys/${encodeURIComponent(keyId)}/connections/${encodeURIComponent(connectionId)}/revoke`,
     { method: "POST" },
   );
 }

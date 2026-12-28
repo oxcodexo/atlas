@@ -79,7 +79,7 @@ async def authorization_server(request: Request) -> dict[str, Any]:
         "authorization_endpoint": f"{issuer}/authorize",
         "token_endpoint": f"{issuer}/token",
         "response_types_supported": ["code"],
-        "grant_types_supported": ["authorization_code"],
+        "grant_types_supported": ["authorization_code", "refresh_token"],
         "code_challenge_methods_supported": ["S256"],
         "token_endpoint_auth_methods_supported": [
             "none",
@@ -315,10 +315,9 @@ async def token(request: Request) -> Response:
     form = {name: str(value) for name, value in (await request.form()).items()}
     headers = {"Cache-Control": "no-store"}
     try:
-        if form.get("grant_type") != "authorization_code":
-            raise oauth.OAuthError(
-                "unsupported_grant_type", "Only authorization_code is supported."
-            )
+        grant_type = form.get("grant_type")
+        if grant_type not in ("authorization_code", "refresh_token"):
+            raise oauth.OAuthError("unsupported_grant_type", "That grant type is not supported.")
         client_id, client_secret = _client_credentials(request, form)
         async with request.app.state.db.session() as session:
             client = await oauth.find_client(session, client_id)
@@ -329,15 +328,29 @@ async def token(request: Request) -> Response:
                 )
             ):
                 raise oauth.OAuthError("invalid_client", "Client authentication failed.", 401)
-            access_token, courses = await oauth.exchange_code(
-                session,
-                client=client,
-                code=form.get("code", ""),
-                redirect_uri=form.get("redirect_uri", ""),
-                verifier=form.get("code_verifier", ""),
-                resource=form.get("resource"),
-                ttl_seconds=settings.oauth_access_token_seconds,
-            )
+            lifetimes = {
+                "access_ttl_seconds": settings.oauth_access_token_seconds,
+                "refresh_ttl_seconds": settings.oauth_refresh_token_seconds,
+            }
+            if grant_type == "refresh_token":
+                tokens = await oauth.refresh_tokens(
+                    session,
+                    client=client,
+                    refresh_token=form.get("refresh_token", ""),
+                    resource=form.get("resource"),
+                    scope=form.get("scope"),
+                    **lifetimes,
+                )
+            else:
+                tokens = await oauth.exchange_code(
+                    session,
+                    client=client,
+                    code=form.get("code", ""),
+                    redirect_uri=form.get("redirect_uri", ""),
+                    verifier=form.get("code_verifier", ""),
+                    resource=form.get("resource"),
+                    **lifetimes,
+                )
     except oauth.OAuthError as exc:
         return JSONResponse(
             {"error": exc.error, "error_description": exc.description},
@@ -346,10 +359,11 @@ async def token(request: Request) -> Response:
         )
     return JSONResponse(
         {
-            "access_token": access_token,
+            "access_token": tokens.access_token,
+            "refresh_token": tokens.refresh_token,
             "token_type": "Bearer",
             "expires_in": settings.oauth_access_token_seconds,
-            "scope": " ".join(courses),
+            "scope": " ".join(tokens.courses),
         },
         headers=headers,
     )
