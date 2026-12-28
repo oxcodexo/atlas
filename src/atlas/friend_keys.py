@@ -12,11 +12,19 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from atlas.errors import ApiError
-from atlas.models import AuditLog, FriendApiKey, utcnow
+from atlas.models import (
+    AuditLog,
+    FriendApiKey,
+    OAuthAccessToken,
+    OAuthAuthorizationCode,
+    OAuthGrant,
+    OAuthRefreshToken,
+    utcnow,
+)
 from atlas.scopes import COURSE_CODES
 from atlas.security import Security
 
@@ -271,6 +279,43 @@ async def get_friend_key(session: AsyncSession, key_id: uuid.UUID | str) -> Frie
     return row
 
 
+async def invalidate_expired_key_sessions(
+    session: AsyncSession, key_id: uuid.UUID, *, now: datetime | None = None
+) -> None:
+    """Permanently end a key's OAuth connections when the key expires.
+
+    Expiry behaves like revocation: grants are marked revoked and outstanding
+    access/refresh tokens and authorization codes are expired. Extending the key
+    later therefore never revives these credentials.
+    """
+
+    moment = now or utcnow()
+    grant_ids = select(OAuthGrant.id).where(OAuthGrant.friend_key_id == key_id)
+    await session.execute(
+        update(OAuthGrant)
+        .where(OAuthGrant.friend_key_id == key_id, OAuthGrant.revoked_at.is_(None))
+        .values(revoked_at=moment)
+    )
+    await session.execute(
+        update(OAuthAccessToken)
+        .where(OAuthAccessToken.grant_id.in_(grant_ids), OAuthAccessToken.expires_at > moment)
+        .values(expires_at=moment)
+    )
+    await session.execute(
+        update(OAuthRefreshToken)
+        .where(OAuthRefreshToken.grant_id.in_(grant_ids), OAuthRefreshToken.expires_at > moment)
+        .values(expires_at=moment)
+    )
+    await session.execute(
+        update(OAuthAuthorizationCode)
+        .where(
+            OAuthAuthorizationCode.friend_key_id == key_id,
+            OAuthAuthorizationCode.expires_at > moment,
+        )
+        .values(expires_at=moment)
+    )
+
+
 async def update_friend_key(
     session: AsyncSession,
     key_id: uuid.UUID | str,
@@ -290,6 +335,7 @@ async def update_friend_key(
             status_code=409,
             details={"key_id": str(row.id)},
         )
+    was_expired = friend_key_status(row) == "expired"
 
     changes: dict[str, dict[str, Any]] = {}
     if label is not _UNSET:
@@ -322,6 +368,8 @@ async def update_friend_key(
     if not changes:
         return row
 
+    if was_expired or friend_key_status(row) == "expired":
+        await invalidate_expired_key_sessions(session, row.id)
     row.updated_at = utcnow()
     _audit(
         session,
@@ -393,7 +441,11 @@ async def resolve_friend_key(
     if not Security.tokens_equal(row.token_hash, digest):
         return None
     moment = now or utcnow()
-    if friend_key_status(row, now=moment) != "active":
+    status = friend_key_status(row, now=moment)
+    if status != "active":
+        if status == "expired":
+            await invalidate_expired_key_sessions(session, row.id, now=moment)
+            await session.commit()
         return None
     if touch:
         row.last_used_at = moment

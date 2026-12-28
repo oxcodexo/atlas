@@ -22,7 +22,11 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from atlas.errors import ApiError
-from atlas.friend_keys import friend_key_status, get_friend_key
+from atlas.friend_keys import (
+    friend_key_status,
+    get_friend_key,
+    invalidate_expired_key_sessions,
+)
 from atlas.models import (
     AuditLog,
     FriendApiKey,
@@ -254,7 +258,12 @@ async def exchange_code(
         await session.commit()
         raise invalid
     key = await session.get(FriendApiKey, row.friend_key_id)
-    if row.expires_at <= utcnow() or key is None or friend_key_status(key) != "active":
+    key_status = friend_key_status(key) if key is not None else None
+    if key is not None and key_status == "expired":
+        await invalidate_expired_key_sessions(session, key.id)
+        await session.commit()
+        raise invalid
+    if row.expires_at <= utcnow() or key is None or key_status != "active":
         raise invalid
     courses = [course for course in row.course_scopes if course in key.course_scopes]
     if not courses:
@@ -345,14 +354,19 @@ async def refresh_tokens(
         audit(session, "oauth.refresh_reuse", actor="oauth", target=client.client_id, **details)
         await session.commit()
         raise invalid
-    if grant.revoked_at or row.expires_at <= utcnow() or friend_key_status(key) != "active":
+    key_status = friend_key_status(key)
+    if key_status == "expired":
+        await invalidate_expired_key_sessions(session, key.id)
+        await session.commit()
+        raise invalid
+    if grant.revoked_at or row.expires_at <= utcnow() or key_status != "active":
         raise invalid
     if resource is not None and resource != grant.resource:
         raise OAuthError("invalid_target", "The resource does not match the authorization.")
     courses = [course for course in grant.course_scopes if course in key.course_scopes]
     if not courses:
         raise invalid
-    if scope and not set(scope.split()) <= set(grant.course_scopes):
+    if scope and not set(scope.split()) <= set(courses):
         raise OAuthError("invalid_scope", "The scope exceeds what was authorized.")
     row.used_at = grant.last_used_at = utcnow()
     access, refresh = _add_tokens(session, grant.id, access_ttl_seconds, refresh_ttl_seconds)
@@ -387,8 +401,13 @@ async def resolve_access_token(
     if found is None:
         return None
     grant, key, client = found
+    key_status = friend_key_status(key)
+    if key_status == "expired":
+        await invalidate_expired_key_sessions(session, key.id)
+        await session.commit()
+        return None
     courses = tuple(course for course in grant.course_scopes if course in key.course_scopes)
-    if friend_key_status(key) != "active" or not courses:
+    if key_status != "active" or not courses:
         return None
     grant.last_used_at = key.last_used_at = utcnow()
     await session.commit()
