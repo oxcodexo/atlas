@@ -19,3 +19,4 @@
 - Merge commit: `6b4e1f7`
 - Verification: full `pytest` 790 passed; ruff and mypy passed.
 - Buckets are in memory, so a restart refills them. A request with no Authorization header is not audited (it is how discovery starts); rejected credentials and token denials are capped per address.
+- Post-merge docs follow-up (`66690dc`): `docs/operations.md` records that rate-limit and rejected-credential buckets are per-process memory and reset on restart; Caddy, deployment docs, and contract tests drop the nonexistent `/revoke` route.

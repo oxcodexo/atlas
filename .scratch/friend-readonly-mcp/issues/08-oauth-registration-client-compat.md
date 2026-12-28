@@ -21,3 +21,4 @@
 - Client compatibility tests model each client's redirect and grant shape. No live ChatGPT, Claude, OpenCode, or Grok client was connected.
 - Unsupported grant types are dropped when `authorization_code` is present, because Claude's document lists `jwt-bearer`.
 - Dynamically registered clients are not purged.
+- Post-merge docs follow-up (`66690dc`): `docs/operations.md` records that dynamically registered clients, expired authorization codes, and expired or revoked tokens are not currently purged.

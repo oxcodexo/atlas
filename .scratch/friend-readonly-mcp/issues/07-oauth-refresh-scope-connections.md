@@ -21,3 +21,4 @@
 - Verification: full `pytest` 710 passed with 1 setup error caused by running with `-p no:logging` (no `caplog`); that file and the added CLI test then passed normally. Playwright `friend-keys` and `connect` specs 6 passed; ruff, mypy, and frontend typecheck passed.
 - Tests ran against a local Postgres 17 + pgvector (no Docker in the sandbox). Not tried through Caddy or with a live hosted client.
 - Extending an expired key revives its unexpired tokens.
+- Post-merge docs follow-up (`66690dc`): `docs/operations.md` now says extending an expired key does not revive its old tokens or connections. Frontend expiry-warning copy still says an extended key becomes active again and needs a coordinated update.
