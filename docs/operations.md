@@ -183,10 +183,12 @@ du -xhd1 / | sort -h
 ```
 
 When a build fails with `No space left on device (os error 28)` during
-`uv sync`, the BuildKit layer store and the `uv` cache mount (which lives in the
-builder cache, not in the final image) have filled the root filesystem. The
-dependency layer is safe to rebuild after freeing build cache. Reclaim only
-build artifacts first:
+`uv sync`, the BuildKit layer store and builder cache have filled the root
+filesystem. The study Dockerfile installs dependencies from a build-local
+hardlinked `uv` cache and deletes that cache in the same layer, so the
+dependency files are stored once in `/app/.venv` and no persistent `uv` cache
+mount is added to the builder cache. The dependency layer is still safe to
+rebuild after freeing build cache. Reclaim only build artifacts first:
 
 ```bash
 docker builder prune -f --min-free-space=5g
@@ -199,6 +201,102 @@ docker image prune -f
 containers, or volumes. On a Docker daemon shared with other projects, this may
 reduce other projects' build-cache hit rate, so prefer the `--min-free-space`
 form when available.
+
+#### When the builder prune reports 0B reclaimable
+
+If `docker builder prune -f --min-free-space=5g` returns `Total: 0B` while
+`docker system df` shows a large Build Cache, do not run destructive global
+cleanup. Diagnose the builder, daemon state, and filesystem first:
+
+```bash
+df -h /
+df -ih /
+docker version --format 'client={{.Client.Version}} server={{.Server.Version}} api={{.Server.APIVersion}}'
+docker info --format 'driver={{.Driver}} root={{.DockerRootDir}} live-restore={{.LiveRestoreEnabled}}'
+docker buildx ls
+docker buildx du
+docker buildx du --verbose | tail -n 30
+sudo du -xhd1 /var/lib/docker 2>/dev/null | sort -h
+sudo du -xhd1 /var/lib/containerd 2>/dev/null | sort -h
+docker ps --format 'table {{.Names}}\t{{.Image}}\t{{.Status}}'
+```
+
+Check `df -ih /` as well as `df -h /`: `No space left on device (os error 28)`
+can also mean inode exhaustion. Then check why the cache is not reclaimable:
+
+- `docker buildx ls` shows the current builder and any `docker-container`
+  builder. `docker builder prune` acts on the `default` builder; if Compose used
+  another builder (`*` marker or `BUILDX_BUILDER`), inspect and prune that
+  builder explicitly with `docker buildx du --builder NAME` and
+  `docker buildx prune --builder NAME -af`.
+- Always try the `--all` form before concluding cache cannot be freed:
+  `docker buildx prune --builder default -af`. It removes build-cache records
+  only, never images, containers, or volumes. (`--min-free-space` without
+  `--all` can leave internal or cache-mount records behind.)
+- If `docker buildx du` lists records as reclaimable but the prune still frees
+  `0B`, the records may be shared with existing images; removing unused images
+  (below) releases them.
+- If `docker buildx du` shows a large `Total` with `Reclaimable: 0B` and every
+  record in use while no build is running, the embedded BuildKit daemon is
+  holding stale references from an interrupted build. A build cancelled or
+  failed mid-`RUN` (such as `uv sync` hitting `ENOSPC`) can pin cache records
+  in memory until the Docker daemon restarts. This is a known BuildKit failure
+  mode with long-lived daemons; explicit prunes return `0B` until the daemon
+  releases the references.
+
+Before restarting Docker on a shared host, inspect what will be affected:
+restarting the daemon interrupts every project's containers unless
+`live-restore` is enabled, and containers with a restart policy other than
+`unless-stopped`/`always` do not come back automatically.
+
+```bash
+docker info --format 'live-restore={{.LiveRestoreEnabled}}'
+docker ps --format '{{.Names}}\t{{.Image}}\t{{.Status}}'
+docker ps -q | xargs -r docker inspect --format '{{.Name}} {{.HostConfig.RestartPolicy.Name}}'
+pgrep -af 'docker.*build|buildkit|buildx|compose' || true
+```
+
+Coordinate a maintenance window with the owners of the other running containers
+before restarting the daemon. Only after confirming that no build is still
+running and that `docker buildx du` shows stale in-use records, restart Docker
+and prune the released cache:
+
+```bash
+sudo systemctl restart docker
+docker buildx du | tail -n 4
+docker buildx prune --builder default -af
+df -h /
+```
+
+Enable `live-restore` in `/etc/docker/daemon.json` only during a planned
+maintenance window; applying it requires a daemon restart and does not protect
+containers during the restart that enables it.
+
+If build cache alone is not enough, list images that are not referenced by any
+container (including stopped containers). `docker image prune -af` removes only
+images with no container at all; it does not remove containers or volumes, but
+on a shared VPS it can delete images for stopped projects, forcing them to
+re-pull or rebuild. Review the list and get approval from the other project
+owners before removing anything:
+
+```bash
+docker ps -a -q | xargs -r docker inspect --format '{{.Image}}' | sort -u > /tmp/used-image-ids
+docker image ls --no-trunc --format '{{.ID}}\t{{.Repository}}:{{.Tag}}\t{{.Size}}' \
+  | sort > /tmp/all-images
+while IFS=$'\t' read -r id ref size; do
+  grep -qxF "$id" /tmp/used-image-ids || printf '%s\t%s\t%s\n' "$size" "$ref" "$id"
+done < /tmp/all-images | sort -h
+```
+
+After reviewing that list, remove only the approved images with
+`docker image rm <image-id>` or, if all listed images are safe to drop, run
+`docker image prune -af`. `docker image prune -f` (without `-a`) only sees
+dangling images and is therefore often not enough on a host with tagged images
+from stopped projects. Also check host-level reclaimable files without touching
+other projects' data: `sudo apt-get clean` and, if logs are large,
+`sudo journalctl --disk-usage` / `sudo journalctl --vacuum-size=200M`.
+Check `/var/lib/docker/containers` sizes before touching any container log; do
+not delete files under other projects' volumes.
 
 Never run `docker compose down -v`, `docker volume prune`, `docker system
 prune --volumes`, or delete `/var/lib/docker/volumes` on a shared host: those
@@ -217,6 +315,34 @@ docker compose up -d --no-build
 docker compose build caddy
 docker compose up -d --no-build caddy
 ```
+
+The study build needs roughly 3-5 GB of free space at peak even with the
+hardlinked `uv` cache reduction, and the final image is about 2 GB. If the root
+filesystem cannot keep that much free space alongside the other projects, stop
+retrying the build and choose a capacity fix:
+
+- Grow the VPS root disk at the provider and extend the partition/filesystem
+  (`growpart` plus `resize2fs` or `xfs_growfs` as appropriate).
+- Attach a separate volume and move Docker's `data-root` to it. This affects
+  every project on the host, requires stopping Docker and copying
+  `/var/lib/docker` (and any containerd state), and requires a maintenance
+  window. Do not move it while containers are running.
+- Build the study image on a machine or CI runner with enough disk and transfer
+  it. The VPS still needs about 2-3 GB free to load it:
+
+  ```bash
+  # On the build host (match the VPS Linux architecture, usually amd64):
+  docker build --platform linux/amd64 -t atlas-study:0.1.0 .
+  docker save atlas-study:0.1.0 | gzip > /tmp/atlas-study-0.1.0.tar.gz
+  scp /tmp/atlas-study-0.1.0.tar.gz user@Adssey:/tmp/
+
+  # On the VPS:
+  gunzip -c /tmp/atlas-study-0.1.0.tar.gz | docker load
+  ```
+
+  To avoid writing the compressed archive on the VPS at all, stream it:
+  `docker save atlas-study:0.1.0 | gzip | ssh user@Adssey 'gunzip | docker load'`.
+  The small `sandbox` and `caddy` images can still be built locally.
 
 Watch `docker compose ps -a` between steps; a failed `study` build leaves no
 running study container, and `docker compose up -d --no-build` recreates the

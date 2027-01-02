@@ -24,12 +24,17 @@ RUN apt-get update \
 
 COPY pyproject.toml uv.lock README.md ./
 # Install dependencies in a layer separate from src so source-only rebuilds
-# reuse the large dependency layer. Clean test suites, torch C++ headers and
-# test binaries in the same layer so they never become part of the image.
-# Torch's CPU wheel ships them, but Docling only needs the runtime libraries.
+# reuse the large dependency layer. Use a build-local uv cache with hardlinks
+# so the venv shares cache inodes instead of duplicating them, then remove the
+# cache in the same layer so it never ships or remains in BuildKit's cache.
+# This lowers the build's peak disk use on constrained hosts. Clean test
+# suites, torch C++ headers and test binaries in the same layer so they never
+# become part of the image. Torch's CPU wheel ships them, but Docling only
+# needs the runtime libraries.
 RUN --mount=type=bind,from=uv,source=/uv,target=/usr/local/bin/uv \
-    --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-dev --no-install-project \
+        --link-mode hardlink --cache-dir /tmp/uv-cache \
+    && rm -rf /tmp/uv-cache \
     && find /app/.venv -type d -name tests -prune -exec rm -rf {} + \
     && rm -rf /app/.venv/lib/python3.13/site-packages/torch/test \
         /app/.venv/lib/python3.13/site-packages/torch/include \

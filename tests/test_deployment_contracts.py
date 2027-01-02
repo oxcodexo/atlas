@@ -150,6 +150,12 @@ def test_dockerfile_installs_project_without_resyncing_dependencies() -> None:
     assert "uv sync --frozen --no-dev --no-install-project" in dockerfile
     assert "uv pip install --python /app/.venv/bin/python --no-deps ." in dockerfile
     assert "uv sync --frozen --no-dev --no-editable" not in dockerfile
+    # Install from a build-local hardlinked cache and delete it in the same
+    # layer so dependency files are not duplicated at peak build time or left
+    # in the builder cache.
+    assert "--link-mode hardlink" in dockerfile
+    assert "--cache-dir /tmp/uv-cache" in dockerfile
+    assert "rm -rf /tmp/uv-cache" in dockerfile
     # Keep the image-size cleanup that removes tests and torch build headers.
     assert "find /app/.venv -type d -name tests -prune -exec rm -rf {} +" in dockerfile
     assert "/app/.venv/lib/python3.13/site-packages/torch/include" in dockerfile
@@ -175,6 +181,16 @@ def test_operations_and_readme_cover_disk_constrained_build_and_recovery() -> No
         "docker compose down -v",
         "docker volume prune",
         "--no-build",
+        "#### When the builder prune reports 0B reclaimable",
+        "docker buildx ls",
+        "docker buildx du",
+        "docker buildx prune --builder default -af",
+        "Reclaimable: 0B",
+        "docker info --format 'live-restore={{.LiveRestoreEnabled}}'",
+        "sudo systemctl restart docker",
+        "docker image prune -af",
+        "docker load",
+        "Docker's `data-root`",
     ):
         assert phrase in docs, phrase
 
