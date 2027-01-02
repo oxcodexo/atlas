@@ -146,19 +146,24 @@ and hostname-rotation checklist is in the
 
 Streamable HTTP MCP is available at `http://127.0.0.1:8000/mcp/{scope}` for the
 seven scopes: `atlas`, `ada`, `euler`, `turing`, `codd`, `shannon`, and
-`berners`. Each scope has its own bearer token, stored only as a hash. Issue or
-rotate tokens without redeploying the study service:
+`berners`. One owner/internal bearer token covers every scope; only its SHA-256
+hash is stored in PostgreSQL. Issue, rotate, revoke, or inspect it without
+redeploying the study service:
 
 ```bash
-docker compose run --rm study atlas mcp-token-rotate --scope ada
-docker compose run --rm study atlas mcp-token-rotate --scope all
+docker compose run --rm study atlas mcp-token-rotate
 docker compose run --rm study atlas mcp-token-status
+docker compose run --rm study atlas mcp-token-revoke
 ```
 
-The rotate command prints each plaintext token once. Configure the matching
-token in the agent as `Authorization: Bearer <token>`. A token only works at its
-own `/mcp/{scope}` URL, and a rotation invalidates the old token on the next
-request. The read tools are `wiki_index`, `wiki_search`, `wiki_get`,
+The rotate command prints `ATLAS_MCP_TOKEN=<token>` once. Put it in `.env` and
+recreate the gateway; the owner can also issue or rotate it from Settings in the
+Study app. The gateway keeps each workspace on its own `/mcp/{scope}` URL, and
+the study service uses the path scope as the effective write and assessment
+scope. Legacy per-scope `ATLAS_<ID>_MCP_TOKEN` values and the explicit
+`--scope <scope>` rotation option remain accepted as a fallback. A rotation
+invalidates the old token on the next request. The read tools are `wiki_index`,
+`wiki_search`, `wiki_get`,
 `source_search`, `source_get_page`, `wiki_lint`, `user_profile`, `quiz_get`,
 `quiz_attempts`, `quiz_progress_get`, `progress_get`, and `mastery_get`.
 
@@ -268,15 +273,15 @@ runner.
 separate OpenClaw agents on the `ninerouter` provider
 (`http://router:20128/v1`, OpenAI-compatible API). Each agent has its own
 workspace under `docker/openclaw/workspace-<id>`, session store, model
-assignment, and scoped study MCP token. ATLAS resolves the course and delegates
+assignment, and the internal study MCP token. ATLAS resolves the course and delegates
 through `sessions_spawn`; it never answers a course question from its own
 knowledge. The course map is recorded in
 [ADR-0009](docs/adr/0009-confirmed-course-tutor-mapping.md).
 
 Agents may read every course, but they write only their own scope: ATLAS writes
 synthesis pages (never tutor pages), and each tutor writes its course. The study
-MCP token is write-scoped, and the `atlas-scope-guard` gateway plugin blocks a
-call that borrows another agent's write prefix.
+service enforces each request's path scope, and the `atlas-scope-guard` gateway
+plugin blocks a call that borrows another agent's write or assessment prefix.
 
 The chat-first UI tools are enabled only for ATLAS: `ask_user` for
 structured questions, `show_widget` for inline and pinned widgets, and
@@ -299,13 +304,12 @@ OpenClaw config tests, then recreate the gateway.
    published 1M / 65k limits. Lower those values when selecting a smaller model,
    or raise `contextWindow` and set `contextTokens` if a larger active budget is
    justified.
-2. Issue one scoped MCP token per agent and paste each value into the matching
-   `ATLAS_<ID>_MCP_TOKEN` entry in `.env`:
+2. Issue the single internal MCP token and paste the printed value into
+   `ATLAS_MCP_TOKEN` in `.env` (the same value covers every agent's scoped
+   endpoint; legacy `ATLAS_<ID>_MCP_TOKEN` values still work as a fallback):
 
    ```bash
-   for scope in atlas ada euler turing codd shannon berners; do
-     docker compose run --rm study atlas mcp-token-rotate --scope "$scope"
-   done
+   docker compose run --rm study atlas mcp-token-rotate
    ```
 
 3. Recreate the gateway. The entrypoint copies the versioned prompts into the
@@ -703,7 +707,7 @@ prompt, public Study/Control UI origin links, and logout.
 - `GET /api/progress` — mastery heatmap, weak concepts, recent attempts, and suggested next concept, filterable by `course`.
 - `GET /api/progress/concepts/{id}` — one concept's Beta estimate, confidence, band, prerequisites, dependants, and supporting attempts.
 - `GET /api/progress/attempts` — attempt summaries with per-concept mastery bands, filterable by `course` and `concept_id`.
-- `POST /mcp/{scope}` — Streamable HTTP MCP with a per-scope bearer token; exposes the read tools plus scoped draft, proposal, and review tools, and rejects `personal`/`restricted` content.
+- `POST /mcp/{scope}` — Streamable HTTP MCP with the single internal bearer token; the path scope is the effective scope for read/write/assessment checks, and the endpoint rejects `personal`/`restricted` content. The public friend boundary is exact `POST /mcp` with a friend API key or OAuth token.
 
 Every state-changing request under `/api` requires a `X-CSRF-Token` header that
 matches the CSRF cookie. Login failures are rate-limited per username and IP in

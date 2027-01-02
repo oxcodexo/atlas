@@ -1,6 +1,6 @@
 # ADR-0015: Chat-first study loop; study app as library and operations
 
-- Status: Accepted; amended 2026-12-19 by ADR-0016 (built-in dashboard widget sandbox origin; MCP Apps and custom plugin UI remain rejected); amended 2026-12-21 by the library management redesign (Archive is replaced by the reversible Trash/Restore lifecycle); amended 2026-12-23 for per-item permanent source deletion with a citation guard and guarded source metadata editing with sensitivity synchronization; amended 2026-12-24 for course-change wiki source page moves and alias redirects; amended 2026-12-27 by ADR-0018 (public Caddy ingress and generic Control UI/sandbox origins)
+- Status: Accepted; amended 2026-12-19 by ADR-0016 (built-in dashboard widget sandbox origin; MCP Apps and custom plugin UI remain rejected); amended 2026-12-21 by the library management redesign (Archive is replaced by the reversible Trash/Restore lifecycle); amended 2026-12-23 for per-item permanent source deletion with a citation guard and guarded source metadata editing with sensitivity synchronization; amended 2026-12-24 for course-change wiki source page moves and alias redirects; amended 2026-12-27 by ADR-0018 (public Caddy ingress and generic Control UI/sandbox origins); amended 2027-01-02 by ADR-0019 (single internal MCP token with path-scope enforcement)
 - Date: 2026-12-15
 - Amends: ADR-0008 (two-surface UI), ADR-0012 (scoped MCP bundles and write guard), ADR-0013 (assessment read scope guard)
 
@@ -108,7 +108,7 @@ chat in React, or depend on custom Control UI plugin UI in v1.
 ### Quizzes
 
 - ATLAS orchestrates; the course tutor generates, persists, and grades through
-  its scoped MCP token. ATLAS infers the setup (course, concepts, count,
+  the internal MCP token on its own scoped endpoint. ATLAS infers the setup (course, concepts, count,
   difficulty, mode) and confirms in one line before generating; it asks only
   when ambiguous.
 - Question modes in chat: multiple-choice through `ask_user`; numeric and

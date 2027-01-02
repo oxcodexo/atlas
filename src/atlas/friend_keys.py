@@ -1,8 +1,8 @@
 """Friend API key lifecycle and bearer-token resolution.
 
-Friend keys are a separate credential type from the internal per-scope MCP
-tokens. The secret is a high-entropy opaque value with a recognizable prefix,
-shown once at creation and stored only as its SHA-256 hash.
+Friend keys are a separate credential type from the internal MCP token. The
+secret is a high-entropy opaque value with a recognizable prefix, shown once at
+creation and stored only as its SHA-256 hash.
 """
 
 from __future__ import annotations

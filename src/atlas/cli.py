@@ -29,11 +29,19 @@ from atlas.friend_keys import (
     revoke_friend_key,
     update_friend_key,
 )
-from atlas.mcp_tokens import McpTokenError, rotate_mcp_token, token_status
-from atlas.models import BackupRun, WorkerHeartbeat
+from atlas.mcp_tokens import (
+    INTERNAL_TOKEN_ENV,
+    McpTokenError,
+    get_internal_token,
+    internal_token_dict,
+    internal_token_status,
+    revoke_mcp_token,
+    rotate_mcp_token,
+)
+from atlas.models import BackupRun, McpToken, WorkerHeartbeat
 from atlas.oauth import create_client, list_connections, revoke_connection
 from atlas.oauth_clients import OAuthError
-from atlas.scopes import COURSE_CODES, MCP_SCOPES
+from atlas.scopes import COURSE_CODES, MCP_OWNER_SCOPE, MCP_SCOPES
 from atlas.security import Security
 from atlas.serialization import backup_dict, restore_test_dict
 
@@ -104,19 +112,35 @@ def main(argv: list[str] | None = None) -> None:
 
     rotate = subparsers.add_parser(
         "mcp-token-rotate",
-        help="issue a new bearer token for one MCP scope or all scopes",
+        help="issue the single all-scope internal MCP token (or a legacy scope token)",
     )
-    rotate.add_argument("--scope", choices=(*MCP_SCOPES, "all"), required=True)
+    rotate.add_argument(
+        "--scope",
+        choices=(*MCP_SCOPES, "all"),
+        default="all",
+        help=(
+            "all (default) rotates the single token covering every scope; "
+            "a named scope rotates a legacy per-scope token"
+        ),
+    )
     rotate.add_argument(
         "--token",
-        help="use a supplied token instead of generating one (single scope only)",
+        help="use a supplied token instead of generating one",
     )
+    rotate.add_argument("--json", action="store_true", dest="as_json")
 
     status = subparsers.add_parser(
         "mcp-token-status",
-        help="show which MCP scopes have a token without revealing it",
+        help="show the internal MCP token status without revealing the secret",
     )
     status.add_argument("--json", action="store_true", dest="as_json")
+
+    revoke = subparsers.add_parser(
+        "mcp-token-revoke",
+        help="revoke the internal MCP token (or a legacy scope token) immediately",
+    )
+    revoke.add_argument("--scope", choices=(*MCP_SCOPES, "all"), default="all")
+    revoke.add_argument("--json", action="store_true", dest="as_json")
 
     friend_create = subparsers.add_parser(
         "friend-key-create",
@@ -261,9 +285,28 @@ def main(argv: list[str] | None = None) -> None:
     elif args.command == "doctor":
         raise SystemExit(asyncio.run(run_doctor_cli(settings, as_json=args.as_json)))
     elif args.command == "mcp-token-rotate":
-        raise SystemExit(asyncio.run(_rotate_tokens(settings, args.scope, args.token)))
+        raise SystemExit(
+            asyncio.run(
+                _rotate_tokens(
+                    settings,
+                    args.scope,
+                    args.token,
+                    as_json=args.as_json,
+                )
+            )
+        )
     elif args.command == "mcp-token-status":
         raise SystemExit(asyncio.run(_print_token_status(settings, as_json=args.as_json)))
+    elif args.command == "mcp-token-revoke":
+        raise SystemExit(
+            asyncio.run(
+                _revoke_token(
+                    settings,
+                    args.scope,
+                    as_json=args.as_json,
+                )
+            )
+        )
     elif args.command == "friend-key-create":
         raise SystemExit(
             asyncio.run(
@@ -396,17 +439,44 @@ async def _worker_health(settings: Settings, max_age: float | None) -> int:
     return 0
 
 
-async def _rotate_tokens(settings: Settings, scope: str, token: str | None) -> int:
-    if scope == "all" and token is not None:
-        print("--token can only be used with a single scope.", file=sys.stderr)
-        return 1
-    scopes = MCP_SCOPES if scope == "all" else (scope,)
+async def _rotate_tokens(
+    settings: Settings,
+    scope: str,
+    token: str | None,
+    *,
+    as_json: bool = False,
+) -> int:
+    stored_scope = MCP_OWNER_SCOPE if scope == "all" else scope
     db = Database(settings.database_dsn)
     try:
         async with db.session() as session:
-            for current in scopes:
-                value = await rotate_mcp_token(session, current, token=token)
-                print(f"MCP token for {current!r}: {value}")
+            value = await rotate_mcp_token(
+                session,
+                stored_scope,
+                token=token,
+                actor=settings.admin_username,
+                source="cli",
+            )
+            if stored_scope == MCP_OWNER_SCOPE:
+                row = await get_internal_token(session)
+                body = {**internal_token_dict(row), "secret": value}
+                if as_json:
+                    print(json.dumps(body, ensure_ascii=False, indent=2))
+                else:
+                    print(f"{INTERNAL_TOKEN_ENV}={value}")
+            else:
+                row = await session.get(McpToken, stored_scope)
+                body = {
+                    "scope": stored_scope,
+                    "configured": row is not None,
+                    "created_at": internal_token_dict(row)["created_at"],
+                    "rotated_at": internal_token_dict(row)["rotated_at"],
+                    "secret": value,
+                }
+                if as_json:
+                    print(json.dumps(body, ensure_ascii=False, indent=2))
+                else:
+                    print(f"MCP token for {stored_scope!r}: {value}")
     except McpTokenError as exc:
         print(str(exc), file=sys.stderr)
         return 1
@@ -418,33 +488,60 @@ async def _rotate_tokens(settings: Settings, scope: str, token: str | None) -> i
     return 0
 
 
+async def _revoke_token(settings: Settings, scope: str, *, as_json: bool) -> int:
+    stored_scope = MCP_OWNER_SCOPE if scope == "all" else scope
+    db = Database(settings.database_dsn)
+    try:
+        async with db.session() as session:
+            row = await revoke_mcp_token(
+                session,
+                stored_scope,
+                actor=settings.admin_username,
+                source="cli",
+            )
+            if stored_scope == MCP_OWNER_SCOPE:
+                body = internal_token_dict(row)
+            else:
+                body = {
+                    "scope": stored_scope,
+                    "configured": row is not None,
+                    "status": "revoked" if row is not None else "unconfigured",
+                    "revoked_at": internal_token_dict(row)["revoked_at"],
+                }
+    except McpTokenError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    except Exception as exc:
+        print(f"Could not revoke the MCP token: {exc}", file=sys.stderr)
+        return 1
+    finally:
+        await db.dispose()
+    if as_json:
+        print(json.dumps(body, ensure_ascii=False, indent=2))
+        return 0
+    print(f"Scope: {body['scope']}")
+    print(f"Status: {body['status']}")
+    print(f"Revoked at: {body.get('revoked_at') or '-'}")
+    return 0
+
+
 async def _print_token_status(settings: Settings, *, as_json: bool) -> int:
     db = Database(settings.database_dsn)
     try:
         async with db.session() as session:
-            items = await token_status(session)
+            body = await internal_token_status(session)
     finally:
         await db.dispose()
-
-    def serializable(item: dict[str, object]) -> dict[str, object]:
-        body = dict(item)
-        for key in ("created_at", "rotated_at"):
-            moment = body.get(key)
-            if isinstance(moment, datetime):
-                body[key] = moment.astimezone(UTC).isoformat().replace("+00:00", "Z")
-        return body
-
-    rows = [serializable(item) for item in items]
     if as_json:
-        print(json.dumps(rows, ensure_ascii=False, indent=2))
+        print(json.dumps(body, ensure_ascii=False, indent=2))
         return 0
-    print("SCOPE       CONFIGURED  ROTATED AT")
-    for row in rows:
-        print(
-            f"{row['scope']!s:<11} "
-            f"{'yes' if row['configured'] else 'no':<11}  "
-            f"{row['rotated_at'] or '-'}"
-        )
+    print(f"Scope: {body['scope']} ({', '.join(body['scopes'])})")
+    print(f"Configured: {'yes' if body['configured'] else 'no'}")
+    print(f"Status: {body['status']}")
+    print(f"Secret mask: {body['secret_masked'] or '-'}")
+    print(f"Created at: {body['created_at'] or '-'}")
+    print(f"Rotated at: {body['rotated_at'] or '-'}")
+    print(f"Revoked at: {body['revoked_at'] or '-'}")
     return 0
 
 

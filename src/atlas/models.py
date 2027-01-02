@@ -28,7 +28,7 @@ from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 from atlas.language import DEFAULT_LANGUAGE
-from atlas.scopes import COURSE_CODES, MCP_SCOPES
+from atlas.scopes import COURSE_CODES, MCP_TOKEN_SCOPES
 
 
 def utcnow() -> datetime:
@@ -82,12 +82,16 @@ class AuthSession(Base):
 
 
 class McpToken(Base):
-    """One active bearer token per MCP scope, stored as a SHA-256 hash."""
+    """One bearer token per stored MCP scope, stored as a SHA-256 hash.
+
+    The ``owner`` row is the single internal token covering all path scopes.
+    Legacy per-scope rows remain accepted for backward compatibility.
+    """
 
     __tablename__ = "mcp_tokens"
     __table_args__ = (
         CheckConstraint(
-            "scope IN (" + ", ".join(f"'{scope}'" for scope in MCP_SCOPES) + ")",
+            "scope IN (" + ", ".join(f"'{scope}'" for scope in MCP_TOKEN_SCOPES) + ")",
             name="ck_mcp_tokens_scope",
         ),
     )
@@ -98,6 +102,7 @@ class McpToken(Base):
         DateTime(timezone=True), default=utcnow, server_default=func.now()
     )
     rotated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class FriendApiKey(Base):

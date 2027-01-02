@@ -9,8 +9,9 @@ preservation, checks the missing-evidence gap statement, proves the restricted-
 source boundary through both the MCP token and the agent, and checks that a
 provider failure is visible and retryable.
 
-Run it from the repository root after `make dev` and after putting the ADA MCP
-token from `atlas mcp-token-rotate --scope ada` in `.env`:
+Run it from the repository root after `make dev` and after putting the
+internal MCP token from `atlas mcp-token-rotate` in `.env` as `ATLAS_MCP_TOKEN`
+(legacy `ATLAS_ADA_MCP_TOKEN` still works):
 
     uv run python scripts/smoke_ada_tutor.py
 """
@@ -636,7 +637,7 @@ def main() -> int:
 
     load_dotenv(ROOT / ".env")
     gateway_token = os.environ.get("OPENCLAW_GATEWAY_TOKEN", "")
-    mcp_token = os.environ.get("ATLAS_ADA_MCP_TOKEN", "")
+    mcp_token = os.environ.get("ATLAS_MCP_TOKEN", "") or os.environ.get("ATLAS_ADA_MCP_TOKEN", "")
     password = os.environ.get("ATLAS_E2E_PASSWORD", "")
     if not password:
         password_file = ROOT / "secrets" / "admin_password.txt"
@@ -646,8 +647,8 @@ def main() -> int:
         fail("OPENCLAW_GATEWAY_TOKEN is not set in .env")
     if not mcp_token:
         fail(
-            "ATLAS_ADA_MCP_TOKEN is not set. Run "
-            "`docker compose run --rm study atlas mcp-token-rotate --scope ada` "
+            "ATLAS_MCP_TOKEN is not set. Run "
+            "`docker compose run --rm study atlas mcp-token-rotate` "
             "and put the token in .env."
         )
     if not password:

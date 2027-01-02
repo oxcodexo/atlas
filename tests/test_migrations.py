@@ -55,7 +55,7 @@ async def test_migrations_are_idempotent_and_record_the_revision(postgres_url: s
     finally:
         await engine.dispose()
 
-    assert revision == "0024_oauth_registration"
+    assert revision == "0025_internal_mcp_token"
     assert vector == "vector"
     assert {
         "users",
@@ -103,7 +103,7 @@ async def test_a_fresh_database_can_run_the_whole_migration_chain(postgres_url: 
             revision = await connection.scalar(text("SELECT version_num FROM alembic_version"))
     finally:
         await engine.dispose()
-    assert revision == "0024_oauth_registration"
+    assert revision == "0025_internal_mcp_token"
 
 
 async def test_trash_migration_groups_archived_documents_and_infers_safe_states(
@@ -582,7 +582,7 @@ async def test_friend_api_key_migration_preserves_existing_rows_and_enforces_con
                     )
                 ).scalars()
             )
-        assert revision == "0024_oauth_registration"
+        assert revision == "0025_internal_mcp_token"
         assert [(row["scope"], row["token_hash"]) for row in owner_rows] == [("ada", owner_hash)]
         assert {
             "friend_api_keys_pkey",
@@ -662,6 +662,98 @@ async def test_friend_api_key_migration_preserves_existing_rows_and_enforces_con
             )
         assert table is None
         assert [(row["scope"], row["token_hash"]) for row in owner_rows] == [("ada", owner_hash)]
+    finally:
+        await engine.dispose()
+
+    restore = _alembic(postgres_url, "upgrade", "head")
+    assert restore.returncode == 0, restore.stderr
+
+
+async def test_internal_mcp_token_migration_adds_owner_scope_and_revocation(
+    postgres_url: str,
+) -> None:
+    down = _alembic(postgres_url, "downgrade", "0024_oauth_registration")
+    assert down.returncode == 0, down.stderr
+
+    ada_hash = "1" * 64
+    euler_hash = "2" * 64
+    owner_hash = "3" * 64
+    engine = create_async_engine(postgres_url)
+    try:
+        async with engine.begin() as connection:
+            await connection.execute(
+                text(
+                    "INSERT INTO mcp_tokens (scope, token_hash) VALUES "
+                    "('ada', :ada_hash), ('euler', :euler_hash)"
+                ),
+                {"ada_hash": ada_hash, "euler_hash": euler_hash},
+            )
+    finally:
+        await engine.dispose()
+
+    up = _alembic(postgres_url, "upgrade", "head")
+    assert up.returncode == 0, up.stderr
+
+    engine = create_async_engine(postgres_url)
+    try:
+        async with engine.connect() as connection:
+            columns = set(
+                (
+                    await connection.execute(
+                        text(
+                            "SELECT column_name FROM information_schema.columns "
+                            "WHERE table_name = 'mcp_tokens'"
+                        )
+                    )
+                ).scalars()
+            )
+        assert "revoked_at" in columns
+
+        async with engine.begin() as connection:
+            await connection.execute(
+                text("INSERT INTO mcp_tokens (scope, token_hash) VALUES ('owner', :owner_hash)"),
+                {"owner_hash": owner_hash},
+            )
+            await connection.execute(
+                text("UPDATE mcp_tokens SET revoked_at = now() WHERE scope = 'euler'")
+            )
+
+        with pytest.raises(IntegrityError):
+            async with engine.begin() as connection:
+                await connection.execute(
+                    text(
+                        "INSERT INTO mcp_tokens (scope, token_hash) VALUES ('unknown', :token_hash)"
+                    ),
+                    {"token_hash": "4" * 64},
+                )
+    finally:
+        await engine.dispose()
+
+    rollback = _alembic(postgres_url, "downgrade", "0024_oauth_registration")
+    assert rollback.returncode == 0, rollback.stderr
+
+    engine = create_async_engine(postgres_url)
+    try:
+        async with engine.connect() as connection:
+            columns = set(
+                (
+                    await connection.execute(
+                        text(
+                            "SELECT column_name FROM information_schema.columns "
+                            "WHERE table_name = 'mcp_tokens'"
+                        )
+                    )
+                ).scalars()
+            )
+            rows = (
+                (await connection.execute(text("SELECT scope, token_hash FROM mcp_tokens")))
+                .mappings()
+                .all()
+            )
+        assert "revoked_at" not in columns
+        # Active legacy rows survive; the owner row and revoked legacy row do
+        # not resurrect as active tokens under the older schema.
+        assert [(row["scope"], row["token_hash"]) for row in rows] == [("ada", ada_hash)]
     finally:
         await engine.dispose()
 

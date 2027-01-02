@@ -1,9 +1,11 @@
-"""Read-only Streamable HTTP MCP surface with per-scope bearer tokens.
+"""Streamable HTTP MCP surface with scoped endpoints and bearer tokens.
 
 The MCP boundary is deliberately separate from the browser API: it never uses
-the session cookie or CSRF token, it derives the caller's scope from a hashed
-bearer token, and it filters ``personal`` and ``restricted`` source material
-before anything reaches an agent.
+the session cookie or CSRF token, it authenticates a hashed internal bearer
+token, it derives the effective tool scope from the request path, and it filters
+``personal`` and ``restricted`` source material before anything reaches an
+agent. The single owner token covers every path scope; legacy per-scope tokens
+remain accepted.
 """
 
 from __future__ import annotations
@@ -67,7 +69,7 @@ from atlas.retrieval import (
 )
 from atlas.review import ReviewService, ReviewStatus, _content_text, _diff_lines
 from atlas.sandbox import SandboxClient, SandboxError, SandboxStatus
-from atlas.scopes import COURSE_CODES, MCP_SCOPES, Course, SourceKind
+from atlas.scopes import COURSE_CODES, MCP_OWNER_SCOPE, MCP_SCOPES, Course, SourceKind
 from atlas.search import reciprocal_rank_fusion
 from atlas.sensitivity import (
     audit_blocked,
@@ -3395,7 +3397,7 @@ class MCPEndpoint:
                 else None,
             )
             return
-        if token_scope != path_scope:
+        if token_scope != MCP_OWNER_SCOPE and token_scope != path_scope:
             await _send_error(
                 scope,
                 receive,
@@ -3406,7 +3408,9 @@ class MCPEndpoint:
             )
             return
 
-        scope["atlas_mcp_scope"] = token_scope
+        # The path scope is always the effective tool scope, including for the
+        # single owner/internal token that covers every path scope.
+        scope["atlas_mcp_scope"] = path_scope
         await self.manager.handle_request(scope, receive, send)
 
 

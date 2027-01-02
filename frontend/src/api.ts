@@ -914,6 +914,40 @@ export async function revokeFriendKeyConnection(
   );
 }
 
+export type InternalMcpTokenStatus = "active" | "revoked" | "unconfigured";
+
+export interface InternalMcpToken {
+  scope: "all";
+  configured: boolean;
+  status: InternalMcpTokenStatus;
+  scopes: string[];
+  env_var: string;
+  secret_masked: string | null;
+  created_at: string | null;
+  rotated_at: string | null;
+  revoked_at: string | null;
+}
+
+export interface InternalMcpTokenRotated extends InternalMcpToken {
+  secret: string;
+}
+
+export async function getInternalMcpToken(): Promise<InternalMcpToken> {
+  return request<InternalMcpToken>("/api/internal-mcp-token");
+}
+
+export async function rotateInternalMcpToken(): Promise<InternalMcpTokenRotated> {
+  return request<InternalMcpTokenRotated>("/api/internal-mcp-token/rotate", {
+    method: "POST",
+  });
+}
+
+export async function revokeInternalMcpToken(): Promise<InternalMcpToken> {
+  return request<InternalMcpToken>("/api/internal-mcp-token/revoke", {
+    method: "POST",
+  });
+}
+
 export type WikiPageType =
   | "concept"
   | "source"

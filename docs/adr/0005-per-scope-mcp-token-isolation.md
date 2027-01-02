@@ -1,6 +1,6 @@
 # ADR-0005: Per-scope MCP token isolation
 
-- Status: Accepted; amended 2026-12-11 by ADR-0012 (gateway bundle merge and write guard) and 2026-12-15 by ADR-0015 (ATLAS-only durable quiz progress write)
+- Status: Accepted; amended 2026-12-11 by ADR-0012 (gateway bundle merge and write guard), 2026-12-15 by ADR-0015 (ATLAS-only durable quiz progress write), and 2027-01-02 by ADR-0019 (single internal MCP token with path-scope enforcement)
 - Date: 2026-12-05
 
 ## Context

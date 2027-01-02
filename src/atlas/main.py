@@ -20,6 +20,7 @@ from atlas.api import (
     auth,
     connect,
     friend_keys,
+    internal_mcp_token,
     oauth,
     progress,
     quizzes,
@@ -134,6 +135,7 @@ def create_app(
     app.include_router(auth.router)
     app.include_router(settings_api.router)
     app.include_router(friend_keys.router)
+    app.include_router(internal_mcp_token.router)
     app.include_router(connect.router)
     app.include_router(oauth.router)
     app.state.oauth_limiter = SlidingWindowLimiter()

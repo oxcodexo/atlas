@@ -21,7 +21,7 @@ choices are presentation and configuration; they never rename stored data. See
 | English title | `Applied Mathematics for AI` | `frontend/src/locales/en.json` (`courses.euler.title`), ADR-0009 |
 | Tutor | `EULER`, emoji 📐 | `docker/openclaw.json` `agents.entries.euler`, `workspace-euler/IDENTITY.md` |
 | Model env | `OPENCLAW_EULER_MODEL` (default `atlas-reasoning`) | `.env.example`, `compose.yaml` gateway env, `docker/openclaw.json` provider model entry |
-| MCP token env | `ATLAS_EULER_MCP_TOKEN` | `.env.example`, `compose.yaml` gateway env |
+| MCP token env | `ATLAS_MCP_TOKEN` (single token shared by every scope) | `.env.example`, `compose.yaml` gateway env |
 | MCP endpoint | `/mcp/euler` | study service |
 | Prompt bundle | `AGENTS.md`, `SOUL.md`, `IDENTITY.md` | `docker/openclaw/workspace-euler/` |
 | Gateway bundle loop | `atlas ada euler turing codd shannon berners` | `docker/openclaw/gateway-entrypoint.sh` |
@@ -42,7 +42,7 @@ choices are presentation and configuration; they never rename stored data. See
 | English title | `Foundations of AI and Machine Learning` | `frontend/src/locales/en.json` (`courses.turing.title`), ADR-0009 |
 | Tutor | `TURING`, emoji 🤖 | `docker/openclaw.json` `agents.entries.turing`, `workspace-turing/IDENTITY.md` |
 | Model env | `OPENCLAW_TURING_MODEL` (default `atlas-reasoning`) | `.env.example`, `compose.yaml` gateway env, `docker/openclaw.json` provider model entry |
-| MCP token env | `ATLAS_TURING_MCP_TOKEN` | `.env.example`, `compose.yaml` gateway env |
+| MCP token env | `ATLAS_MCP_TOKEN` (single token shared by every scope) | `.env.example`, `compose.yaml` gateway env |
 | MCP endpoint | `/mcp/turing` | study service |
 | Prompt bundle | `AGENTS.md`, `SOUL.md`, `IDENTITY.md` | `docker/openclaw/workspace-turing/` |
 | Gateway bundle loop | `atlas ada euler turing codd shannon berners` | `docker/openclaw/gateway-entrypoint.sh` |
@@ -63,7 +63,7 @@ choices are presentation and configuration; they never rename stored data. See
 | English title | `SQL & NoSQL Databases` | `frontend/src/locales/en.json` (`courses.codd.title`), ADR-0009 |
 | Tutor | `CODD`, emoji 🗄️ | `docker/openclaw.json` `agents.entries.codd`, `workspace-codd/IDENTITY.md` |
 | Model env | `OPENCLAW_CODD_MODEL` (default `atlas-reasoning`) | `.env.example`, `compose.yaml` gateway env, `docker/openclaw.json` provider model entry |
-| MCP token env | `ATLAS_CODD_MCP_TOKEN` | `.env.example`, `compose.yaml` gateway env |
+| MCP token env | `ATLAS_MCP_TOKEN` (single token shared by every scope) | `.env.example`, `compose.yaml` gateway env |
 | MCP endpoint | `/mcp/codd` | study service |
 | Prompt bundle | `AGENTS.md`, `SOUL.md`, `IDENTITY.md` | `docker/openclaw/workspace-codd/` |
 | Gateway bundle loop | `atlas ada euler turing codd shannon berners` | `docker/openclaw/gateway-entrypoint.sh` |
@@ -84,7 +84,7 @@ choices are presentation and configuration; they never rename stored data. See
 | English title | `Digital Literacy & AI Culture` | `frontend/src/locales/en.json` (`courses.shannon.title`), ADR-0009 |
 | Tutor | `SHANNON`, emoji 📡 | `docker/openclaw.json` `agents.entries.shannon`, `workspace-shannon/IDENTITY.md` |
 | Model env | `OPENCLAW_SHANNON_MODEL` (default `atlas-reasoning`) | `.env.example`, `compose.yaml` gateway env, `docker/openclaw.json` provider model entry |
-| MCP token env | `ATLAS_SHANNON_MCP_TOKEN` | `.env.example`, `compose.yaml` gateway env |
+| MCP token env | `ATLAS_MCP_TOKEN` (single token shared by every scope) | `.env.example`, `compose.yaml` gateway env |
 | MCP endpoint | `/mcp/shannon` | study service |
 | Prompt bundle | `AGENTS.md`, `SOUL.md`, `IDENTITY.md` | `docker/openclaw/workspace-shannon/` |
 | Gateway bundle loop | `atlas ada euler turing codd shannon berners` | `docker/openclaw/gateway-entrypoint.sh` |
@@ -105,7 +105,7 @@ choices are presentation and configuration; they never rename stored data. See
 | English title | `Web Development & Hybrid REST APIs` | `frontend/src/locales/en.json` (`courses.berners.title`), ADR-0009 |
 | Tutor | `BERNERS`, emoji 🌐 | `docker/openclaw.json` `agents.entries.berners`, `workspace-berners/IDENTITY.md` |
 | Model env | `OPENCLAW_BERNERS_MODEL` (default `atlas-reasoning`) | `.env.example`, `compose.yaml` gateway env, `docker/openclaw.json` provider model entry |
-| MCP token env | `ATLAS_BERNERS_MCP_TOKEN` | `.env.example`, `compose.yaml` gateway env |
+| MCP token env | `ATLAS_MCP_TOKEN` (single token shared by every scope) | `.env.example`, `compose.yaml` gateway env |
 | MCP endpoint | `/mcp/berners` | study service |
 | Prompt bundle | `AGENTS.md`, `SOUL.md`, `IDENTITY.md` | `docker/openclaw/workspace-berners/` |
 | Gateway bundle loop | `atlas ada euler turing codd shannon berners` | `docker/openclaw/gateway-entrypoint.sh` |
@@ -137,8 +137,10 @@ choices are presentation and configuration; they never rename stored data. See
 - [ ] `docker/openclaw.json` has one provider model entry and one
       `agents.entries.<code>` entry with its own workspace, `agentDir`, model
       reference, identity, and deny-based tool policy.
-- [ ] `ATLAS_<CODE>_MCP_TOKEN` is documented in `.env.example` and passed to the
-      gateway by `compose.yaml`.
+- [ ] `ATLAS_MCP_TOKEN` is documented in `.env.example` and passed to the
+      gateway by `compose.yaml`; the single token covers every scope, including
+      `<code>`. Legacy `ATLAS_<CODE>_MCP_TOKEN` values remain accepted as a
+      fallback.
 - [ ] `OPENCLAW_<CODE>_MODEL` is documented in `.env.example`, defaulted in
       `compose.yaml`, and resolves to an enabled, tool-capable 9Router model.
 - [ ] `workspace-<code>/AGENTS.md`, `SOUL.md`, and `IDENTITY.md` state the course
@@ -152,18 +154,20 @@ choices are presentation and configuration; they never rename stored data. See
 - [ ] `scripts/smoke_atlas_delegation.py` `COURSE_CASES` has a case with the
       confirmed title and a fixture fact for the delegation smoke.
 - [ ] `compose.yaml` mounts `./docker/openclaw/workspace-<code>` read-only.
-- [ ] Issue and install the token, then recreate the gateway:
+- [ ] Issue the single internal token once for the deployment, put it in
+      `ATLAS_MCP_TOKEN`, and recreate the gateway:
 
   ```bash
-  docker compose run --rm study atlas mcp-token-rotate --scope <code>
-  # Put the printed token in ATLAS_<CODE>_MCP_TOKEN.
+  docker compose run --rm study atlas mcp-token-rotate
+  # Put the printed token in ATLAS_MCP_TOKEN.
   docker compose up -d --force-recreate gateway
   docker compose exec -T gateway node dist/index.js agents list
   docker compose exec -T gateway node dist/index.js plugins list
   ```
 
-- [ ] The gateway bundle for the agent contains only its own token, and the
-      `atlas-scope-guard` plugin is enabled.
+- [ ] The gateway bundle for the agent points at `/mcp/<code>` with the shared
+      internal token and its own tool filter, and the `atlas-scope-guard` plugin
+      is enabled.
 - [ ] `uv run pytest -q tests/test_openclaw_config.py` passes.
 
 ### 3. Sources and approved evidence

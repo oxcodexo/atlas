@@ -1,7 +1,7 @@
 """Public read-only friend MCP endpoint at exact ``/mcp``.
 
-The friend surface is deliberately separate from the internal per-scope MCP
-endpoint. It authenticates a friend API key (and, in later tickets, an OAuth
+The friend surface is deliberately separate from the internal scoped MCP
+endpoints. It authenticates a friend API key (and, in later tickets, an OAuth
 access token bound to one), derives a read-only projection from that
 credential, and never mutates internal tool definitions or owner data.
 """

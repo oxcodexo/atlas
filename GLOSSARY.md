@@ -56,7 +56,9 @@ BERNERS). Reads all courses, writes only its own course, and owns that course's
 quizzes and progress.
 
 **Scope** — One of seven authorization boundaries: `atlas` plus the six course
-codes. Each scope has its own MCP bearer token and write rules.
+codes. Each scope has its own `/mcp/{scope}` endpoint and write rules; one
+internal MCP bearer token covers every scope, and the path scope is the effective
+scope.
 
 ## Knowledge and provenance
 
@@ -275,8 +277,11 @@ enabled.
 **MCP** — Model Context Protocol over Streamable HTTP at `/mcp/{scope}`. The
 stable boundary between OpenClaw agents and the study service.
 
-**MCP token** — A per-scope bearer token, stored hashed at rest. The server
-derives the allowed course from the token and enforces it on every write.
+**MCP token** — The single owner/internal bearer token stored hashed at rest. It
+is accepted on every `/mcp/{scope}` path, where the path scope remains the
+effective scope for writes and assessments; legacy per-scope token rows remain
+accepted. Issue, rotate, or revoke it from the operator CLI or the owner-only
+Settings section, and put the plaintext in `ATLAS_MCP_TOKEN` for the gateway.
 
 **Scope guard** — The gateway `before_tool_call` hook that allows cross-course
 wiki and source reads but blocks writes and assessment reads (`quiz_get`,
@@ -284,9 +289,11 @@ wiki and source reads but blocks writes and assessment reads (`quiz_get`,
 `review_status`) when the MCP prefix does not match the calling agent.
 `review_decide` and `quiz_progress_save` are ATLAS-only, so the guard blocks
 them for every non-ATLAS agent even through that agent's own prefix, and an
-unknown agent fails closed. The MCP token remains the second scope boundary and
-enforces own-course access for `quiz_progress_get` and `quiz_attempts`; a
-non-ATLAS token is rejected by `quiz_progress_save` itself.
+unknown agent fails closed. The study service still enforces the effective path
+scope on every write and assessment read, and rejects `review_decide` and
+`quiz_progress_save` on non-ATLAS paths; because the single internal token no
+longer identifies the calling agent, the scope guard is the agent-identity
+boundary that prevents borrowing another prefix.
 
 **Golden set** — Twenty ADA questions with reference answers and citations. A
 manual evaluation harness for model or prompt changes, not a pass/fail CI test.

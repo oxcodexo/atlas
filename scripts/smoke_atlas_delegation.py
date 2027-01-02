@@ -19,8 +19,9 @@ checks the ATLAS progress mastery widget contract, verifies the pinned overview
 refreshes after a graded quiz in every mode, exercises a mastery drill-down,
 and checks that no standalone progress archive surface was added.
 
-Run it from the repository root after ``make dev`` and after putting every
-scoped MCP token from ``atlas mcp-token-rotate --scope <scope>`` in ``.env``:
+Run it from the repository root after ``make dev`` and after putting the
+internal MCP token from ``atlas mcp-token-rotate`` in ``.env`` as
+``ATLAS_MCP_TOKEN`` (legacy per-scope tokens still work):
 
     uv run python scripts/smoke_atlas_delegation.py
 """
@@ -2279,22 +2280,23 @@ def main() -> int:
         fail("OPENCLAW_GATEWAY_TOKEN is not set in .env")
     if not password:
         fail("set ATLAS_E2E_PASSWORD or provide secrets/admin_password.txt")
+    owner_token = os.environ.get("ATLAS_MCP_TOKEN", "")
     missing_tokens = [
         scope
         for scope in ("atlas", *(case["code"] for case in cases))
-        if not os.environ.get(f"ATLAS_{scope.upper()}_MCP_TOKEN", "")
+        if not owner_token and not os.environ.get(f"ATLAS_{scope.upper()}_MCP_TOKEN", "")
     ]
     if missing_tokens:
         fail(
-            "missing scoped MCP tokens for: "
+            "missing internal MCP token (ATLAS_MCP_TOKEN) for: "
             + ", ".join(missing_tokens)
-            + ". Run `docker compose run --rm study atlas mcp-token-rotate "
-            "--scope <scope>` for each and put the value in .env."
+            + ". Run `docker compose run --rm study atlas mcp-token-rotate` "
+            "and put the value in .env as ATLAS_MCP_TOKEN."
         )
 
     study_url = args.study_url.rstrip("/")
     tokens = {
-        scope: os.environ[f"ATLAS_{scope.upper()}_MCP_TOKEN"]
+        scope: owner_token or os.environ[f"ATLAS_{scope.upper()}_MCP_TOKEN"]
         for scope in ("atlas", *(case["code"] for case in cases))
     }
     gateway = Gateway(args.gateway_url, gateway_token)

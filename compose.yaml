@@ -306,10 +306,13 @@ services:
       ATLAS_SANDBOX_ORIGIN: ${ATLAS_SANDBOX_ORIGIN:-}
       OPENCLAW_DISABLE_BONJOUR: "1"
       OPENCLAW_TZ: ${ATLAS_TIMEZONE:-Europe/Paris}
-      # 9Router provider and the scoped MCP credentials for ATLAS and the six
-      # tutors. Each token is issued by `atlas mcp-token-rotate --scope <scope>`
-      # and stored in .env; it is never baked into the gateway config or image.
+      # 9Router provider and the single internal MCP token covering every
+      # internal path scope for ATLAS and the six tutors. It is issued or
+      # rotated with `atlas mcp-token-rotate` or from Settings in the Study
+      # app, stored in .env, and never baked into the gateway config or image.
+      # Legacy per-scope variables stay as a fallback for existing .env files.
       ATLAS_ROUTER_API_KEY: ${ATLAS_ROUTER_API_KEY:-}
+      ATLAS_MCP_TOKEN: ${ATLAS_MCP_TOKEN:-}
       ATLAS_ATLAS_MCP_TOKEN: ${ATLAS_ATLAS_MCP_TOKEN:-}
       ATLAS_ADA_MCP_TOKEN: ${ATLAS_ADA_MCP_TOKEN:-}
       ATLAS_EULER_MCP_TOKEN: ${ATLAS_EULER_MCP_TOKEN:-}

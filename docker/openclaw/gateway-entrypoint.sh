@@ -3,8 +3,11 @@
 #
 # A per-agent tool deny for another agent's prefix is inherited by a spawned
 # tutor and removes that tutor's own MCP tools. Workspace bundles avoid that
-# inheritance: each workspace declares only the token for its own scope, and the
-# study service enforces each token's write scope.
+# inheritance: each workspace declares only its own scoped endpoint, path, and
+# tool filter. The single internal token (ATLAS_MCP_TOKEN) covers every path
+# scope, and the study service keeps using the path scope as the effective
+# write and assessment scope. Legacy per-scope ATLAS_<SCOPE>_MCP_TOKEN values
+# remain accepted as a fallback.
 #
 # OpenClaw merges every enabled workspace bundle into every agent, so wiki and
 # source reads across courses work and every agent still sees the other
@@ -22,11 +25,16 @@ READ_TOOLS='"wiki_index", "wiki_search", "wiki_get", "source_search", "source_ge
 TUTOR_WRITE_TOOLS='"wiki_apply", "wiki_propose", "review_submit", "review_status", "quiz_generate", "quiz_grade", "sandbox_run"'
 ATLAS_WRITE_TOOLS='"wiki_apply", "review_submit", "review_status", "review_decide", "quiz_progress_save"'
 
+owner_token=$(printenv ATLAS_MCP_TOKEN || true)
+
 for scope in atlas ada euler turing codd shannon berners; do
   upper=$(printf '%s' "$scope" | tr '[:lower:]' '[:upper:]')
-  token=$(printenv "ATLAS_${upper}_MCP_TOKEN" || true)
+  token="$owner_token"
   if [ -z "$token" ]; then
-    echo "gateway-entrypoint: ATLAS_${upper}_MCP_TOKEN is not set" >&2
+    token=$(printenv "ATLAS_${upper}_MCP_TOKEN" || true)
+  fi
+  if [ -z "$token" ]; then
+    echo "gateway-entrypoint: ATLAS_MCP_TOKEN (or legacy ATLAS_${upper}_MCP_TOKEN) is not set" >&2
     exit 1
   fi
 

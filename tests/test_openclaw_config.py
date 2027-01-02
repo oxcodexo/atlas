@@ -203,7 +203,7 @@ EXPECTED_ENV = {
     "ATLAS_ROUTER_API_KEY": "router-key",
     "ATLAS_CONTROL_UI_ORIGIN": "https://ctrl.atlas-test.example",
     "ATLAS_SANDBOX_ORIGIN": "https://sandbox.atlas-test.example",
-    **{f"ATLAS_{scope.upper()}_MCP_TOKEN": f"{scope}-mcp-token" for scope in AGENT_IDS},
+    "ATLAS_MCP_TOKEN": "owner-mcp-token",
     **{f"OPENCLAW_{agent_id.upper()}_MODEL": f"{agent_id}-model" for agent_id in AGENT_IDS},
 }
 DEFAULT_MODEL_ENV = {
@@ -437,6 +437,7 @@ def test_entrypoint_generates_one_token_scoped_bundle_per_agent() -> None:
     script = ENTRYPOINT_PATH.read_text(encoding="utf-8")
 
     assert "for scope in atlas ada euler turing codd shannon berners" in script
+    assert "ATLAS_MCP_TOKEN" in script
     assert "ATLAS_${upper}_MCP_TOKEN" in script
     assert "http://study:8000/mcp/$scope" in script
     assert '"atlas-$scope"' in script
@@ -467,7 +468,12 @@ def test_entrypoint_generates_one_token_scoped_bundle_per_agent() -> None:
     }
 
 
-def run_gateway_entrypoint(tmp_path: Path, overrides: dict[str, str]) -> dict[str, str]:
+def run_gateway_entrypoint(
+    tmp_path: Path,
+    overrides: dict[str, str],
+    *,
+    tokens: dict[str, str] | None = None,
+) -> dict[str, str]:
     """Run the entrypoint in a temp tree with a stub node that echoes origins."""
 
     openclaw_root = tmp_path / "openclaw"
@@ -496,10 +502,11 @@ def run_gateway_entrypoint(tmp_path: Path, overrides: dict[str, str]) -> dict[st
     )
     node.chmod(0o755)
 
+    token_env = tokens if tokens is not None else {"ATLAS_MCP_TOKEN": "owner-token"}
     env = {
         "PATH": f"{bin_dir}:{os.environ.get('PATH', '/usr/bin:/bin')}",
         "HOME": str(tmp_path),
-        **{f"ATLAS_{scope.upper()}_MCP_TOKEN": f"{scope}-token" for scope in AGENT_IDS},
+        **token_env,
         **overrides,
     }
     result = subprocess.run(
@@ -542,6 +549,55 @@ def test_entrypoint_derives_origins_when_overrides_are_blank(tmp_path: Path) -> 
         "ATLAS_CONTROL_UI_ORIGIN": "https://ctrl.atlas-demo.duckdns.org",
         "ATLAS_SANDBOX_ORIGIN": "https://sandbox.atlas-demo.duckdns.org",
     }
+
+
+def test_entrypoint_writes_the_single_owner_token_to_every_scoped_bundle(
+    tmp_path: Path,
+) -> None:
+    run_gateway_entrypoint(
+        tmp_path,
+        {},
+        tokens={
+            "ATLAS_MCP_TOKEN": "owner-token",
+            **{f"ATLAS_{scope.upper()}_MCP_TOKEN": f"{scope}-legacy" for scope in AGENT_IDS},
+        },
+    )
+    for scope in AGENT_IDS:
+        bundle_path = (
+            tmp_path
+            / "openclaw"
+            / f"workspace-{scope}"
+            / ".openclaw"
+            / "extensions"
+            / f"atlas-mcp-{scope}"
+            / ".mcp.json"
+        )
+        bundle = json.loads(bundle_path.read_text(encoding="utf-8"))
+        server = bundle["mcpServers"][f"atlas-{scope}"]
+        assert server["url"] == f"http://study:8000/mcp/{scope}"
+        assert server["headers"]["Authorization"] == "Bearer owner-token"
+        assert bundle_path.stat().st_mode & 0o777 == 0o600
+
+
+def test_entrypoint_keeps_legacy_per_scope_tokens_as_a_fallback(tmp_path: Path) -> None:
+    run_gateway_entrypoint(
+        tmp_path,
+        {},
+        tokens={f"ATLAS_{scope.upper()}_MCP_TOKEN": f"{scope}-legacy" for scope in AGENT_IDS},
+    )
+    for scope in AGENT_IDS:
+        bundle_path = (
+            tmp_path
+            / "openclaw"
+            / f"workspace-{scope}"
+            / ".openclaw"
+            / "extensions"
+            / f"atlas-mcp-{scope}"
+            / ".mcp.json"
+        )
+        bundle = json.loads(bundle_path.read_text(encoding="utf-8"))
+        server = bundle["mcpServers"][f"atlas-{scope}"]
+        assert server["headers"]["Authorization"] == f"Bearer {scope}-legacy"
 
 
 def test_scope_guard_blocks_cross_scope_mcp_writes_and_assessment_reads() -> None:
@@ -888,6 +944,7 @@ def test_compose_passes_every_agent_secret_and_mounts_the_scope_guard() -> None:
     assert environment["ATLAS_DUCKDNS_BASE"] == "${ATLAS_DUCKDNS_BASE:-}"
     assert environment["ATLAS_CONTROL_UI_ORIGIN"] == "${ATLAS_CONTROL_UI_ORIGIN:-}"
     assert environment["ATLAS_SANDBOX_ORIGIN"] == "${ATLAS_SANDBOX_ORIGIN:-}"
+    assert environment["ATLAS_MCP_TOKEN"] == "${ATLAS_MCP_TOKEN:-}"
     for scope in AGENT_IDS:
         key = f"ATLAS_{scope.upper()}_MCP_TOKEN"
         assert environment[key] == f"${{{key}:-}}"
@@ -908,8 +965,8 @@ def test_compose_passes_every_agent_secret_and_mounts_the_scope_guard() -> None:
 def test_env_example_documents_every_agent_secret() -> None:
     env_example = ENV_EXAMPLE_PATH.read_text(encoding="utf-8")
 
-    for scope in AGENT_IDS:
-        assert f"ATLAS_{scope.upper()}_MCP_TOKEN=" in env_example
+    assert "ATLAS_MCP_TOKEN=" in env_example
+    assert "ATLAS_ATLAS_MCP_TOKEN=" not in env_example
     for agent_id, model in DEFAULT_MODEL_ENV.items():
         assert f"{agent_id}={model}" in env_example
     assert "ATLAS_DUCKDNS_BASE=\n" in env_example

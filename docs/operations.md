@@ -171,7 +171,7 @@ The default Compose stack remains loopback-only. For a VPS deployment, the
 opt-in `caddy` service in `compose.yaml` publishes TCP 80 and TCP 443,
 terminates HTTPS with automatic per-host Let's Encrypt certificates, and serves
 only five exact hostnames under one DuckDNS base name. Every other host and
-path returns 404 at the edge; 9Router and the internal per-scope MCP endpoints
+path returns 404 at the edge; 9Router and the internal `/mcp/{scope}` endpoints
 are never published.
 
 ### Topology and public routes
@@ -817,15 +817,18 @@ router API key, and the optional `LLAMA_CLOUD_API_KEY`. Docker secrets hold the
 database password, the application secret key, the initial admin password, and
 the restic repository password.
 
-MCP bearer tokens are not stored in `.env` or Docker secrets. They live in
-PostgreSQL as SHA-256 hashes. Issue or rotate them with the operator CLI; the
-plaintext value is printed once and a rotation takes effect on the next request
-without restarting the study service:
+The single internal MCP bearer token is stored in PostgreSQL only as a SHA-256
+hash. Issue, rotate, revoke, or inspect it with the operator CLI; the plaintext
+value is printed once and changes take effect on the next request without
+restarting the study service. Copy the printed token into `.env` as
+`ATLAS_MCP_TOKEN` and recreate the gateway; legacy per-scope
+`ATLAS_<ID>_MCP_TOKEN` values remain accepted as a fallback. The owner can also
+rotate or revoke the token from Settings in the Study app.
 
 ```bash
-docker compose run --rm study atlas mcp-token-rotate --scope ada
-docker compose run --rm study atlas mcp-token-rotate --scope all
+docker compose run --rm study atlas mcp-token-rotate
 docker compose run --rm study atlas mcp-token-status
+docker compose run --rm study atlas mcp-token-revoke
 ```
 
 The init script sets:
@@ -926,13 +929,12 @@ the container: edit it, run the OpenClaw config tests, then recreate `gateway`.
    Gemini 3.5 Flash Lite's published 1M / 65k limits. Lower those values when
    selecting a smaller model, or raise `contextWindow` and set `contextTokens`
    if a larger active budget is justified.
-3. Issue one scoped MCP token per agent and paste each printed value into the
-   matching `ATLAS_<ID>_MCP_TOKEN` in `.env`:
+3. Issue the single internal MCP token and paste the printed value into
+   `ATLAS_MCP_TOKEN` in `.env` (the same value covers every agent's scoped
+   endpoint; legacy `ATLAS_<ID>_MCP_TOKEN` values still work as a fallback):
 
    ```bash
-   for scope in atlas ada euler turing codd shannon berners; do
-     docker compose run --rm study atlas mcp-token-rotate --scope "$scope"
-   done
+   docker compose run --rm study atlas mcp-token-rotate
    ```
 
 4. Recreate the gateway and confirm the seven agents:
@@ -974,11 +976,12 @@ a `block_reason` in the error details.
 ATLAS links the full Approvals page for exam-critical items or when the chat
 summary is not enough.
 
-`review_decide` is ATLAS-only in both layers. The study service rejects a
-non-ATLAS token by scope, including a tutor token posted to `/mcp/atlas`, and
-the scope guard blocks a tutor call through its own prefix or an unknown agent.
-Each decision writes the existing `review.*` audit row with the actor, decision,
-timestamp, and reason, plus an `mcp.review_decide` row and the normal
+`review_decide` is ATLAS-only in both layers. The study service rejects the
+tool on every non-ATLAS path (for example `/mcp/ada`) and still rejects a legacy
+non-ATLAS per-scope token posted to `/mcp/atlas`; the scope guard blocks a tutor
+call through its own prefix or the ATLAS prefix and fails closed for an unknown
+agent. Each decision writes the existing `review.*` audit row with the actor,
+decision, timestamp, and reason, plus an `mcp.review_decide` row and the normal
 `mcp.tool_call` metadata.
 
 There is no unsolicited approval push and no daily cron. System shows a
@@ -989,7 +992,8 @@ asks about quizzes or progress.
 
 ATLAS orchestrates quizzes in the Control UI chat for all four modes:
 `multiple_choice`, `numeric`, `short_answer`, and `code`. The course tutor
-generates, validates, persists, and grades through its own scoped MCP token.
+generates, validates, persists, and grades through the internal MCP token on
+its own scoped endpoint.
 ATLAS infers the course, concepts, count, difficulty, and mode from the
 request, prior context, and mastery (`progress_get` / `mastery_get` when
 useful), asks a clarifying question only when the course, concepts, or mode are
@@ -1048,7 +1052,7 @@ fields (`course`, `quiz_title`, `tier`, `difficulty`, `quiz_provenance`);
 their `quiz_id` becomes null if the quiz row is eventually removed, and old
 attempts remain readable through `quiz_attempts` history and detail. Attempt
 history and detail are bound to the caller's prefix by the scope guard, and the
-MCP token enforces own-course access for tutors.
+study service enforces the effective path scope for tutors.
 
 Exam-critical quizzes remain `pending_review` until every item is approved.
 ATLAS checks the status before asking anything: `quiz_get` returns only status
