@@ -119,32 +119,49 @@ docker compose run --rm study atlas user-set-password
 The default stack is loopback-only. To serve it from a VPS with a free DuckDNS
 base name, point the DuckDNS A record at the VPS, allow TCP 80/443 in the VPS
 firewall, set `ATLAS_DUCKDNS_BASE=atlas-demo.duckdns.org` in `.env`, and start
-the Caddy edge:
+the full stack first (`make up` or `docker compose up --build -d`). Then build
+and start only the Caddy edge:
 
 ```bash
-docker compose up -d caddy
+docker compose build caddy
+docker compose up -d --no-build caddy
 ```
 
+Caddy has no Compose `depends_on` so its build and start never rebuild or
+recreate `study`, `worker`, `migrate`, or `sandbox`; it returns 502 until its
+upstreams are running. Avoid `docker compose up -d --build caddy` as a shortcut
+on a disk-constrained VPS, and see the
+[operations guide](docs/operations.md#building-images-on-a-disk-constrained-vps)
+for sequential builds, disk checks, safe build-cache pruning, and recovery from
+`No space left on device (os error 28)`.
+
 Caddy obtains automatic Let's Encrypt HTTP-01 certificates for `study`, `mcp`,
-`auth`, `ctrl`, and `sandbox` under that base and proxies only the exact paths
-listed in the [operations guide](docs/operations.md#public-deployment-with-duckdns-and-caddy).
-Blank public-origin settings derive all five HTTPS origins from the base:
+`auth`, `ctrl`, `sandbox`, and `9router` under that base and proxies only the
+exact paths listed in the
+[operations guide](docs/operations.md#public-deployment-with-duckdns-and-caddy).
+`https://9router.<base>.duckdns.org` serves the 9Router dashboard, login,
+assets, and authenticated management APIs (providers, models, combos, keys);
+all public model inference paths return 404 at Caddy, and Study/worker/OpenClaw
+keep using `http://router:20128/v1` internally. Blank public-origin settings
+derive all five Study-related HTTPS origins from the base:
 `ATLAS_PUBLIC_BASE_URL` (study), `ATLAS_MCP_ORIGIN` (mcp), `ATLAS_AUTH_ORIGIN`
 (auth), `ATLAS_CONTROL_UI_ORIGIN` (ctrl), and `ATLAS_SANDBOX_ORIGIN`
 (sandbox) become `https://<name>.<base>.duckdns.org` unless explicitly
 overridden; see the
 [operations guide](docs/operations.md#configure-public-origins) for exact
 values and validation rules. HTTPS
-sessions get Secure cookies, citation links use the public Study origin, and
-the gateway allowlist includes the public Control UI origin. The Caddy edge
-adds HSTS and security headers, rate-limits public login and Control UI traffic,
-blocks `/mcp/*` and API docs on the Study host, and leaves the widget sandbox
-embeddable on its distinct origin. 9Router and the loopback UIs stay private;
-reach them with an SSH tunnel (for example
-`ssh -L 8000:127.0.0.1:8000 -L 20128:127.0.0.1:20128 <user>@<vps>`). Changing
-hostnames later means updating `ATLAS_DUCKDNS_BASE`, recreating the services,
-and letting Caddy issue new certificates. The full setup, firewall, verification,
-and hostname-rotation checklist is in the
+sessions get Secure cookies (including 9Router's dashboard cookie, which reads
+Caddy's `X-Forwarded-Proto: https`), citation links use the public Study origin,
+and the gateway allowlist includes the public Control UI origin. The Caddy edge
+adds HSTS and security headers, rate-limits public login, 9Router login/admin
+traffic, and Control UI traffic, blocks `/mcp/*` and API docs on the Study host,
+blocks model API paths on the 9Router host, and leaves the widget sandbox
+embeddable on its distinct origin. Loopback UIs remain available through an SSH
+tunnel if needed (for example
+`ssh -L 8000:127.0.0.1:8000 -L 18789:127.0.0.1:18789 -L 18790:127.0.0.1:18790 -L 20128:127.0.0.1:20128 <user>@<vps>`).
+Changing hostnames later means updating `ATLAS_DUCKDNS_BASE`, recreating the
+services, and letting Caddy issue new certificates. The full setup, firewall,
+verification, and hostname-rotation checklist is in the
 [operations guide](docs/operations.md#public-deployment-with-duckdns-and-caddy).
 
 ### MCP surface
@@ -633,7 +650,11 @@ make up
 ```
 
 The Dockerfile installs Python dependencies before copying `src/`, so
-source-only rebuilds reuse the large dependency layer.
+source-only rebuilds reuse the large dependency layer; the later project-install
+step uses `uv pip install --no-deps` instead of re-syncing the dependency set.
+`make up` builds the study image and sandbox sequentially and then starts with
+`--no-build`. On a disk-constrained VPS, build services one at a time and see
+[Building images on a disk-constrained VPS](docs/operations.md#building-images-on-a-disk-constrained-vps).
 
 The `db` service is intentionally not published to the host, so Alembic and
 uvicorn are not run directly on the host against the Compose database. Use the

@@ -133,6 +133,94 @@ or `docker/sandbox/` require that rebuild, then
 Rebuild the study image with `make up` after changing Python dependencies, the
 study Dockerfile, or other image contents. The Dockerfile installs dependencies
 before copying `src/`, so later source-only rebuilds reuse the dependency layer.
+Only `study` declares the build for the shared `atlas-study:0.1.0` image;
+`migrate` and `worker` reuse it, so one image build updates all three services.
+
+### Building images on a disk-constrained VPS
+
+Compose `up --build` expands to the selected service and its `depends_on`
+closure. Before this workflow was tightened, `docker compose up -d --build
+caddy` pulled in `study`, `gateway`, and `router`, and `study` in turn pulled in
+`migrate`, `gateway`, `router`, and `sandbox`; every selected buildable service
+was rebuilt, and the shared study Dockerfile was scheduled for `migrate`,
+`study`, and `worker`. Caddy now deliberately has no `depends_on` (it returns
+502 until its upstreams are running), and only `study` builds the shared image.
+
+Start the full stack first, building the large runtime image and the small
+sandbox sequentially:
+
+```bash
+./scripts/init-secrets.sh
+docker compose build study
+docker compose build sandbox
+docker compose up -d --no-build
+```
+
+`make up` does the same sequence, and `make build-study`,
+`make build-sandbox`, and `make build-caddy` build one image at a time. Do not
+use `docker compose up --build -d` as a routine rebuild on a disk-constrained
+host; it asks Compose to build every selected buildable service before starting.
+
+Build and start the opt-in public edge separately after the stack is running:
+
+```bash
+docker compose build caddy
+docker compose up -d --no-build caddy
+```
+
+`make caddy-up` wraps those two commands. Avoid the stacked shortcut
+`docker compose up -d --build caddy` as a habit: build the edge explicitly and
+start it with `--no-build` so a build never implicitly starts or recreates
+application services. Once its image exists, `docker compose up -d caddy` also
+starts only Caddy, because it has no Compose dependencies.
+
+Check free space before and during a rebuild:
+
+```bash
+df -h /
+docker system df
+du -xhd1 / | sort -h
+```
+
+When a build fails with `No space left on device (os error 28)` during
+`uv sync`, the BuildKit layer store and the `uv` cache mount (which lives in the
+builder cache, not in the final image) have filled the root filesystem. The
+dependency layer is safe to rebuild after freeing build cache. Reclaim only
+build artifacts first:
+
+```bash
+docker builder prune -f --min-free-space=5g
+docker image prune -f
+```
+
+`docker builder prune --min-free-space=5g` removes build cache until at least
+5 GB is free; older Docker versions can use `docker builder prune -f` instead.
+`docker image prune -f` removes only dangling images, not tagged images,
+containers, or volumes. On a Docker daemon shared with other projects, this may
+reduce other projects' build-cache hit rate, so prefer the `--min-free-space`
+form when available.
+
+Never run `docker compose down -v`, `docker volume prune`, `docker system
+prune --volumes`, or delete `/var/lib/docker/volumes` on a shared host: those
+commands can destroy the Atlas database/wiki/backups or other projects'
+volumes. To recover a failed build, prune only build cache, then build and start
+one service at a time:
+
+```bash
+df -h /
+docker system df
+docker builder prune -f --min-free-space=5g
+docker image prune -f
+docker compose build study
+docker compose build sandbox
+docker compose up -d --no-build
+docker compose build caddy
+docker compose up -d --no-build caddy
+```
+
+Watch `docker compose ps -a` between steps; a failed `study` build leaves no
+running study container, and `docker compose up -d --no-build` recreates the
+stack once `atlas-study:0.1.0` and `atlas-sandbox:0.1.0` exist locally.
 
 ## Ports and networks
 
@@ -309,11 +397,19 @@ docker compose up -d --force-recreate study worker gateway caddy
 
 ### Start Caddy and certificates
 
-With the stack running and `ATLAS_DUCKDNS_BASE` set in `.env`, start the edge:
+With the stack running and `ATLAS_DUCKDNS_BASE` set in `.env`, build and start
+only the edge:
 
 ```bash
-docker compose up -d caddy
+docker compose build caddy
+docker compose up -d --no-build caddy
 ```
+
+`make caddy-up` runs the same two commands. Do not use
+`docker compose up -d --build caddy` on a disk-constrained VPS; the explicit
+build plus `--no-build` start keeps the edge image independent from the
+application services. Once the image exists, `docker compose up -d caddy` also
+starts only Caddy because its `depends_on` block is intentionally empty.
 
 On first start, Caddy builds its image from `docker/caddy/Dockerfile` if
 needed, reads `docker/caddy/Caddyfile`, and obtains one Let's Encrypt
@@ -321,11 +417,11 @@ certificate per exact host using the HTTP-01 challenge. Certificates and
 account state persist in the `caddy-data` volume mounted at `/data`; Caddy
 configuration state persists in `caddy-config` at `/config`. The Caddy admin
 API is disabled (`admin off`), and there is no wildcard certificate: only the
-five `study`, `mcp`, `auth`, `ctrl`, and `sandbox` names under the configured
-base are site addresses. Unknown names hit the `https://` catch-all and return
-404; HTTP requests to the five names redirect to HTTPS, while unknown HTTP
-hosts return 404. Caddy's HTTP challenge handler runs before those site routes,
-so HTTP-01 validation still succeeds.
+six `study`, `mcp`, `auth`, `ctrl`, `sandbox`, and `9router` names under the
+configured base are site addresses. Unknown names hit the `https://` catch-all
+and return 404; HTTP requests to the six names redirect to HTTPS, while unknown
+HTTP hosts return 404. Caddy's HTTP challenge handler runs before those site
+routes, so HTTP-01 validation still succeeds.
 
 Watch certificate issuance and routing errors with:
 

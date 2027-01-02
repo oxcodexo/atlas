@@ -39,9 +39,12 @@ RUN --mount=type=bind,from=uv,source=/uv,target=/usr/local/bin/uv \
         /app/.venv/lib/python3.13/site-packages/torch/lib/*test*.so
 
 COPY --chown=atlas:atlas src ./src
+# The locked runtime dependencies are already installed in the layer above.
+# Install only the local project wheel here; a second full `uv sync` would
+# re-check and potentially recopy the large dependency set at build time.
 RUN --mount=type=bind,from=uv,source=/uv,target=/usr/local/bin/uv \
     --mount=type=cache,target=/root/.cache/uv \
-    uv sync --frozen --no-dev --no-editable
+    uv pip install --python /app/.venv/bin/python --no-deps .
 
 COPY --chown=atlas:atlas alembic.ini ./
 COPY --chown=atlas:atlas migrations ./migrations

@@ -2,9 +2,6 @@ name: atlas
 
 x-study-image: &study-image
   image: atlas-study:0.1.0
-  build:
-    context: .
-    dockerfile: Dockerfile
 
 x-database-env: &database-env
   ATLAS_DB_HOST: db
@@ -61,12 +58,21 @@ services:
 
   study:
     <<: *study-image
+    # Only `study` declares the build for the shared atlas-study image;
+    # `migrate` and `worker` reuse it. Giving all three services the same
+    # build config makes Compose/Bake schedule duplicate builds of the large
+    # runtime image that race on the same tag and double peak disk use.
+    build:
+      context: .
+      dockerfile: Dockerfile
     restart: unless-stopped
     environment:
       <<: *database-env
       ATLAS_ENVIRONMENT: local
       # Blank values keep the loopback defaults unless ATLAS_DUCKDNS_BASE is
       # set; the Study app then derives https://study|mcp|auth|ctrl|sandbox.<base>.
+      # The 9Router dashboard uses the separate exact https://9router.<base>
+      # edge host and is not a Study public-origin setting.
       ATLAS_DUCKDNS_BASE: ${ATLAS_DUCKDNS_BASE:-}
       ATLAS_PUBLIC_BASE_URL: ${ATLAS_PUBLIC_BASE_URL:-}
       ATLAS_MCP_ORIGIN: ${ATLAS_MCP_ORIGIN:-}
@@ -385,11 +391,14 @@ services:
       - caddy-config:/config
     networks:
       - edge
-    depends_on:
-      study:
-        condition: service_started
-      gateway:
-        condition: service_started
+    # Deliberately no depends_on. Caddy only dials upstreams when a request
+    # arrives, so it can start before or after study/gateway/router and return
+    # 502 until they are ready. A depends_on would make
+    # `docker compose up -d --build caddy` build, recreate, and start the
+    # entire application dependency closure instead of only the edge. Start
+    # the stack first, then build and start Caddy individually:
+    #   docker compose build caddy
+    #   docker compose up -d --no-build caddy
     security_opt:
       - no-new-privileges:true
 

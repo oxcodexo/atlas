@@ -3,16 +3,37 @@ COMPOSE := docker compose
 COMPOSE_DEV := $(COMPOSE) -f compose.yaml -f compose.dev.yaml
 COURSE ?= ada
 
-.PHONY: init up down logs ps dev dev-migrate migrate test e2e lint typecheck fmt compose-config smoke-ada smoke-atlas sandbox-build golden-set golden-set-check
+.PHONY: init up build build-study build-sandbox build-caddy caddy-up down logs ps dev dev-migrate migrate test e2e lint typecheck fmt compose-config smoke-ada smoke-atlas sandbox-build golden-set golden-set-check
 
 init:
 	./scripts/init-secrets.sh
 
-up: init
-	$(COMPOSE) up --build -d
+# Build the large runtime image and the small sandbox sequentially so a
+# disk-constrained host does not run multiple builds at once. `migrate` and
+# `worker` reuse atlas-study; only `study` declares its build.
+build-study:
+	$(COMPOSE) build study
+
+build-sandbox:
+	$(COMPOSE) build sandbox
+
+build-caddy:
+	$(COMPOSE) build caddy
+
+build: build-study build-sandbox
+
+up: init build
+	$(COMPOSE) up -d --no-build
 	@echo
 	@echo "ATLAS is starting. Open http://127.0.0.1:8000"
 	@echo "Initial password: secrets/admin_password.txt"
+
+# Build and start only the opt-in public Caddy edge. Start the full stack first
+# (`make up`); Caddy returns 502 until study, gateway, and router are running.
+caddy-up: init build-caddy
+	$(COMPOSE) up -d --no-build caddy
+	@echo
+	@echo "Caddy edge updated. Check certificate issuance with: make logs"
 
 down:
 	$(COMPOSE) down

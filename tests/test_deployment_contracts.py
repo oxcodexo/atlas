@@ -28,6 +28,7 @@ OPENCLAW_ENTRYPOINT_PATH = ROOT / "docker" / "openclaw" / "gateway-entrypoint.sh
 OPERATIONS_PATH = ROOT / "docs" / "operations.md"
 README_PATH = ROOT / "README.md"
 GLOSSARY_PATH = ROOT / "GLOSSARY.md"
+MAKEFILE_PATH = ROOT / "Makefile"
 ADR_DIR = ROOT / "docs" / "adr"
 SITE_ADDRESSES = {
     "study": "study.{$ATLAS_DUCKDNS_BASE:localhost}",
@@ -107,6 +108,83 @@ def test_compose_adds_caddy_edge_on_edge_network_with_persistent_storage() -> No
     assert "caddy-data" in config["volumes"]
     assert "caddy-config" in config["volumes"]
     assert "edge" in config["networks"]
+
+
+def test_caddy_has_no_dependencies_and_only_study_builds_shared_image() -> None:
+    services = compose()["services"]
+    caddy = services["caddy"]
+
+    # Caddy must stay outside the application dependency graph so
+    # `docker compose up -d --build caddy` selects only the edge image.
+    assert "depends_on" not in caddy
+    assert services["study"]["build"] == {
+        "context": ".",
+        "dockerfile": "Dockerfile",
+    }
+    assert services["study"]["image"] == "atlas-study:0.1.0"
+    for name in ("migrate", "worker"):
+        assert services[name]["image"] == "atlas-study:0.1.0"
+        assert "build" not in services[name], name
+
+
+def test_makefile_builds_study_and_sandbox_sequentially_and_isolates_caddy() -> None:
+    makefile = MAKEFILE_PATH.read_text(encoding="utf-8")
+
+    assert "build-study:" in makefile
+    assert "$(COMPOSE) build study" in makefile
+    assert "build-sandbox:" in makefile
+    assert "$(COMPOSE) build sandbox" in makefile
+    assert "build-caddy:" in makefile
+    assert "$(COMPOSE) build caddy" in makefile
+    assert "up: init build" in makefile
+    assert "$(COMPOSE) up -d --no-build\n" in makefile
+    assert "$(COMPOSE) up --build" not in makefile
+    assert "caddy-up: init build-caddy" in makefile
+    assert "$(COMPOSE) up -d --no-build caddy" in makefile
+
+
+def test_dockerfile_installs_project_without_resyncing_dependencies() -> None:
+    dockerfile = DOCKERFILE_PATH.read_text(encoding="utf-8")
+
+    assert dockerfile.count("uv sync --frozen --no-dev") == 1
+    assert "uv sync --frozen --no-dev --no-install-project" in dockerfile
+    assert "uv pip install --python /app/.venv/bin/python --no-deps ." in dockerfile
+    assert "uv sync --frozen --no-dev --no-editable" not in dockerfile
+    # Keep the image-size cleanup that removes tests and torch build headers.
+    assert "find /app/.venv -type d -name tests -prune -exec rm -rf {} +" in dockerfile
+    assert "/app/.venv/lib/python3.13/site-packages/torch/include" in dockerfile
+
+
+def test_operations_and_readme_cover_disk_constrained_build_and_recovery() -> None:
+    docs = OPERATIONS_PATH.read_text(encoding="utf-8")
+    readme = README_PATH.read_text(encoding="utf-8")
+
+    for phrase in (
+        "### Building images on a disk-constrained VPS",
+        "docker compose build study",
+        "docker compose build sandbox",
+        "docker compose build caddy",
+        "docker compose up -d --no-build",
+        "docker compose up -d --no-build caddy",
+        "make caddy-up",
+        "No space left on device (os error 28)",
+        "df -h /",
+        "docker system df",
+        "docker builder prune -f --min-free-space=5g",
+        "docker image prune -f",
+        "docker compose down -v",
+        "docker volume prune",
+        "--no-build",
+    ):
+        assert phrase in docs, phrase
+
+    for phrase in (
+        "docker compose build caddy",
+        "docker compose up -d --no-build caddy",
+        "No space left on device (os error 28)",
+        "building-images-on-a-disk-constrained-vps",
+    ):
+        assert phrase in readme, phrase
 
 
 def test_only_caddy_publishes_public_host_ports_and_other_ports_stay_loopback() -> None:
