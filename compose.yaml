@@ -375,11 +375,19 @@ services:
       dockerfile: docker/caddy/Dockerfile
     # Opt-in public edge: `docker compose up -d caddy` starts it explicitly
     # while the default local stack remains loopback-only.
+    #
+    # On a host where another Caddy already owns ports 80/443, do not start
+    # this service. Build atlas-caddy:0.1.0, run the existing central Caddy
+    # with that image, attach it to the external atlas_edge network, mount
+    # docker/caddy/sites.caddy, and import it from the central Caddyfile. The
+    # Caddyfile here owns the global options and catch-all 404s; sites.caddy
+    # holds only the import-safe Atlas snippets, site blocks, and redirects.
+    # See docs/operations.md#co-hosting-atlas-through-an-existing-caddy-edge.
     profiles:
       - public
     restart: unless-stopped
     environment:
-      # Exact per-host site addresses in the Caddyfile use study, mcp, auth,
+      # Exact per-host site addresses in sites.caddy use study, mcp, auth,
       # ctrl, sandbox, and 9router subdomains of this DuckDNS base.
       ATLAS_DUCKDNS_BASE: ${ATLAS_DUCKDNS_BASE:-localhost}
     ports:
@@ -387,6 +395,7 @@ services:
       - "443:443"
     volumes:
       - ./docker/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./docker/caddy/sites.caddy:/etc/caddy/sites.caddy:ro
       - caddy-data:/data
       - caddy-config:/config
     networks:

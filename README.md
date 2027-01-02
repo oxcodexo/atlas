@@ -134,13 +134,25 @@ upstreams are running. The Caddy image downloads the official prebuilt Caddy
 `caddyserver.com` download API and verifies its SHA-256, version, and
 `http.handlers.rate_limit` module during the build, so it does not compile Caddy
 or keep a Go build cache on the VPS; a clean build is one ~51 MB download.
-Caddyfile-only changes just recreate the container with
-`docker compose up -d --no-build caddy`. Avoid
+Caddyfile-only changes to `docker/caddy/Caddyfile` or `docker/caddy/sites.caddy`
+just recreate the container with `docker compose up -d --no-build caddy`. Avoid
 `docker compose up -d --build caddy` as a shortcut on a disk-constrained VPS,
 and see the
 [operations guide](docs/operations.md#building-images-on-a-disk-constrained-vps)
 for sequential builds, checksum/pinning guidance, disk checks, safe build-cache
 pruning, and recovery from `No space left on device (os error 28)`.
+
+If another stack on the VPS already runs a central Caddy on ports 80/443, do
+not stop it and do not start Atlas's `caddy` service. Build `atlas-caddy:0.1.0`
+with `docker compose build caddy`, run the existing central Caddy container
+with that same image (stock `caddy:2.8-alpine` lacks the rate-limit module),
+attach it to the external `atlas_edge` network, set `ATLAS_DUCKDNS_BASE` on it,
+bind-mount `docker/caddy/sites.caddy`, and add `import /etc/caddy/sites.caddy`
+to the central Caddyfile. Do not copy Atlas's `http://` or `https://` catch-all
+404 blocks into a shared Caddyfile because they would intercept other domains;
+the central edge keeps its own global options, existing certificates, and
+other sites. See
+[Co-hosting Atlas through an existing Caddy edge](docs/operations.md#co-hosting-atlas-through-an-existing-caddy-edge).
 
 Caddy obtains automatic Let's Encrypt HTTP-01 certificates for `study`, `mcp`,
 `auth`, `ctrl`, `sandbox`, and `9router` under that base and proxies only the

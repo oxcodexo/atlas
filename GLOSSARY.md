@@ -406,15 +406,19 @@ prepared in v1.
 
 ## Runtime and operations
 
-**Caddy edge** — The opt-in `caddy` service in `compose.yaml` that publishes
-TCP 80/443 on a VPS, obtains per-host Let's Encrypt HTTP-01 certificates, and
+**Caddy edge** — The opt-in `caddy` service in `compose.yaml` (or an existing
+central Caddy importing `docker/caddy/sites.caddy` on a shared VPS) that
+publishes TCP 80/443, obtains per-host Let's Encrypt HTTP-01 certificates, and
 proxies only the exact `study.<base>`, `mcp.<base>`, `auth.<base>`,
 `ctrl.<base>`, `sandbox.<base>`, and `9router.<base>` routes. The 9Router host
 serves the dashboard and management login/API but blocks model API paths with
 404. The edge stores certificates and state in the `caddy-data` and
 `caddy-config` volumes, adds HSTS and security headers, strips spoofed
 forwarding headers, and applies edge rate limits; unknown hosts and paths return
-404.
+404. The standalone `Caddyfile` keeps global options and catch-all 404s while
+`docker/caddy/sites.caddy` holds only the import-safe snippets and exact Atlas
+sites, so an existing central Caddy on ports 80/443 can host the same Atlas
+hosts without starting the Atlas `caddy` service.
 
 **DuckDNS base** — The bare hostname in `ATLAS_DUCKDNS_BASE`, such as
 `atlas-demo.duckdns.org`, whose IPv4 A record points at the VPS. The six public

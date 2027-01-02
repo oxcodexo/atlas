@@ -2,7 +2,7 @@
 
 # Official Caddy base image pinned by digest. The custom binary below adds the
 # github.com/mholt/caddy-ratelimit v0.1.0 module used by the public login,
-# OAuth, Control UI, and 9Router rate limits in docker/caddy/Caddyfile.
+# OAuth, Control UI, and 9Router rate limits in docker/caddy/sites.caddy.
 #
 # Download Caddy's official prebuilt custom binary instead of compiling Caddy
 # and its Go dependencies with xcaddy on every fresh build. This keeps the

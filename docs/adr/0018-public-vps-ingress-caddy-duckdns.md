@@ -1,6 +1,6 @@
 # ADR-0018: Public VPS ingress with DuckDNS and Caddy
 
-- Status: Accepted; amended 2027-01-02 by ADR-0020 (adds exact `https://9router.<base>` dashboard host with public model API paths returning 404; operator docs and tests updated)
+- Status: Accepted; amended 2027-01-02 by ADR-0020 (adds exact `https://9router.<base>` dashboard host with public model API paths returning 404; operator docs and tests updated) and ADR-0021 (splits the import-safe `sites.caddy` so an existing central Caddy can co-host the exact Atlas site blocks without starting the Atlas caddy container)
 - Date: 2026-12-27
 - Amends: ADR-0001 (local-first Compose topology), ADR-0004 (9Router stays loopback-only), ADR-0015 (Control UI origin resolution), ADR-0016 (dedicated widget sandbox origin)
 
@@ -125,3 +125,9 @@ never public.
   superseded for that dashboard host only. 9Router remains loopback-bound at
   `127.0.0.1:20128` on the host, and Study/worker/OpenClaw keep using the
   Compose-only `http://router:20128/v1` API. The exact-host count is now six.
+- 2027-01-02: ADR-0021 splits `docker/caddy/Caddyfile` into the standalone
+  file (global options, import, catch-all 404s) and import-safe
+  `docker/caddy/sites.caddy` (snippets, six exact sites, HTTP redirects) so a
+  host whose existing central Caddy already owns ports 80/443 can run the
+  Atlas image and import `sites.caddy` without starting the Atlas `caddy`
+  service or affecting other domains.

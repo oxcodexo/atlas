@@ -189,9 +189,12 @@ bypass the checksum. Review the new `caddy version` and `caddy list-modules`,
 then update the pinned Caddy version and platform checksums in
 `docker/caddy/Dockerfile` together.
 
-Changing only `docker/caddy/Caddyfile` does not rebuild the image; the file is
-bind-mounted read-only, so recreate the container with
-`docker compose up -d --no-build caddy` (or `make caddy-up`). Rebuild the image
+Changing only `docker/caddy/Caddyfile` or `docker/caddy/sites.caddy` does not
+rebuild the image; both files are bind-mounted read-only, so recreate the
+container with `docker compose up -d --no-build caddy` (or `make caddy-up`).
+For a co-hosted central Caddy, recreate that container instead (see
+[Co-hosting Atlas through an existing Caddy edge](#co-hosting-atlas-through-an-existing-caddy-edge)).
+Rebuild the image
 with `docker compose build caddy` only after changing `docker/caddy/Dockerfile`;
 BuildKit caches the verified download layer, and `--no-cache` requires fetching
 the ~51 MB binary again. The Caddy build needs roughly 50-100 MB of free disk
@@ -564,7 +567,8 @@ starts only Caddy because its `depends_on` block is intentionally empty.
 
 On first start, Caddy creates its image from `docker/caddy/Dockerfile` if
 needed by downloading the checksum-verified prebuilt binary, reads
-`docker/caddy/Caddyfile`, and obtains one Let's Encrypt
+`docker/caddy/Caddyfile` plus the imported `docker/caddy/sites.caddy`, and
+obtains one Let's Encrypt
 certificate per exact host using the HTTP-01 challenge. Certificates and
 account state persist in the `caddy-data` volume mounted at `/data`; Caddy
 configuration state persists in `caddy-config` at `/config`. The Caddy admin
@@ -585,6 +589,105 @@ Once DNS and TCP 80/443 are correct, the six exact hostnames get valid public
 certificates on startup without manual certificate commands. If DNS is still
 propagating or TCP 80 is blocked, keep the edge off until both are fixed, then
 restart it and check the logs.
+
+### Co-hosting Atlas through an existing Caddy edge
+
+If another stack on the VPS already runs a Caddy container on host ports 80/443
+(for example an `Adssey` `central-caddy` that serves many other domains), do
+not stop that container and do not start Atlas's `caddy` service. Atlas splits
+its configuration into a standalone `docker/caddy/Caddyfile` and an import-safe
+`docker/caddy/sites.caddy`: the standalone file owns the global options and
+`http://`/`https://` catch-all 404 blocks, while `sites.caddy` contains only the
+shared snippets, the six exact Atlas site blocks, and their HTTP-to-HTTPS
+redirects. A shared central Caddy can import `sites.caddy` and co-host the exact
+Atlas hosts without changing how it serves its other domains or its existing
+certificates.
+
+Keep the Atlas stack running normally, but leave the Atlas `caddy` service off
+(`make up` and `docker compose up -d --no-build` do not start the profile-gated
+`public` service, and `make caddy-up` must not be run in this mode). Then:
+
+1. Build the Atlas Caddy image first. The existing central Caddy must run this
+   same `atlas-caddy:0.1.0` image instead of stock `caddy:2.8-alpine`, because
+   the imported Atlas site blocks use the pinned `caddy-ratelimit` module that
+   stock Caddy lacks:
+
+   ```bash
+   docker compose build caddy
+   ```
+
+   Do not start the Atlas `caddy` service. Point the existing central Caddy
+   service in its own Compose project at `image: atlas-caddy:0.1.0` (and
+   remove its old stock Caddy image/build settings). Its existing certificate
+   and ACME storage under `/data` and `/config` continue to work; switching the
+   image does not invalidate issued certificates or account state.
+
+2. Attach the central Caddy container to the external `atlas_edge` network so
+   the six imported site blocks can resolve the `study`, `gateway`, and
+   `router` upstreams. The Atlas stack creates this network as `atlas_edge`
+   (the Compose project name is `atlas`). Persist the attachment in the central
+   Compose project, for example:
+
+   ```yaml
+   services:
+     central-caddy:
+       networks:
+         - proxy
+         - atlas_edge
+   networks:
+     atlas_edge:
+       external: true
+       name: atlas_edge
+   ```
+
+   The central container must also keep its existing networks such as `proxy`.
+   With `docker compose up` for Atlas already running, the one-off command
+   `docker network connect atlas_edge <central-caddy-container>` works too, but
+   it is lost when that container is recreated.
+
+3. Set `ATLAS_DUCKDNS_BASE` in the central Caddy environment to the same bare
+   DuckDNS base as Atlas's `.env` (for example `atlas-demo.duckdns.org`).
+   Caddy expands `{$ATLAS_DUCKDNS_BASE:localhost}` while loading the config; if
+   the variable is missing on the central container, the imported sites fall
+   back to `.localhost` and do not serve the public hostnames.
+
+4. Bind-mount Atlas's `docker/caddy/sites.caddy` read-only into the central
+   Caddy container at `/etc/caddy/sites.caddy` alongside its existing Caddyfile
+   mount, using the absolute path to this Atlas checkout. For example, add to
+   the central service volumes:
+
+   ```yaml
+   volumes:
+     - /path/to/atlas/docker/caddy/sites.caddy:/etc/caddy/sites.caddy:ro
+   ```
+
+5. In the existing central Caddyfile, add one top-level import after its global
+   options block and outside every site block:
+
+   ```caddyfile
+   import /etc/caddy/sites.caddy
+   ```
+
+   Keep the central Caddyfile's own global options, existing site blocks, and
+   existing catch-all behavior. Do **not** copy Atlas's global options block or
+   its `http://` / `https://` catch-all 404 blocks into the shared Caddyfile:
+   those catch-alls would intercept requests for every other domain served by
+   the central edge. The central Caddy keeps serving its existing sites and
+   certificates, and only the six exact Atlas hostnames and their explicit
+   HTTP redirects come from the imported file.
+
+6. Recreate the central Caddy container so it picks up the new image, network,
+   environment, bind mount, and Caddyfile. Check its logs for successful config
+   load and Atlas certificate issuance. The upstreams are reachable only
+   because the central container is attached to `atlas_edge`; if it is missing
+   from that network, the config still loads but Atlas hosts return 502.
+
+After changing `docker/caddy/sites.caddy`, validate and recreate the central
+Caddy container (not Atlas's `caddy` container). Its existing ACME storage
+continues to issue and renew the six Atlas exact-host certificates through the
+same HTTP-01 flow. The same topology, path allowlists, security headers,
+forwarded-header handling, edge rate limits, and verification checklist above
+apply to the co-hosted edge.
 
 ### Proxy headers, origins, and rate limits
 
@@ -648,11 +751,15 @@ To move to a different DuckDNS base (or a different hostname arrangement):
    `ATLAS_CONTROL_UI_ORIGIN`, or `ATLAS_SANDBOX_ORIGIN` overrides, update them
    to the new exact origins.
 3. Recreate the affected services:
-   `docker compose up -d --force-recreate study worker gateway caddy`.
-4. Watch `docker compose logs caddy` while Caddy obtains new Let's Encrypt
-   certificates for the six new exact hostnames. Old hostnames are no longer
-   in the Caddyfile, so they return 404 at the edge; stale certificates may
-   remain stored in `caddy-data` until removed. Clients and friends must use
+   `docker compose up -d --force-recreate study worker gateway caddy`. If the
+   edge is co-hosted, update `ATLAS_DUCKDNS_BASE` on the central Caddy
+   container and recreate that container instead of `caddy`.
+4. Watch `docker compose logs caddy` (or the central Caddy logs) while Caddy
+   obtains new Let's Encrypt certificates for the six new exact hostnames. Old
+   hostnames are no longer in `docker/caddy/sites.caddy`, so they return 404 at
+   the standalone edge or follow the central edge's own fallback; stale
+   certificates may remain stored in `caddy-data` or the central storage until
+   removed. Clients and friends must use
    the new MCP and auth URLs, and the Control UI and widget sandbox load from
    the new origins. The 9Router dashboard moves to `https://9router.<new-base>`
    as well; Docker-network and loopback router URLs do not change.
@@ -729,15 +836,15 @@ Run these checks from a machine outside the VPS network:
 | Symptom | Check |
 |---|---|
 | DuckDNS names do not resolve | Run the DuckDNS update command with the correct domain and VPS IPv4, wait for TTL expiry, and check the A record with `getent hosts` or `dig`. |
-| Certificate issuance fails or `caddy` logs HTTP-01 errors | Confirm DNS points at the VPS, TCP 80 and TCP 443 are open with `sudo ufw status`, no other process owns ports 80/443, and the six exact names resolve. Restart `caddy` after fixing DNS/firewall. |
-| Login loops back to the login page | Recreate `study`, `worker`, `gateway`, and `caddy` after changing `.env`; confirm `ATLAS_COOKIE_SECURE` is `auto` or `true`, `ATLAS_PUBLIC_BASE_URL` matches the HTTPS Study origin, and the request arrives with `X-Forwarded-Proto: https`. |
+| Certificate issuance fails or `caddy` logs HTTP-01 errors | Confirm DNS points at the VPS, TCP 80 and TCP 443 are open with `sudo ufw status`, no other process owns ports 80/443 (or use the co-hosted central Caddy mode if another Caddy does), and the six exact names resolve. Restart `caddy` (or the central Caddy) after fixing DNS/firewall. |
+| Login loops back to the login page | Recreate `study`, `worker`, `gateway`, and `caddy` (or the co-hosted central Caddy) after changing `.env`; confirm `ATLAS_COOKIE_SECURE` is `auto` or `true`, `ATLAS_PUBLIC_BASE_URL` matches the HTTPS Study origin, and the request arrives with `X-Forwarded-Proto: https`. |
 | Control UI says the origin is not allowed | Confirm `ATLAS_CONTROL_UI_ORIGIN` is the full `https://ctrl.atlas-demo.duckdns.org` origin (or leave it blank to derive it), then recreate `gateway` and reload the tab. |
 | Widget says "This widget could not load" or authorization fails | Confirm the gateway publishes loopback port `18790`, `ATLAS_SANDBOX_ORIGIN` resolves to `https://sandbox.atlas-demo.duckdns.org`, Caddy proxies the sandbox host to `gateway:18790`, and the sandbox response has no `X-Frame-Options` or `frame-ancestors`. |
-| A valid Study page or API path returns 404 | Check the exact path allowlist in `docker/caddy/Caddyfile`; `/mcp/*`, `/docs/*`, `/redoc/*`, and `/openapi.json` are intentionally blocked on the Study host. Recreate `caddy` after editing the Caddyfile. |
+| A valid Study page or API path returns 404 | Check the exact path allowlist in `docker/caddy/sites.caddy`; `/mcp/*`, `/docs/*`, `/redoc/*`, and `/openapi.json` are intentionally blocked on the Study host. Recreate `caddy` (or the co-hosted central Caddy) after editing `sites.caddy`. |
 | Requests get HTTP 429 | The Caddy edge or Study login limiter is protecting the route. Wait for `Retry-After` and retry; do not disable the rate limit for public login, 9Router login, or Control UI routes. |
-| 9Router dashboard is unreachable | Confirm `9router.<base>` resolves to the VPS, Caddy has a valid certificate and its `9router` site block, and `docker compose logs caddy router` shows the proxy reaching `router:20128`. Recreate `caddy` after editing the Caddyfile. |
+| 9Router dashboard is unreachable | Confirm `9router.<base>` resolves to the VPS, Caddy has a valid certificate and its `9router` site block from `docker/caddy/sites.caddy`, and `docker compose logs caddy router` (or the central Caddy logs) shows the proxy reaching `router:20128`. Recreate `caddy` or the co-hosted central Caddy after editing `sites.caddy`. |
 | 9Router `/v1/*` or `/api/v1/*` returns 404 publicly | That is expected: public model API paths are blocked at Caddy. Use `http://router:20128/v1` from Study/worker/OpenClaw or the loopback SSH forward for local checks. |
-| Unknown host or path leaks through | Confirm `docker/caddy/Caddyfile` still has explicit site blocks for only the six names and the `http://`/`https://` 404 catch-alls, then check `docker compose logs caddy`. |
+| Unknown host or path leaks through | Confirm `docker/caddy/sites.caddy` still has explicit site blocks for only the six names and no catch-alls, and that standalone `docker/caddy/Caddyfile` keeps the `http://`/`https://` 404 catch-alls; never import those catch-alls into a shared central Caddyfile. Then check `docker compose logs caddy` or the central Caddy logs. |
 
 ## Friend OAuth connections
 

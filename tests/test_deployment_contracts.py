@@ -23,6 +23,7 @@ DOCKERFILE_PATH = ROOT / "Dockerfile"
 ENV_EXAMPLE_PATH = ROOT / ".env.example"
 CADDY_DOCKERFILE_PATH = ROOT / "docker" / "caddy" / "Dockerfile"
 CADDYFILE_PATH = ROOT / "docker" / "caddy" / "Caddyfile"
+SITES_CADDYFILE_PATH = ROOT / "docker" / "caddy" / "sites.caddy"
 OPENCLAW_CONFIG_PATH = ROOT / "docker" / "openclaw.json"
 OPENCLAW_ENTRYPOINT_PATH = ROOT / "docker" / "openclaw" / "gateway-entrypoint.sh"
 OPERATIONS_PATH = ROOT / "docs" / "operations.md"
@@ -48,14 +49,22 @@ def caddyfile_text() -> str:
     return CADDYFILE_PATH.read_text(encoding="utf-8")
 
 
-def caddy_blocks() -> dict[str, str]:
+def sites_caddyfile_text() -> str:
+    return SITES_CADDYFILE_PATH.read_text(encoding="utf-8")
+
+
+def all_caddyfile_text() -> str:
+    return f"{caddyfile_text()}\n{sites_caddyfile_text()}"
+
+
+def parse_caddy_blocks(text: str) -> dict[str, str]:
     """Split top-level Caddyfile blocks (global, snippets, and site blocks)."""
 
     blocks: dict[str, str] = {}
     current_key: str | None = None
     depth = 0
     collected: list[str] = []
-    for line in caddyfile_text().splitlines():
+    for line in text.splitlines():
         stripped = line.strip()
         if current_key is None:
             if not stripped or stripped.startswith("#"):
@@ -76,8 +85,27 @@ def caddy_blocks() -> dict[str, str]:
     return blocks
 
 
+def caddy_blocks() -> dict[str, str]:
+    """Return the top-level blocks of the standalone Caddyfile only."""
+
+    return parse_caddy_blocks(caddyfile_text())
+
+
+def sites_caddy_blocks() -> dict[str, str]:
+    """Return the top-level blocks of the import-safe sites.caddy file."""
+
+    return parse_caddy_blocks(sites_caddyfile_text())
+
+
+def all_caddy_blocks() -> dict[str, str]:
+    main = caddy_blocks()
+    sites = sites_caddy_blocks()
+    assert not set(main) & set(sites), set(main) & set(sites)
+    return {**main, **sites}
+
+
 def site_block(name: str) -> str:
-    blocks = caddy_blocks()
+    blocks = all_caddy_blocks()
     address = SITE_ADDRESSES[name]
     assert address in blocks, f"missing Caddy site block for {address}"
     return blocks[address]
@@ -103,6 +131,7 @@ def test_compose_adds_caddy_edge_on_edge_network_with_persistent_storage() -> No
     assert set(caddy["ports"]) == {"80:80", "443:443"}
     assert caddy["environment"]["ATLAS_DUCKDNS_BASE"] == "${ATLAS_DUCKDNS_BASE:-localhost}"
     assert "./docker/caddy/Caddyfile:/etc/caddy/Caddyfile:ro" in caddy["volumes"]
+    assert "./docker/caddy/sites.caddy:/etc/caddy/sites.caddy:ro" in caddy["volumes"]
     assert "caddy-data:/data" in caddy["volumes"]
     assert "caddy-config:/config" in caddy["volumes"]
     assert "caddy-data" in config["volumes"]
@@ -282,17 +311,18 @@ def test_caddy_image_uses_verified_prebuilt_binary_with_rate_limit_plugin() -> N
 
 
 def test_caddyfile_configures_duckdns_hosts_cert_storage_and_closed_fallbacks() -> None:
-    blocks = caddy_blocks()
-    caddyfile = caddyfile_text()
+    blocks = all_caddy_blocks()
+    main_blocks = caddy_blocks()
+    caddyfile = all_caddyfile_text()
 
-    assert "admin off" in blocks["global"]
-    assert "storage file_system /data" in blocks["global"]
+    assert "admin off" in main_blocks["global"]
+    assert "storage file_system /data" in main_blocks["global"]
     for name in SITE_ADDRESSES:
         assert SITE_ADDRESSES[name] in blocks, name
         assert SITE_ADDRESSES[name].endswith(".{$ATLAS_DUCKDNS_BASE:localhost}")
 
-    assert "respond 404" in blocks["http://"]
-    assert "respond 404" in blocks["https://"]
+    assert "respond 404" in main_blocks["http://"]
+    assert "respond 404" in main_blocks["https://"]
     assert "http://study.{$ATLAS_DUCKDNS_BASE:localhost}" in blocks
     assert "http://mcp.{$ATLAS_DUCKDNS_BASE:localhost}" in blocks
     assert "http://auth.{$ATLAS_DUCKDNS_BASE:localhost}" in blocks
@@ -304,8 +334,54 @@ def test_caddyfile_configures_duckdns_hosts_cert_storage_and_closed_fallbacks() 
     assert "*.duckdns.org" not in caddyfile
 
 
+def test_sites_caddyfile_is_import_safe_without_global_options_or_catch_alls() -> None:
+    sites = sites_caddyfile_text()
+    blocks = sites_caddy_blocks()
+
+    # A shared edge Caddyfile already has its own global block and may serve
+    # other domains, so sites.caddy must not define global options or catch-all
+    # site addresses that would intercept those sites.
+    assert "global" not in blocks
+    assert "http://" not in blocks
+    assert "https://" not in blocks
+    assert "admin off" not in sites
+    assert "storage file_system" not in sites
+    assert "tls internal" not in sites
+    assert not re.search(r"(?m)^\s*\{\s*$", sites)
+    assert not re.search(r"(?m)^\s*https?://\s*\{", sites)
+
+    expected = {
+        "(security_headers)",
+        "(frame_deny)",
+        "(strip_forwarded_headers)",
+        "(proxy_headers)",
+        *SITE_ADDRESSES.values(),
+        *(f"http://{address}" for address in SITE_ADDRESSES.values()),
+    }
+    assert set(blocks) == expected
+
+
+def test_caddyfile_imports_sites_and_keeps_catch_alls_only_in_standalone_file() -> None:
+    main = caddyfile_text()
+    main_blocks = caddy_blocks()
+    sites_blocks = sites_caddy_blocks()
+
+    assert re.search(r"(?m)^import\s+/etc/caddy/sites\.caddy\s*$", main)
+    assert set(main_blocks) == {"global", "http://", "https://"}
+    assert "respond 404" in main_blocks["http://"]
+    assert "respond 404" in main_blocks["https://"]
+    assert "tls internal" in main_blocks["https://"]
+
+    for address in SITE_ADDRESSES.values():
+        assert address in sites_blocks
+        assert address not in main_blocks
+        redirect = f"http://{address}"
+        assert redirect in sites_blocks
+        assert redirect not in main_blocks
+
+
 def test_caddyfile_has_security_headers_and_no_frame_denial_for_sandbox() -> None:
-    blocks = caddy_blocks()
+    blocks = all_caddy_blocks()
     headers = blocks["(security_headers)"]
     for header in (
         "Strict-Transport-Security",
@@ -331,7 +407,7 @@ def test_caddyfile_has_security_headers_and_no_frame_denial_for_sandbox() -> Non
 
 
 def test_caddyfile_strips_spoofed_headers_and_forwards_host_scheme_and_client_ip() -> None:
-    blocks = caddy_blocks()
+    blocks = all_caddy_blocks()
     strip = blocks["(strip_forwarded_headers)"]
     for header in (
         "-Forwarded",
@@ -591,6 +667,15 @@ def test_operations_docs_cover_vps_duckdns_caddy_ssh_and_verification() -> None:
         "/openapi.json",
         "/api/config",
         "Strict-Transport-Security",
+        "### Co-hosting Atlas through an existing Caddy edge",
+        "import /etc/caddy/sites.caddy",
+        "atlas_edge",
+        "atlas-caddy:0.1.0",
+        "sites.caddy",
+        "central Caddyfile",
+        "catch-all",
+        "existing certificate",
+        "Do not start the Atlas `caddy` service",
     ):
         assert phrase in docs, phrase
     assert "/revoke" not in docs
@@ -610,6 +695,10 @@ def test_readme_and_glossary_describe_public_caddy_topology() -> None:
         "https://9router.<ATLAS_DUCKDNS_BASE>",
         "http://router:20128/v1",
         "docs/operations.md",
+        "sites.caddy",
+        "atlas_edge",
+        "import /etc/caddy/sites.caddy",
+        "Co-hosting Atlas through an existing Caddy edge",
     ):
         assert phrase in readme, phrase
     assert ("tail" + "scale") not in readme.casefold()
@@ -731,3 +820,31 @@ def test_legacy_private_overlay_ingress_references_are_removed() -> None:
     assert not legacy_script.exists()
     legacy_prefix = "ATLAS_" + "TAIL" + "SCALE_"
     assert legacy_prefix not in ENV_EXAMPLE_PATH.read_text(encoding="utf-8")
+
+
+def test_adr_0021_documents_cohosted_existing_caddy_mode() -> None:
+    matches = sorted(ADR_DIR.glob("0021-*.md"))
+    assert len(matches) == 1, matches
+    adr = matches[0].read_text(encoding="utf-8")
+    folded = adr.casefold()
+
+    for phrase in (
+        "co-host",
+        "sites.caddy",
+        "admin off",
+        "import /etc/caddy/sites.caddy",
+        "atlas-caddy:0.1.0",
+        "caddy-ratelimit",
+        "atlas_edge",
+        "study",
+        "gateway",
+        "router",
+        "atlas_duckdns_base",
+        "certificate",
+        "catch-all",
+        "adr-0018",
+    ):
+        assert phrase in folded, phrase
+
+    adr_0018 = sorted(ADR_DIR.glob("0018-*.md"))[0].read_text(encoding="utf-8")
+    assert "ADR-0021" in adr_0018
