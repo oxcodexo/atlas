@@ -562,6 +562,40 @@ def test_entrypoint_derives_origins_when_overrides_are_blank(tmp_path: Path) -> 
     }
 
 
+def test_entrypoint_treats_compose_derived_localhost_origins_as_loopback(
+    tmp_path: Path,
+) -> None:
+    origins = run_gateway_entrypoint(
+        tmp_path,
+        {
+            "ATLAS_DUCKDNS_BASE": "localhost",
+            "ATLAS_CONTROL_UI_ORIGIN": "https://ctrl.localhost",
+            "ATLAS_SANDBOX_ORIGIN": "https://sandbox.localhost",
+        },
+    )
+
+    assert origins == {
+        "ATLAS_CONTROL_UI_ORIGIN": "http://127.0.0.1:18789",
+        "ATLAS_SANDBOX_ORIGIN": "http://127.0.0.1:18790",
+    }
+
+
+def test_entrypoint_keeps_explicit_overrides_when_base_is_localhost(tmp_path: Path) -> None:
+    origins = run_gateway_entrypoint(
+        tmp_path,
+        {
+            "ATLAS_DUCKDNS_BASE": "localhost",
+            "ATLAS_CONTROL_UI_ORIGIN": "  HTTPS://CTRL.Example.TEST/  ",
+            "ATLAS_SANDBOX_ORIGIN": "Https://Sandbox.Example.Test:9443/",
+        },
+    )
+
+    assert origins == {
+        "ATLAS_CONTROL_UI_ORIGIN": "https://ctrl.example.test",
+        "ATLAS_SANDBOX_ORIGIN": "https://sandbox.example.test:9443",
+    }
+
+
 def test_entrypoint_writes_the_single_owner_token_to_every_scoped_bundle(
     tmp_path: Path,
 ) -> None:
@@ -953,8 +987,14 @@ def test_compose_passes_every_agent_secret_and_mounts_the_scope_guard() -> None:
 
     assert environment["ATLAS_ROUTER_API_KEY"] == "${ATLAS_ROUTER_API_KEY:-}"
     assert environment["ATLAS_DUCKDNS_BASE"] == "${ATLAS_DUCKDNS_BASE:-}"
-    assert environment["ATLAS_CONTROL_UI_ORIGIN"] == "${ATLAS_CONTROL_UI_ORIGIN:-}"
-    assert environment["ATLAS_SANDBOX_ORIGIN"] == "${ATLAS_SANDBOX_ORIGIN:-}"
+    assert (
+        environment["ATLAS_CONTROL_UI_ORIGIN"]
+        == "${ATLAS_CONTROL_UI_ORIGIN:-${ATLAS_DUCKDNS_BASE:+https://ctrl.${ATLAS_DUCKDNS_BASE}}}"
+    )
+    assert (
+        environment["ATLAS_SANDBOX_ORIGIN"]
+        == "${ATLAS_SANDBOX_ORIGIN:-${ATLAS_DUCKDNS_BASE:+https://sandbox.${ATLAS_DUCKDNS_BASE}}}"
+    )
     assert environment["OPENCLAW_TRUSTED_PROXIES"] == "${OPENCLAW_TRUSTED_PROXIES:-127.0.0.1}"
     assert environment["ATLAS_MCP_TOKEN"] == "${ATLAS_MCP_TOKEN:-}"
     for scope in AGENT_IDS:
@@ -1002,8 +1042,15 @@ def test_compose_passes_generic_public_origins_to_study_and_gateway() -> None:
     assert study_env["ATLAS_SANDBOX_ORIGIN"] == "${ATLAS_SANDBOX_ORIGIN:-}"
     assert study_env["ATLAS_EXTRA_ALLOWED_ORIGINS"] == "${ATLAS_EXTRA_ALLOWED_ORIGINS:-}"
     assert gateway_env["ATLAS_DUCKDNS_BASE"] == "${ATLAS_DUCKDNS_BASE:-}"
-    assert gateway_env["ATLAS_CONTROL_UI_ORIGIN"] == "${ATLAS_CONTROL_UI_ORIGIN:-}"
-    assert gateway_env["ATLAS_SANDBOX_ORIGIN"] == "${ATLAS_SANDBOX_ORIGIN:-}"
+    # Compose substitutes the public origins into the container environment so
+    # `docker compose exec gateway openclaw ...` also sees them, while explicit
+    # overrides win and a blank base leaves the local loopback fallback.
+    assert gateway_env["ATLAS_CONTROL_UI_ORIGIN"] == (
+        "${ATLAS_CONTROL_UI_ORIGIN:-${ATLAS_DUCKDNS_BASE:+https://ctrl.${ATLAS_DUCKDNS_BASE}}}"
+    )
+    assert gateway_env["ATLAS_SANDBOX_ORIGIN"] == (
+        "${ATLAS_SANDBOX_ORIGIN:-${ATLAS_DUCKDNS_BASE:+https://sandbox.${ATLAS_DUCKDNS_BASE}}}"
+    )
     legacy_prefix = "ATLAS_" + "TAIL" + "SCALE_"
     for path in (CONFIG_PATH, COMPOSE_PATH, ENV_EXAMPLE_PATH):
         assert legacy_prefix not in path.read_text(encoding="utf-8")

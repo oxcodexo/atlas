@@ -542,6 +542,19 @@ origin checks match. Use `ATLAS_EXTRA_ALLOWED_ORIGINS` only for additional
 exact comma-separated origins. The values returned by
 `https://study.atlas-demo.duckdns.org/api/config` are the resolved origins.
 
+Compose also derives the gateway's `ATLAS_CONTROL_UI_ORIGIN` and
+`ATLAS_SANDBOX_ORIGIN` in the container environment when
+`ATLAS_DUCKDNS_BASE` is a public hostname and those variables are blank, so
+one-off commands such as `docker compose exec gateway openclaw devices list`
+and `docker compose exec gateway openclaw devices approve <id>` validate
+`openclaw.json` and work without running the gateway entrypoint. Explicit
+origin overrides still win. A blank base leaves the values blank and keeps the
+runtime loopback defaults. With `ATLAS_DUCKDNS_BASE=localhost`, Compose fills
+`https://ctrl.localhost` and `https://sandbox.localhost`; the gateway
+entrypoint recognizes those derived values as unset and still runs with
+`http://127.0.0.1:18789` and `http://127.0.0.1:18790`, while explicit
+non-derived origin overrides still take precedence.
+
 If you change the public origin variables, recreate Study, worker, gateway,
 and Caddy so every process picks up the new values:
 
@@ -860,8 +873,11 @@ Run these checks from a machine outside the VPS network:
       Study rate limit instead of looping forever.
 - [ ] Control UI: click **Open ATLAS** and confirm it opens
       `https://ctrl.atlas-demo.duckdns.org/chat/atlas`; paste
-      `OPENCLAW_GATEWAY_TOKEN`, send a message, and confirm WebSocket streaming
-      works and the origin is accepted.
+      `OPENCLAW_GATEWAY_TOKEN`. If the first connection reports an unapproved
+      device, run `docker compose exec gateway openclaw devices list` and
+      `docker compose exec gateway openclaw devices approve <id>`, then retry.
+      Send a message and confirm WebSocket streaming works and the origin is
+      accepted.
 - [ ] Widget sandbox: in a Control UI chat, confirm a pinned mastery widget
       loads inside an iframe from
       `https://sandbox.atlas-demo.duckdns.org` and is not blocked by
@@ -1309,6 +1325,17 @@ the study image so the entrypoint is present, and confirm the service uses
 - OpenClaw Control UI: <http://127.0.0.1:18789> (or
   `https://ctrl.<base>` on a public deployment). Paste
   `OPENCLAW_GATEWAY_TOKEN` from `.env` into the Control UI settings when asked.
+  If the first connection reports an unapproved device, list and approve it
+  inside the gateway container:
+
+  ```bash
+  docker compose exec gateway openclaw devices list
+  docker compose exec gateway openclaw devices approve <id>
+  ```
+
+  These `docker compose exec` CLI commands work because Compose puts the
+  derived public Control UI and sandbox origins in the gateway environment
+  when `ATLAS_DUCKDNS_BASE` is a public hostname.
 - 9Router dashboard: `https://9router.<ATLAS_DUCKDNS_BASE>` on a public
   deployment (for example
   <https://9router.atlas-demo.duckdns.org>) or the loopback fallback

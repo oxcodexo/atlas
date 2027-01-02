@@ -592,8 +592,12 @@ def test_compose_wires_duckdns_base_and_derived_origins_to_services() -> None:
     assert worker_env["ATLAS_DUCKDNS_BASE"] == "${ATLAS_DUCKDNS_BASE:-}"
     assert worker_env["ATLAS_PUBLIC_BASE_URL"] == "${ATLAS_PUBLIC_BASE_URL:-}"
     assert gateway_env["ATLAS_DUCKDNS_BASE"] == "${ATLAS_DUCKDNS_BASE:-}"
-    assert gateway_env["ATLAS_CONTROL_UI_ORIGIN"] == "${ATLAS_CONTROL_UI_ORIGIN:-}"
-    assert gateway_env["ATLAS_SANDBOX_ORIGIN"] == "${ATLAS_SANDBOX_ORIGIN:-}"
+    assert gateway_env["ATLAS_CONTROL_UI_ORIGIN"] == (
+        "${ATLAS_CONTROL_UI_ORIGIN:-${ATLAS_DUCKDNS_BASE:+https://ctrl.${ATLAS_DUCKDNS_BASE}}}"
+    )
+    assert gateway_env["ATLAS_SANDBOX_ORIGIN"] == (
+        "${ATLAS_SANDBOX_ORIGIN:-${ATLAS_DUCKDNS_BASE:+https://sandbox.${ATLAS_DUCKDNS_BASE}}}"
+    )
     assert gateway_env["OPENCLAW_TRUSTED_PROXIES"] == "${OPENCLAW_TRUSTED_PROXIES:-127.0.0.1}"
 
     config_text = OPENCLAW_CONFIG_PATH.read_text(encoding="utf-8")
@@ -601,6 +605,20 @@ def test_compose_wires_duckdns_base_and_derived_origins_to_services() -> None:
     assert "${ATLAS_SANDBOX_ORIGIN}" in config_text
     assert '"trustedProxies"' in config_text
     assert "${OPENCLAW_TRUSTED_PROXIES}" in config_text
+
+
+def test_gateway_compose_derives_public_origins_for_exec_cli() -> None:
+    gateway_env = compose()["services"]["gateway"]["environment"]
+
+    # `docker compose exec gateway openclaw ...` does not run the entrypoint, so
+    # Compose must put the derived public origins in the container environment.
+    # Explicit overrides win; a blank base stays blank for the local fallback.
+    assert gateway_env["ATLAS_CONTROL_UI_ORIGIN"] == (
+        "${ATLAS_CONTROL_UI_ORIGIN:-${ATLAS_DUCKDNS_BASE:+https://ctrl.${ATLAS_DUCKDNS_BASE}}}"
+    )
+    assert gateway_env["ATLAS_SANDBOX_ORIGIN"] == (
+        "${ATLAS_SANDBOX_ORIGIN:-${ATLAS_DUCKDNS_BASE:+https://sandbox.${ATLAS_DUCKDNS_BASE}}}"
+    )
 
 
 def test_gateway_entrypoint_derives_public_origins_from_duckdns_base() -> None:

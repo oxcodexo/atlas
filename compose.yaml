@@ -302,18 +302,22 @@ services:
       # The default trusts only loopback for direct local use; a public Caddy
       # deployment must set the Caddy container IP or narrow atlas_edge subnet CIDR.
       OPENCLAW_TRUSTED_PROXIES: ${OPENCLAW_TRUSTED_PROXIES:-127.0.0.1}
-      # Public ingress base name. The entrypoint derives the Control UI and
-      # widget sandbox origins from it when the explicit origins below are
-      # blank, keeping loopback defaults for a local stack.
+      # Public ingress base name. Compose derives the Control UI and widget
+      # sandbox origins below from it when the explicit origins are blank, so
+      # `docker compose exec gateway openclaw ...` sees the same public origins
+      # as the entrypoint. With a blank base the values stay blank and the
+      # entrypoint keeps loopback defaults for a local stack.
       ATLAS_DUCKDNS_BASE: ${ATLAS_DUCKDNS_BASE:-}
       # Browser origin of the Control UI. A public Caddy deployment derives
-      # https://ctrl.<base> unless this exact origin is overridden.
-      ATLAS_CONTROL_UI_ORIGIN: ${ATLAS_CONTROL_UI_ORIGIN:-}
+      # https://ctrl.<base> at Compose interpolation time unless this exact
+      # origin is overridden, keeping the derived URL in the container
+      # environment for one-off CLI commands too.
+      ATLAS_CONTROL_UI_ORIGIN: ${ATLAS_CONTROL_UI_ORIGIN:-${ATLAS_DUCKDNS_BASE:+https://ctrl.${ATLAS_DUCKDNS_BASE}}}
       # Dedicated browser origin of OpenClaw's widget sandbox listener (Gateway
       # port + 1). Dashboard widgets load their isolated iframe from here, so it
       # must stay distinct from the Control UI origin; a public deployment
-      # derives https://sandbox.<base>.
-      ATLAS_SANDBOX_ORIGIN: ${ATLAS_SANDBOX_ORIGIN:-}
+      # derives https://sandbox.<base> in the same way.
+      ATLAS_SANDBOX_ORIGIN: ${ATLAS_SANDBOX_ORIGIN:-${ATLAS_DUCKDNS_BASE:+https://sandbox.${ATLAS_DUCKDNS_BASE}}}
       OPENCLAW_DISABLE_BONJOUR: "1"
       OPENCLAW_TZ: ${ATLAS_TIMEZONE:-Europe/Paris}
       # 9Router provider and the single internal MCP token covering every

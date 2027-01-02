@@ -325,9 +325,12 @@ runner.
   configure the public dashboard host as `ATLAS_ROUTER_URL`.
 - OpenClaw Control UI: <http://127.0.0.1:18789> locally or `https://ctrl.<base>`
   on a public deployment. The gateway token is `OPENCLAW_GATEWAY_TOKEN` in
-  `.env`. For a public Caddy deployment, set `OPENCLAW_TRUSTED_PROXIES` to the
-  Caddy container's `atlas_edge` IP or narrow `atlas_edge` subnet CIDR and
-  recreate `gateway` (see
+  `.env`. If the first connection reports an unapproved device, run
+  `docker compose exec gateway openclaw devices list` and
+  `docker compose exec gateway openclaw devices approve <id>`, then retry. For a
+  public Caddy deployment, set `OPENCLAW_TRUSTED_PROXIES` to the Caddy
+  container's `atlas_edge` IP or narrow `atlas_edge` subnet CIDR and recreate
+  `gateway` (see
   [OpenClaw Gateway trusted proxies](docs/operations.md#openclaw-gateway-trusted-proxies)).
 - The health page only proves that both services are reachable. The model doctor
   proves chat, tool calling, JSON, and embeddings once providers are configured.

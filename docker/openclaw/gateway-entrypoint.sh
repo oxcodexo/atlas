@@ -133,8 +133,9 @@ normalize_origin() {
 }
 
 # Derive generic public origins from the DuckDNS base unless the operator set
-# exact overrides. Compose passes blank values when .env leaves them unset, so
-# do not trust an empty environment value as an origin.
+# exact overrides. Compose already interpolates these for the gateway container
+# when the base is set; the entrypoint still resolves blanks for local fallback
+# and must not trust an empty environment value as an origin.
 base=$(printenv ATLAS_DUCKDNS_BASE || true)
 base=$(printf '%s' "$base" | tr '[:upper:]' '[:lower:]')
 if [ -n "$base" ] && [ "$base" != "localhost" ]; then
@@ -145,12 +146,25 @@ else
   derived_sandbox_origin="http://127.0.0.1:18790"
 fi
 control_ui_origin=$(printenv ATLAS_CONTROL_UI_ORIGIN || true)
+sandbox_origin=$(printenv ATLAS_SANDBOX_ORIGIN || true)
+# Compose interpolates https://ctrl.localhost and https://sandbox.localhost when
+# ATLAS_DUCKDNS_BASE=localhost. Treat those derived URLs as unset so the runtime
+# keeps the documented loopback defaults; other explicit overrides still win.
+if [ "$base" = "localhost" ]; then
+  control_ui_origin_lower=$(printf '%s' "$control_ui_origin" | tr '[:upper:]' '[:lower:]')
+  if [ "$control_ui_origin_lower" = "https://ctrl.localhost" ]; then
+    control_ui_origin=""
+  fi
+  sandbox_origin_lower=$(printf '%s' "$sandbox_origin" | tr '[:upper:]' '[:lower:]')
+  if [ "$sandbox_origin_lower" = "https://sandbox.localhost" ]; then
+    sandbox_origin=""
+  fi
+fi
 if [ -z "$control_ui_origin" ]; then
   control_ui_origin="$derived_control_ui_origin"
 else
   control_ui_origin=$(normalize_origin "$control_ui_origin" ATLAS_CONTROL_UI_ORIGIN)
 fi
-sandbox_origin=$(printenv ATLAS_SANDBOX_ORIGIN || true)
 if [ -z "$sandbox_origin" ]; then
   sandbox_origin="$derived_sandbox_origin"
 else
