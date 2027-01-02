@@ -594,10 +594,13 @@ def test_compose_wires_duckdns_base_and_derived_origins_to_services() -> None:
     assert gateway_env["ATLAS_DUCKDNS_BASE"] == "${ATLAS_DUCKDNS_BASE:-}"
     assert gateway_env["ATLAS_CONTROL_UI_ORIGIN"] == "${ATLAS_CONTROL_UI_ORIGIN:-}"
     assert gateway_env["ATLAS_SANDBOX_ORIGIN"] == "${ATLAS_SANDBOX_ORIGIN:-}"
+    assert gateway_env["OPENCLAW_TRUSTED_PROXIES"] == "${OPENCLAW_TRUSTED_PROXIES:-127.0.0.1}"
 
     config_text = OPENCLAW_CONFIG_PATH.read_text(encoding="utf-8")
     assert "${ATLAS_CONTROL_UI_ORIGIN}" in config_text
     assert "${ATLAS_SANDBOX_ORIGIN}" in config_text
+    assert '"trustedProxies"' in config_text
+    assert "${OPENCLAW_TRUSTED_PROXIES}" in config_text
 
 
 def test_gateway_entrypoint_derives_public_origins_from_duckdns_base() -> None:
@@ -625,6 +628,7 @@ def test_env_example_documents_duckdns_and_derived_origins_without_secrets() -> 
     assert "ATLAS_AUTH_ORIGIN=\n" in env_example
     assert "ATLAS_CONTROL_UI_ORIGIN=\n" in env_example
     assert "ATLAS_SANDBOX_ORIGIN=\n" in env_example
+    assert "OPENCLAW_TRUSTED_PROXIES=127.0.0.1" in env_example
     assert "ATLAS_API_DOCS_ENABLED=false" in env_example
     assert "ATLAS_EXTRA_ALLOWED_ORIGINS=" in env_example
     assert "ATLAS_COOKIE_SECURE=auto" in env_example
@@ -658,6 +662,16 @@ def test_operations_docs_cover_vps_duckdns_caddy_ssh_and_verification() -> None:
         "ATLAS_AUTH_ORIGIN",
         "ATLAS_CONTROL_UI_ORIGIN",
         "ATLAS_SANDBOX_ORIGIN",
+        "OPENCLAW_TRUSTED_PROXIES",
+        "gateway.trustedProxies",
+        "proxy_attribution_required",
+        "allowRealIpFallback",
+        (
+            "docker inspect central-caddy --format '{{range $name, $network := "
+            '.NetworkSettings.Networks}}{{if eq $name "atlas_edge"}}'
+            "{{$network.IPAddress}}{{end}}{{end}}'"
+        ),
+        "docker network inspect atlas_edge --format '{{range .IPAM.Config}}{{.Subnet}} {{end}}'",
         "ssh -L 8000:127.0.0.1:8000",
         "ssh -L 20128:127.0.0.1:20128",
         "9Router",
@@ -699,6 +713,9 @@ def test_readme_and_glossary_describe_public_caddy_topology() -> None:
         "atlas_edge",
         "import /etc/caddy/sites.caddy",
         "Co-hosting Atlas through an existing Caddy edge",
+        "OPENCLAW_TRUSTED_PROXIES",
+        "proxy_attribution_required",
+        "OpenClaw Gateway trusted proxies",
     ):
         assert phrase in readme, phrase
     assert ("tail" + "scale") not in readme.casefold()

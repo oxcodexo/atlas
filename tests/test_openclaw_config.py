@@ -204,6 +204,7 @@ EXPECTED_ENV = {
     "ATLAS_CONTROL_UI_ORIGIN": "https://ctrl.atlas-test.example",
     "ATLAS_SANDBOX_ORIGIN": "https://sandbox.atlas-test.example",
     "ATLAS_MCP_TOKEN": "owner-mcp-token",
+    "OPENCLAW_TRUSTED_PROXIES": "172.30.0.0/24",
     **{f"OPENCLAW_{agent_id.upper()}_MODEL": f"{agent_id}-model" for agent_id in AGENT_IDS},
 }
 DEFAULT_MODEL_ENV = {
@@ -251,6 +252,16 @@ def test_control_ui_allows_loopback_and_configured_public_origins() -> None:
     assert EXPECTED_ENV["ATLAS_CONTROL_UI_ORIGIN"] in origins
     assert all(origin.startswith(("http://", "https://")) for origin in origins)
     assert not any(":8443" in origin or ":9443" in origin for origin in origins)
+
+
+def test_gateway_trusts_only_configured_proxy_sources_and_keeps_token_auth() -> None:
+    gateway = config()["gateway"]
+
+    assert gateway["trustedProxies"] == [EXPECTED_ENV["OPENCLAW_TRUSTED_PROXIES"]]
+    # trustedProxies is for client attribution only: keep token auth and do not
+    # enable trusted-proxy authentication or X-Real-IP fallback.
+    assert gateway["auth"] == {"mode": "token"}
+    assert "allowRealIpFallback" not in gateway
 
 
 def test_widget_sandbox_uses_a_dedicated_origin_routed_to_the_sandbox_listener() -> None:
@@ -944,6 +955,7 @@ def test_compose_passes_every_agent_secret_and_mounts_the_scope_guard() -> None:
     assert environment["ATLAS_DUCKDNS_BASE"] == "${ATLAS_DUCKDNS_BASE:-}"
     assert environment["ATLAS_CONTROL_UI_ORIGIN"] == "${ATLAS_CONTROL_UI_ORIGIN:-}"
     assert environment["ATLAS_SANDBOX_ORIGIN"] == "${ATLAS_SANDBOX_ORIGIN:-}"
+    assert environment["OPENCLAW_TRUSTED_PROXIES"] == "${OPENCLAW_TRUSTED_PROXIES:-127.0.0.1}"
     assert environment["ATLAS_MCP_TOKEN"] == "${ATLAS_MCP_TOKEN:-}"
     for scope in AGENT_IDS:
         key = f"ATLAS_{scope.upper()}_MCP_TOKEN"
@@ -973,6 +985,7 @@ def test_env_example_documents_every_agent_secret() -> None:
     assert "ATLAS_PUBLIC_BASE_URL=\n" in env_example
     assert "ATLAS_CONTROL_UI_ORIGIN=\n" in env_example
     assert "ATLAS_SANDBOX_ORIGIN=\n" in env_example
+    assert "OPENCLAW_TRUSTED_PROXIES=127.0.0.1" in env_example
     assert "ATLAS_API_DOCS_ENABLED=false" in env_example
     assert "ATLAS_EXTRA_ALLOWED_ORIGINS=" in env_example
     assert "ATLAS_COOKIE_SECURE=auto" in env_example

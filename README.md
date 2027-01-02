@@ -178,6 +178,14 @@ blocks model API paths on the 9Router host, and leaves the widget sandbox
 embeddable on its distinct origin. Loopback UIs remain available through an SSH
 tunnel if needed (for example
 `ssh -L 8000:127.0.0.1:8000 -L 18789:127.0.0.1:18789 -L 18790:127.0.0.1:18790 -L 20128:127.0.0.1:20128 <user>@<vps>`).
+Public Caddy deployments must also set `OPENCLAW_TRUSTED_PROXIES` in `.env` to
+the Caddy container's `atlas_edge` IP or narrow `atlas_edge` subnet CIDR and
+recreate `gateway`; the default `127.0.0.1` trusts only direct localhost use, and
+a missing or stale value makes the gateway reject proxied requests with HTTP 403
+`proxy_attribution_required`. Never use a broad private range or `0.0.0.0/0`;
+see
+[OpenClaw Gateway trusted proxies](docs/operations.md#openclaw-gateway-trusted-proxies)
+for the inspect commands and troubleshooting.
 Changing hostnames later means updating `ATLAS_DUCKDNS_BASE`, recreating the
 services, and letting Caddy issue new certificates. The full setup, firewall,
 verification, and hostname-rotation checklist is in the
@@ -317,7 +325,10 @@ runner.
   configure the public dashboard host as `ATLAS_ROUTER_URL`.
 - OpenClaw Control UI: <http://127.0.0.1:18789> locally or `https://ctrl.<base>`
   on a public deployment. The gateway token is `OPENCLAW_GATEWAY_TOKEN` in
-  `.env`.
+  `.env`. For a public Caddy deployment, set `OPENCLAW_TRUSTED_PROXIES` to the
+  Caddy container's `atlas_edge` IP or narrow `atlas_edge` subnet CIDR and
+  recreate `gateway` (see
+  [OpenClaw Gateway trusted proxies](docs/operations.md#openclaw-gateway-trusted-proxies)).
 - The health page only proves that both services are reachable. The model doctor
   proves chat, tool calling, JSON, and embeddings once providers are configured.
 - Never commit `.env`; keep it mode `600`. The init script generates

@@ -687,7 +687,10 @@ Caddy container (not Atlas's `caddy` container). Its existing ACME storage
 continues to issue and renew the six Atlas exact-host certificates through the
 same HTTP-01 flow. The same topology, path allowlists, security headers,
 forwarded-header handling, edge rate limits, and verification checklist above
-apply to the co-hosted edge.
+apply to the co-hosted edge. Set `OPENCLAW_TRUSTED_PROXIES` to the central
+Caddy container's `atlas_edge` IP or narrow subnet CIDR as described under
+[OpenClaw Gateway trusted proxies](#openclaw-gateway-trusted-proxies), and
+recreate `gateway` after changing it.
 
 ### Proxy headers, origins, and rate limits
 
@@ -702,6 +705,46 @@ then marks session and CSRF cookies `Secure` on HTTPS while direct loopback
 HTTP keeps working. The gateway still requires `OPENCLAW_GATEWAY_TOKEN`, and
 the Study app still requires the owner password with Argon2id hashing, CSRF
 tokens, and its own login lockout.
+
+#### OpenClaw Gateway trusted proxies
+
+OpenClaw rejects proxy-shaped requests with HTTP 403
+`proxy_attribution_required` unless the immediate proxy source address is in
+`gateway.trustedProxies`. The versioned gateway config sets that value from
+`OPENCLAW_TRUSTED_PROXIES`. Compose defaults it to `127.0.0.1`, which trusts
+only loopback for direct local use on the loopback-published Control UI and
+widget sandbox ports. A public Caddy deployment reaches the gateway from the
+proxy container's address on the `atlas_edge` network, so set
+`OPENCLAW_TRUSTED_PROXIES` in `.env` to that address and recreate `gateway`:
+
+```bash
+docker compose up -d --force-recreate gateway
+```
+
+For either the standalone Atlas `caddy` service or a shared central Caddy, use
+the Caddy container's exact `atlas_edge` IP. If that IP can change when the
+container is recreated, use the narrow subnet CIDR of the dedicated `atlas_edge`
+Docker network only—never a broad RFC1918 range or `0.0.0.0/0`. Inspect the IP
+and subnet on the host:
+
+```bash
+docker inspect central-caddy --format '{{range $name, $network := .NetworkSettings.Networks}}{{if eq $name "atlas_edge"}}{{$network.IPAddress}}{{end}}{{end}}'
+docker network inspect atlas_edge --format '{{range .IPAM.Config}}{{.Subnet}} {{end}}'
+```
+
+Caddy strips incoming client forwarding headers before proxying and adds
+sanitized `X-Forwarded-Proto`, `X-Real-IP`, and `X-Forwarded-For` headers. Keep
+`trustedProxies` narrow to that proxy source and do not set
+`allowRealIpFallback`, because Caddy supplies `X-Forwarded-For`. Do not enable
+trusted-proxy authentication either: `trustedProxies` is for client attribution
+only and the gateway keeps token auth. The local standalone default
+`OPENCLAW_TRUSTED_PROXIES=127.0.0.1` is only for direct localhost use; a
+standalone public Caddy deployment must set the Caddy container IP or narrow
+`atlas_edge` CIDR too, and changing the value requires recreating `gateway`.
+
+If the central Caddy is recreated and gets a new `atlas_edge` IP, the Control UI
+or widget sandbox returns HTTP 403 `proxy_attribution_required`; update
+`OPENCLAW_TRUSTED_PROXIES` in `.env` and recreate `gateway`.
 
 The edge rate-limits the Study login handler (`POST /api/auth/login`) per
 remote host, and rate-limits the OAuth/auth routes and Control UI per remote
@@ -839,6 +882,7 @@ Run these checks from a machine outside the VPS network:
 | Certificate issuance fails or `caddy` logs HTTP-01 errors | Confirm DNS points at the VPS, TCP 80 and TCP 443 are open with `sudo ufw status`, no other process owns ports 80/443 (or use the co-hosted central Caddy mode if another Caddy does), and the six exact names resolve. Restart `caddy` (or the central Caddy) after fixing DNS/firewall. |
 | Login loops back to the login page | Recreate `study`, `worker`, `gateway`, and `caddy` (or the co-hosted central Caddy) after changing `.env`; confirm `ATLAS_COOKIE_SECURE` is `auto` or `true`, `ATLAS_PUBLIC_BASE_URL` matches the HTTPS Study origin, and the request arrives with `X-Forwarded-Proto: https`. |
 | Control UI says the origin is not allowed | Confirm `ATLAS_CONTROL_UI_ORIGIN` is the full `https://ctrl.atlas-demo.duckdns.org` origin (or leave it blank to derive it), then recreate `gateway` and reload the tab. |
+| Control UI or widget sandbox returns HTTP 403 `proxy_attribution_required` | The proxy source is not in `gateway.trustedProxies`. Set `OPENCLAW_TRUSTED_PROXIES` in `.env` to the Caddy container's exact `atlas_edge` IP (or only the narrow `atlas_edge` subnet CIDR, never a broad range) and recreate `gateway`. If the central Caddy was recreated and got a new `atlas_edge` IP, update the value and recreate `gateway` again. |
 | Widget says "This widget could not load" or authorization fails | Confirm the gateway publishes loopback port `18790`, `ATLAS_SANDBOX_ORIGIN` resolves to `https://sandbox.atlas-demo.duckdns.org`, Caddy proxies the sandbox host to `gateway:18790`, and the sandbox response has no `X-Frame-Options` or `frame-ancestors`. |
 | A valid Study page or API path returns 404 | Check the exact path allowlist in `docker/caddy/sites.caddy`; `/mcp/*`, `/docs/*`, `/redoc/*`, and `/openapi.json` are intentionally blocked on the Study host. Recreate `caddy` (or the co-hosted central Caddy) after editing `sites.caddy`. |
 | Requests get HTTP 429 | The Caddy edge or Study login limiter is protecting the route. Wait for `Retry-After` and retry; do not disable the rate limit for public login, 9Router login, or Control UI routes. |

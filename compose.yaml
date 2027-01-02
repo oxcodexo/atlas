@@ -298,6 +298,10 @@ services:
       OPENCLAW_GATEWAY_PORT: "18789"
       OPENCLAW_GATEWAY_BIND: lan
       OPENCLAW_GATEWAY_TOKEN: ${OPENCLAW_GATEWAY_TOKEN:?set OPENCLAW_GATEWAY_TOKEN in .env}
+      # Proxy source addresses allowed to supply client headers for attribution.
+      # The default trusts only loopback for direct local use; a public Caddy
+      # deployment must set the Caddy container IP or narrow atlas_edge subnet CIDR.
+      OPENCLAW_TRUSTED_PROXIES: ${OPENCLAW_TRUSTED_PROXIES:-127.0.0.1}
       # Public ingress base name. The entrypoint derives the Control UI and
       # widget sandbox origins from it when the explicit origins below are
       # blank, keeping loopback defaults for a local stack.
