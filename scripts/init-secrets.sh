@@ -12,6 +12,20 @@ if [[ ! -f .env ]]; then
 fi
 chmod 600 .env
 
+# Add variables introduced in .env.example since this .env was created without
+# overwriting existing values (model choices, secrets, origins, etc.).
+while IFS= read -r line || [[ -n "$line" ]]; do
+  [[ "$line" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]] || continue
+  key="${line%%=*}"
+  if ! grep -q "^${key}=" .env; then
+    if [[ -s .env && -n "$(tail -c 1 .env)" ]]; then
+      printf '\n' >> .env
+    fi
+    printf '%s\n' "$line" >> .env
+    echo "Added missing ${key} from .env.example"
+  fi
+done < .env.example
+
 mkdir -p secrets
 chmod 700 secrets
 

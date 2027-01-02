@@ -71,9 +71,10 @@ docker compose up --build -d
 docker compose ps
 ```
 
-`init-secrets.sh` creates `.env` from `.env.example` if it does not exist and
-generates the local Docker secrets. It prints where the initial password is
-stored:
+`init-secrets.sh` creates `.env` from `.env.example` if it does not exist,
+appends variables added to `.env.example` since an existing `.env` was created
+without overwriting current values, and generates the local Docker secrets. It
+prints where the initial password is stored:
 
 ```bash
 cat secrets/admin_password.txt

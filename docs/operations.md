@@ -31,8 +31,9 @@ docker compose up --build -d
 docker compose ps
 ```
 
-`init-secrets.sh` copies `.env.example` to `.env` when needed and generates
-random values for:
+`init-secrets.sh` copies `.env.example` to `.env` when needed, appends any
+variables added to `.env.example` since an existing `.env` was created without
+overwriting its current values, and generates random values for:
 
 - `OPENCLAW_GATEWAY_TOKEN`, `ROUTER_INITIAL_PASSWORD`, and `ROUTER_JWT_SECRET`
   in `.env`
