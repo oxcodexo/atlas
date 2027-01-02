@@ -174,6 +174,29 @@ start it with `--no-build` so a build never implicitly starts or recreates
 application services. Once its image exists, `docker compose up -d caddy` also
 starts only Caddy, because it has no Compose dependencies.
 
+The Caddy image downloads Caddy's official prebuilt Caddy 2.11.9 custom binary
+with the pinned `github.com/mholt/caddy-ratelimit@v0.1.0` plugin from the
+`caddyserver.com` download API instead of compiling Caddy and its Go modules on
+the VPS. `docker/caddy/Dockerfile` pins the SHA-256 for `linux/amd64`,
+`linux/arm64`, and `linux/arm/v7`, verifies the checksum, confirms the binary is
+`v2.11.9`, and checks `caddy list-modules` still contains
+`http.handlers.rate_limit` before the image is accepted. A clean build therefore
+downloads about 51 MB over HTTPS in seconds, needs no Go toolchain or Go build
+cache, and does not leave a multi-GB build cache on the VPS; the download uses
+`curl --retry` for transient network failures. If the checksum check fails,
+upstream has rebuilt the artifact or moved to a newer Caddy version: do not
+bypass the checksum. Review the new `caddy version` and `caddy list-modules`,
+then update the pinned Caddy version and platform checksums in
+`docker/caddy/Dockerfile` together.
+
+Changing only `docker/caddy/Caddyfile` does not rebuild the image; the file is
+bind-mounted read-only, so recreate the container with
+`docker compose up -d --no-build caddy` (or `make caddy-up`). Rebuild the image
+with `docker compose build caddy` only after changing `docker/caddy/Dockerfile`;
+BuildKit caches the verified download layer, and `--no-cache` requires fetching
+the ~51 MB binary again. The Caddy build needs roughly 50-100 MB of free disk
+space at peak, far less than the study image.
+
 Check free space before and during a rebuild:
 
 ```bash
@@ -317,9 +340,11 @@ docker compose up -d --no-build caddy
 ```
 
 The study build needs roughly 3-5 GB of free space at peak even with the
-hardlinked `uv` cache reduction, and the final image is about 2 GB. If the root
-filesystem cannot keep that much free space alongside the other projects, stop
-retrying the build and choose a capacity fix:
+hardlinked `uv` cache reduction, and the final image is about 2 GB. The Caddy
+build is much smaller (a ~51 MB prebuilt binary download and no Go build
+cache). If the root filesystem cannot keep roughly 3-5 GB free space alongside
+the other projects for the study build, stop retrying that build and choose a
+capacity fix:
 
 - Grow the VPS root disk at the provider and extend the partition/filesystem
   (`growpart` plus `resize2fs` or `xfs_growfs` as appropriate).
@@ -537,8 +562,9 @@ build plus `--no-build` start keeps the edge image independent from the
 application services. Once the image exists, `docker compose up -d caddy` also
 starts only Caddy because its `depends_on` block is intentionally empty.
 
-On first start, Caddy builds its image from `docker/caddy/Dockerfile` if
-needed, reads `docker/caddy/Caddyfile`, and obtains one Let's Encrypt
+On first start, Caddy creates its image from `docker/caddy/Dockerfile` if
+needed by downloading the checksum-verified prebuilt binary, reads
+`docker/caddy/Caddyfile`, and obtains one Let's Encrypt
 certificate per exact host using the HTTP-01 challenge. Certificates and
 account state persist in the `caddy-data` volume mounted at `/data`; Caddy
 configuration state persists in `caddy-config` at `/config`. The Caddy admin

@@ -191,6 +191,16 @@ def test_operations_and_readme_cover_disk_constrained_build_and_recovery() -> No
         "docker image prune -af",
         "docker load",
         "Docker's `data-root`",
+        "prebuilt Caddy 2.11.9 custom binary",
+        "github.com/mholt/caddy-ratelimit@v0.1.0",
+        "caddyserver.com",
+        "SHA-256",
+        "linux/amd64",
+        "linux/arm64",
+        "linux/arm/v7",
+        "http.handlers.rate_limit",
+        "curl --retry",
+        "Go toolchain",
     ):
         assert phrase in docs, phrase
 
@@ -199,6 +209,10 @@ def test_operations_and_readme_cover_disk_constrained_build_and_recovery() -> No
         "docker compose up -d --no-build caddy",
         "No space left on device (os error 28)",
         "building-images-on-a-disk-constrained-vps",
+        "prebuilt Caddy",
+        "caddy-ratelimit@v0.1.0",
+        "SHA-256",
+        "Go build cache",
     ):
         assert phrase in readme, phrase
 
@@ -231,15 +245,40 @@ def test_only_caddy_publishes_public_host_ports_and_other_ports_stay_loopback() 
     assert "ports" not in services["sandbox"]
 
 
-def test_caddy_image_builds_with_rate_limit_plugin_and_pinned_base() -> None:
+def test_caddy_image_uses_verified_prebuilt_binary_with_rate_limit_plugin() -> None:
     dockerfile = CADDY_DOCKERFILE_PATH.read_text(encoding="utf-8")
 
-    assert "caddy:2.11.9-builder-alpine" in dockerfile
+    # Use the pinned official runtime base directly with a prebuilt custom
+    # binary instead of compiling Caddy and its Go modules on every build.
     assert "caddy:2.11.9-alpine" in dockerfile
-    assert "xcaddy build" in dockerfile
-    assert "github.com/mholt/caddy-ratelimit@v0.1.0" in dockerfile
-    assert "COPY --from=builder /usr/bin/caddy /usr/bin/caddy" in dockerfile
     assert "@sha256:" in dockerfile
+    assert "caddy:2.11.9-builder-alpine" not in dockerfile
+    assert "xcaddy build" not in dockerfile
+    assert "COPY --from=builder" not in dockerfile
+
+    # Pin the official Caddy download API, exact Caddy/plugin versions, and
+    # architecture-specific artifact checksums.
+    assert (
+        "https://caddyserver.com/api/download?os=linux&arch=amd64"
+        "&p=github.com/mholt/caddy-ratelimit@v0.1.0" in dockerfile
+    )
+    assert "https://caddyserver.com/api/download?os=linux&arch=arm64" in dockerfile
+    assert "https://caddyserver.com/api/download?os=linux&arch=arm&arm=7" in dockerfile
+    assert "github.com/mholt/caddy-ratelimit@v0.1.0" in dockerfile
+    for checksum in (
+        "b2fa96a01129c5bcb46ed6ec465c16c8c4473bb7ff54c2ff1d48115ab271505c",
+        "71997c3ef4492d49edfe413937433549dfa4e8b27b33c5f9fd9cc6c85706c95c",
+        "a86961d2fd8628617fe599654e5ffb9b380ed61efa32bb0ce169ccaeb250bc48",
+    ):
+        assert checksum in dockerfile
+    assert "sha256sum -c -" in dockerfile
+    assert "curl --fail" in dockerfile
+    assert "--retry 5" in dockerfile
+
+    # Keep build-time version, module, and capability verification.
+    assert "test \"$(caddy version | cut -d' ' -f1)\" = 'v2.11.9'" in dockerfile
+    assert "setcap cap_net_bind_service=+p /usr/bin/caddy" in dockerfile
+    assert "caddy list-modules | grep -q '^http.handlers.rate_limit$'" in dockerfile
 
 
 def test_caddyfile_configures_duckdns_hosts_cert_storage_and_closed_fallbacks() -> None:

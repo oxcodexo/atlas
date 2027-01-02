@@ -129,11 +129,18 @@ docker compose up -d --no-build caddy
 
 Caddy has no Compose `depends_on` so its build and start never rebuild or
 recreate `study`, `worker`, `migrate`, or `sandbox`; it returns 502 until its
-upstreams are running. Avoid `docker compose up -d --build caddy` as a shortcut
-on a disk-constrained VPS, and see the
+upstreams are running. The Caddy image downloads the official prebuilt Caddy
+2.11.9 custom binary with the pinned `caddy-ratelimit@v0.1.0` plugin from the
+`caddyserver.com` download API and verifies its SHA-256, version, and
+`http.handlers.rate_limit` module during the build, so it does not compile Caddy
+or keep a Go build cache on the VPS; a clean build is one ~51 MB download.
+Caddyfile-only changes just recreate the container with
+`docker compose up -d --no-build caddy`. Avoid
+`docker compose up -d --build caddy` as a shortcut on a disk-constrained VPS,
+and see the
 [operations guide](docs/operations.md#building-images-on-a-disk-constrained-vps)
-for sequential builds, disk checks, safe build-cache pruning, and recovery from
-`No space left on device (os error 28)`.
+for sequential builds, checksum/pinning guidance, disk checks, safe build-cache
+pruning, and recovery from `No space left on device (os error 28)`.
 
 Caddy obtains automatic Let's Encrypt HTTP-01 certificates for `study`, `mcp`,
 `auth`, `ctrl`, `sandbox`, and `9router` under that base and proxies only the
