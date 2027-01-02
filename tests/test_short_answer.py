@@ -107,6 +107,7 @@ async def test_high_confidence_short_answer_updates_mastery_with_rubric_feedback
     assert criterion["feedback"] == "The criterion is clearly met."
     assert criterion["citations"][0]["quote"] == ("Une fonction récursive s'appelle elle-même.")
 
+    assert fake_upstream.judge_requests[-1]["stream"] is False
     prompt = fake_upstream.judge_requests[-1]["messages"][-1]["content"]
     assert "English" in prompt
     assert "A recursive function calls itself until it reaches a base case." in prompt

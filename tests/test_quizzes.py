@@ -178,6 +178,7 @@ async def test_generates_a_cited_multiple_choice_quiz_and_auto_approves(
     assert citation["issues"] == []
     assert citation["citation_anchor"].startswith(f"/sources/{source.id}")
 
+    assert fake_upstream.quiz_requests[-1]["stream"] is False
     prompt = fake_upstream.quiz_requests[-1]["messages"][-1]["content"]
     assert "Une fonction récursive s'appelle elle-même." in prompt
     assert "ada.concept.recursion" in prompt

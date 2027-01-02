@@ -148,6 +148,7 @@ class ModelDoctor:
         started = time.perf_counter()
         payload = {
             "model": self.settings.chat_model,
+            "stream": False,
             "messages": [
                 {
                     "role": "system",
@@ -209,6 +210,7 @@ class ModelDoctor:
         started = time.perf_counter()
         payload = {
             "model": self.settings.chat_model,
+            "stream": False,
             "messages": [
                 {
                     "role": "user",
@@ -324,6 +326,7 @@ class ModelDoctor:
         started = time.perf_counter()
         payload = {
             "model": self.settings.chat_model,
+            "stream": False,
             "messages": [
                 {
                     "role": "user",

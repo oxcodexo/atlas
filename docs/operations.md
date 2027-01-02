@@ -1707,6 +1707,14 @@ docker compose exec postgres psql -U atlas -d atlas \
 
 The re-embed workflow arrives with ingestion; until then this reset is manual.
 
+ATLAS sends an explicit top-level `"stream": false` on every non-streaming
+chat-completion request (doctor, drafting, and quiz generation/judging). This
+works around a 9Router 0.5.112 combo-routing issue where requests that omit
+`stream` can be misclassified and return empty responses. Embeddings requests
+are unaffected. `ATLAS_CHAT_MODEL` may be a 9Router combo ID such as
+`atlas-reasoning` or a direct model ID; the doctor reports the model 9Router
+actually used.
+
 Common failures and fixes:
 
 | Code | Fix |

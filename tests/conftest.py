@@ -129,6 +129,7 @@ class FakeUpstream:
         self.embedding_dimension = 3
         self.embedding_fn: Callable[[str], list[float]] | None = None
         self.embedding_inputs: list[list[str]] = []
+        self.embedding_requests: list[dict[str, Any]] = []
         self.embedding_usage: dict[str, Any] | None = None
         self.chat_requests: list[dict[str, Any]] = []
         self.chat_usage: dict[str, Any] | None = None
@@ -554,6 +555,7 @@ class FakeUpstream:
         )
 
     def _embedding(self, body: dict[str, Any]) -> httpx.Response:
+        self.embedding_requests.append(body)
         raw = body.get("input", [])
         inputs = [raw] if isinstance(raw, str) else [str(item) for item in raw]
         self.embedding_inputs.append(inputs)

@@ -1682,6 +1682,7 @@ class QuizService:
             )
         payload = {
             "model": self.settings.chat_model,
+            "stream": False,
             "messages": [
                 {"role": "system", "content": JUDGE_SYSTEM_PROMPT},
                 {
@@ -2653,6 +2654,7 @@ class QuizService:
             )
         payload = {
             "model": self.settings.chat_model,
+            "stream": False,
             "messages": [
                 {"role": "system", "content": SYSTEM_PROMPT},
                 {

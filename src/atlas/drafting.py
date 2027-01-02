@@ -475,6 +475,7 @@ class DraftingService:
         }
         payload = {
             "model": self.settings.chat_model,
+            "stream": False,
             "messages": [
                 {"role": "system", "content": SYSTEM_PROMPT},
                 {

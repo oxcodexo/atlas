@@ -62,6 +62,10 @@ async def test_doctor_passes_every_check_and_pins_models_and_dimension(
     paths = [request.url.path for request in fake_upstream.requests]
     assert paths.count("/v1/chat/completions") == 3
     assert paths.count("/v1/embeddings") == 1
+    assert len(fake_upstream.chat_requests) == 3
+    assert all(body.get("stream") is False for body in fake_upstream.chat_requests)
+    assert len(fake_upstream.embedding_requests) == 1
+    assert "stream" not in fake_upstream.embedding_requests[0]
     assert all(
         request.headers.get("Authorization") == "Bearer router-test-key"
         for request in fake_upstream.requests

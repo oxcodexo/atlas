@@ -411,6 +411,11 @@ docker compose run --rm study atlas doctor --json   # machine-readable
 
 From the study app: **System → Run doctor**.
 
+ATLAS sends an explicit `"stream": false` on non-streaming 9Router
+chat-completion calls (doctor, drafting, and quizzes) so 9Router 0.5.112 combo
+routing does not misclassify them. `ATLAS_CHAT_MODEL` may be a combo ID such as
+`atlas-reasoning` or a direct model ID.
+
 ### Sources and ingestion
 
 Open **Sources** to see active documents grouped into the six tutor sections in

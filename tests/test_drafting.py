@@ -128,6 +128,7 @@ async def test_drafting_creates_a_cited_ai_concept_in_the_request_language(
     assert body["review_item"]["target_id"] == page["id"]
     assert body["review_item"]["tier"] == "normal"
     assert body["review_item"]["status"] == "pending"
+    assert fake_upstream.drafting_requests[-1]["stream"] is False
 
     prompt = fake_upstream.drafting_requests[-1]["messages"][-1]["content"]
     assert "French" in prompt
