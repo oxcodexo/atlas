@@ -3,7 +3,7 @@
 FROM node:22-alpine AS frontend
 WORKDIR /build/frontend
 COPY frontend/package.json frontend/package-lock.json ./
-RUN --mount=type=cache,target=/root/.npm npm ci
+RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund
 COPY frontend/ ./
 RUN npm run build
 
@@ -12,32 +12,42 @@ FROM ghcr.io/astral-sh/uv:0.11.3 AS uv
 FROM python:3.13-slim AS runtime
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    UV_COMPILE_BYTECODE=1 \
     UV_LINK_MODE=copy \
     PATH="/app/.venv/bin:$PATH"
 
 WORKDIR /app
-COPY --from=uv /uv /uvx /bin/
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-        gosu git libgl1 libglib2.0-0 libgomp1 postgresql-client restic \
-    && rm -rf /var/lib/apt/lists/*
-COPY pyproject.toml uv.lock README.md ./
-RUN --mount=type=cache,target=/root/.cache/uv \
-    uv sync --frozen --no-dev --no-install-project
+        gosu git libgomp1 postgresql-client restic \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --create-home --uid 10001 atlas
 
-COPY src ./src
-RUN --mount=type=cache,target=/root/.cache/uv \
+COPY pyproject.toml uv.lock README.md ./
+# Install dependencies in a layer separate from src so source-only rebuilds
+# reuse the large dependency layer. Clean test suites, torch C++ headers and
+# test binaries in the same layer so they never become part of the image.
+# Torch's CPU wheel ships them, but Docling only needs the runtime libraries.
+RUN --mount=type=bind,from=uv,source=/uv,target=/usr/local/bin/uv \
+    --mount=type=cache,target=/root/.cache/uv \
+    uv sync --frozen --no-dev --no-install-project \
+    && find /app/.venv -type d -name tests -prune -exec rm -rf {} + \
+    && rm -rf /app/.venv/lib/python3.13/site-packages/torch/test \
+        /app/.venv/lib/python3.13/site-packages/torch/include \
+        /app/.venv/lib/python3.13/site-packages/torch/bin/protoc* \
+        /app/.venv/lib/python3.13/site-packages/torch/bin/test_* \
+        /app/.venv/lib/python3.13/site-packages/torch/bin/*Test \
+        /app/.venv/lib/python3.13/site-packages/torch/lib/*test*.so
+
+COPY --chown=atlas:atlas src ./src
+RUN --mount=type=bind,from=uv,source=/uv,target=/usr/local/bin/uv \
+    --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-dev --no-editable
 
-COPY alembic.ini ./
-COPY migrations ./migrations
-COPY docker/entrypoint.sh /usr/local/bin/atlas-entrypoint
-COPY --from=frontend /build/frontend/dist /app/static
+COPY --chown=atlas:atlas alembic.ini ./
+COPY --chown=atlas:atlas migrations ./migrations
+COPY --chmod=755 docker/entrypoint.sh /usr/local/bin/atlas-entrypoint
+COPY --chown=atlas:atlas --from=frontend /build/frontend/dist /app/static
 
-RUN chmod +x /usr/local/bin/atlas-entrypoint \
-    && useradd --create-home --uid 10001 atlas \
-    && chown -R atlas:atlas /app
 ENV ATLAS_STATIC_DIR=/app/static
 
 EXPOSE 8000

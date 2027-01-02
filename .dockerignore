@@ -6,6 +6,8 @@ __pycache__
 .pytest_cache
 .mypy_cache
 .ruff_cache
+.coverage
+htmlcov
 .env
 secrets
 tests
@@ -13,6 +15,15 @@ frontend/node_modules
 frontend/dist
 frontend/playwright-report
 frontend/test-results
+frontend/e2e
+frontend/playwright.config.ts
 .scratch
 .agents
 docs
+evals
+restored-config
+sources
+wiki
+backups
+.playwright
+.playwright-cli
