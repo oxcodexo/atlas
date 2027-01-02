@@ -267,8 +267,12 @@ result explicitly says it is degraded; there is no silent model fallback.
 unchanged text does not call the provider again.
 
 **9Router** — The sole model and embedding gateway at
-`http://127.0.0.1:20128`. It owns provider credentials and OpenAI-compatible
-routing. There is no second router or fallback endpoint.
+`http://127.0.0.1:20128`, reached inside Compose at `http://router:20128/v1`.
+It owns provider credentials and OpenAI-compatible routing. Its dashboard and
+management UI are optionally public at `https://9router.<base>` through the
+Caddy edge; public model API paths (`/v1*`, `/api/v1*`, `/v1beta*`,
+`/api/v1beta*`, `/responses`, `/codex*`, and `/systemone`) return 404. There is
+no second router or fallback endpoint.
 
 **Model doctor** — The CLI and `/system` check that verifies 9Router chat, tool
 calling, JSON output, embeddings, and embedding dimension before ingestion is
@@ -405,15 +409,18 @@ prepared in v1.
 **Caddy edge** — The opt-in `caddy` service in `compose.yaml` that publishes
 TCP 80/443 on a VPS, obtains per-host Let's Encrypt HTTP-01 certificates, and
 proxies only the exact `study.<base>`, `mcp.<base>`, `auth.<base>`,
-`ctrl.<base>`, and `sandbox.<base>` routes. It stores certificates and state
-in the `caddy-data` and `caddy-config` volumes, adds HSTS and security headers,
-strips spoofed forwarding headers, and applies edge rate limits; unknown hosts
-and paths return 404.
+`ctrl.<base>`, `sandbox.<base>`, and `9router.<base>` routes. The 9Router host
+serves the dashboard and management login/API but blocks model API paths with
+404. The edge stores certificates and state in the `caddy-data` and
+`caddy-config` volumes, adds HSTS and security headers, strips spoofed
+forwarding headers, and applies edge rate limits; unknown hosts and paths return
+404.
 
 **DuckDNS base** — The bare hostname in `ATLAS_DUCKDNS_BASE`, such as
-`atlas-demo.duckdns.org`, whose IPv4 A record points at the VPS. The five
-public subdomains use that base; leaving it blank or setting `localhost` keeps
-the loopback-only local stack.
+`atlas-demo.duckdns.org`, whose IPv4 A record points at the VPS. The six public
+subdomains (`study`, `mcp`, `auth`, `ctrl`, `sandbox`, and `9router`) use that
+base; leaving it blank or setting `localhost` keeps the loopback-only local
+stack.
 
 **Public origin** — An exact `http(s)` origin configured or derived for a
 public deployment: `ATLAS_PUBLIC_BASE_URL` (`https://study.<base>`),
@@ -468,9 +475,12 @@ not be denied. The policy lives in `docker/openclaw.json`, which is mounted
 read-only into the gateway: edit the file, run the OpenClaw config tests, then
 recreate the gateway.
 
-**Router** — The 9Router container, exposed only at `127.0.0.1:20128`. It has no
-public Caddy hostname and stays reachable only through an SSH tunnel for
-administration.
+**Router** — The 9Router container, bound to `127.0.0.1:20128` on the host and
+reachable on the Compose `edge` network at `router:20128`. Its dashboard and
+management API are optionally public through the exact `https://9router.<base>`
+Caddy host, while its OpenAI-compatible model API stays container-internal and
+loopback-only and every model API path is blocked with 404 at the public edge.
+The loopback SSH tunnel remains an optional local fallback for administration.
 
 **Worker** — The Python process that consumes the PostgreSQL job table using
 `FOR UPDATE SKIP LOCKED`, with bounded retries, exponential backoff, and a

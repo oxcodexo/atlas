@@ -374,7 +374,7 @@ services:
     restart: unless-stopped
     environment:
       # Exact per-host site addresses in the Caddyfile use study, mcp, auth,
-      # ctrl, and sandbox subdomains of this DuckDNS base.
+      # ctrl, sandbox, and 9router subdomains of this DuckDNS base.
       ATLAS_DUCKDNS_BASE: ${ATLAS_DUCKDNS_BASE:-localhost}
     ports:
       - "80:80"
@@ -408,6 +408,10 @@ services:
     volumes:
       - router-data:/app/data
     ports:
+      # Loopback publication stays for local fallback and SSH access. Public
+      # dashboard access is only through the Caddy 9router.<base> host, which
+      # blocks model API paths; Study, worker, and OpenClaw use the Compose
+      # network address http://router:20128/v1 directly.
       - "127.0.0.1:20128:20128"
     networks:
       - edge

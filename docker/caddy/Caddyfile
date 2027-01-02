@@ -142,6 +142,49 @@ sandbox.{$ATLAS_DUCKDNS_BASE:localhost} {
 	}
 }
 
+# Public 9Router dashboard and management host. The DNS label starts with a
+# digit, which is valid DNS and accepted by Caddy as an exact site address.
+# Model inference endpoints remain container-internal (http://router:20128/v1);
+# the public host explicitly denies every direct or rewritten model API path
+# while leaving dashboard assets, login, and management APIs reachable.
+9router.{$ATLAS_DUCKDNS_BASE:localhost} {
+	import security_headers
+	import frame_deny
+	import strip_forwarded_headers
+
+	@router_model_api path /v1 /v1/* /v1beta /v1beta/* /api/v1 /api/v1/* /api/v1beta /api/v1beta/* /responses /responses/* /codex /codex/* /systemone /systemone/*
+	handle @router_model_api {
+		respond 404
+	}
+
+	handle /api/auth/login {
+		rate_limit {
+			zone router_login {
+				key {http.request.remote.host}
+				window 1m
+				events 10
+			}
+		}
+		reverse_proxy router:20128 {
+			import proxy_headers
+		}
+	}
+
+	handle {
+		rate_limit {
+			zone router_dashboard {
+				key {http.request.remote.host}
+				window 1m
+				events 300
+			}
+		}
+		# Caddy's reverse proxy forwards WebSocket upgrades and streams unchanged.
+		reverse_proxy router:20128 {
+			import proxy_headers
+		}
+	}
+}
+
 http://study.{$ATLAS_DUCKDNS_BASE:localhost} {
 	redir https://{host}{uri} permanent
 }
@@ -159,6 +202,10 @@ http://ctrl.{$ATLAS_DUCKDNS_BASE:localhost} {
 }
 
 http://sandbox.{$ATLAS_DUCKDNS_BASE:localhost} {
+	redir https://{host}{uri} permanent
+}
+
+http://9router.{$ATLAS_DUCKDNS_BASE:localhost} {
 	redir https://{host}{uri} permanent
 }
 

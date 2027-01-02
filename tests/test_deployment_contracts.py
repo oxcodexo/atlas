@@ -35,6 +35,7 @@ SITE_ADDRESSES = {
     "auth": "auth.{$ATLAS_DUCKDNS_BASE:localhost}",
     "ctrl": "ctrl.{$ATLAS_DUCKDNS_BASE:localhost}",
     "sandbox": "sandbox.{$ATLAS_DUCKDNS_BASE:localhost}",
+    "9router": "9router.{$ATLAS_DUCKDNS_BASE:localhost}",
 }
 
 
@@ -164,8 +165,8 @@ def test_caddyfile_configures_duckdns_hosts_cert_storage_and_closed_fallbacks() 
     assert "http://auth.{$ATLAS_DUCKDNS_BASE:localhost}" in blocks
     assert "http://ctrl.{$ATLAS_DUCKDNS_BASE:localhost}" in blocks
     assert "http://sandbox.{$ATLAS_DUCKDNS_BASE:localhost}" in blocks
-    assert "router:20128" not in caddyfile
-    assert "9router" not in caddyfile.casefold()
+    assert "http://9router.{$ATLAS_DUCKDNS_BASE:localhost}" in blocks
+    assert "reverse_proxy router:20128" in site_block("9router")
     assert not re.search(r"(?m)^\s*router\.", caddyfile)
     assert "*.duckdns.org" not in caddyfile
 
@@ -183,7 +184,7 @@ def test_caddyfile_has_security_headers_and_no_frame_denial_for_sandbox() -> Non
         assert header in headers
     assert "X-Frame-Options" in blocks["(frame_deny)"]
 
-    for name in ("study", "mcp", "auth", "ctrl"):
+    for name in ("study", "mcp", "auth", "ctrl", "9router"):
         block = site_block(name)
         assert "import security_headers" in block
         assert "import frame_deny" in block
@@ -302,6 +303,50 @@ def test_caddyfile_control_ui_and_sandbox_proxy_gateway_with_rate_limit() -> Non
     assert "rate_limit" not in sandbox
 
 
+def test_caddyfile_9router_host_exposes_dashboard_and_blocks_model_api_paths() -> None:
+    router = site_block("9router")
+    blocked = matcher_paths(router, "router_model_api")
+
+    assert blocked == {
+        "/v1",
+        "/v1/*",
+        "/v1beta",
+        "/v1beta/*",
+        "/api/v1",
+        "/api/v1/*",
+        "/api/v1beta",
+        "/api/v1beta/*",
+        "/responses",
+        "/responses/*",
+        "/codex",
+        "/codex/*",
+        "/systemone",
+        "/systemone/*",
+    }
+    assert "handle @router_model_api" in router
+    assert "respond 404" in router
+    assert "reverse_proxy router:20128" in router
+    assert router.count("reverse_proxy router:20128") == 2
+    assert "import proxy_headers" in router
+    assert "rate_limit" in router
+    assert "zone router_login" in router
+    assert "events 10" in router
+    assert "zone router_dashboard" in router
+    assert "events 300" in router
+    assert "key {http.request.remote.host}" in router
+    assert "WebSocket" in router
+
+    login_block = router[router.index("handle /api/auth/login") : router.index("handle {")]
+    assert "zone router_login" in login_block
+    assert "events 10" in login_block
+    assert "reverse_proxy router:20128" in login_block
+
+    dashboard_block = router[router.index("handle {") :]
+    assert "zone router_dashboard" in dashboard_block
+    assert "events 300" in dashboard_block
+    assert "reverse_proxy router:20128" in dashboard_block
+
+
 def test_study_trusts_forwarded_headers_only_from_private_proxies() -> None:
     study = compose()["services"]["study"]
     environment = study["environment"]
@@ -396,6 +441,9 @@ def test_operations_docs_cover_vps_duckdns_caddy_ssh_and_verification() -> None:
         "https://auth.atlas-demo.duckdns.org",
         "https://ctrl.atlas-demo.duckdns.org",
         "https://sandbox.atlas-demo.duckdns.org",
+        "https://9router.atlas-demo.duckdns.org",
+        "for host in study mcp auth ctrl sandbox 9router",
+        "docker compose up -d --force-recreate study worker gateway",
         "ATLAS_PUBLIC_BASE_URL",
         "ATLAS_MCP_ORIGIN",
         "ATLAS_AUTH_ORIGIN",
@@ -421,7 +469,15 @@ def test_readme_and_glossary_describe_public_caddy_topology() -> None:
     readme = README_PATH.read_text(encoding="utf-8")
     glossary = GLOSSARY_PATH.read_text(encoding="utf-8")
 
-    for phrase in ("DuckDNS", "Caddy", "https://study.", "docs/operations.md"):
+    for phrase in (
+        "DuckDNS",
+        "Caddy",
+        "https://study.",
+        "https://9router.",
+        "https://9router.<ATLAS_DUCKDNS_BASE>",
+        "http://router:20128/v1",
+        "docs/operations.md",
+    ):
         assert phrase in readme, phrase
     assert ("tail" + "scale") not in readme.casefold()
 
@@ -438,6 +494,9 @@ def test_readme_and_glossary_describe_public_caddy_topology() -> None:
     assert ("tail" + "scale") not in glossary.casefold()
     assert "9Router" in glossary
     assert "127.0.0.1:20128" in glossary
+    assert "https://9router.<base>" in glossary
+    assert "http://router:20128/v1" in glossary
+    assert "six public" in glossary
 
 
 def test_adr_0018_records_public_topology_and_amends_previous_adrs() -> None:
@@ -472,6 +531,40 @@ def test_adr_0018_records_public_topology_and_amends_previous_adrs() -> None:
         assert len(matches) == 1, name
         text = matches[0].read_text(encoding="utf-8")
         assert "ADR-0018" in text, name
+
+
+def test_adr_0020_amends_router_dashboard_exposure_without_publishing_model_api() -> None:
+    matches = sorted(ADR_DIR.glob("0020-*.md"))
+    assert len(matches) == 1, matches
+    adr = matches[0].read_text(encoding="utf-8")
+    folded = adr.casefold()
+
+    for phrase in (
+        "9router.<base>",
+        "adr-0004",
+        "adr-0018",
+        "http://router:20128/v1",
+        "x-forwarded-proto",
+        "secure",
+        "404",
+        "/v1",
+        "/api/v1",
+        "/v1beta",
+        "/api/v1beta",
+        "/responses",
+        "/codex",
+        "/systemone",
+        "rate limit",
+        "loopback",
+    ):
+        assert phrase in folded, phrase
+    assert ("tail" + "scale") not in folded
+
+    for name in ("0004-", "0018-"):
+        matches = sorted(ADR_DIR.glob(f"{name}*.md"))
+        assert len(matches) == 1, name
+        text = matches[0].read_text(encoding="utf-8")
+        assert "ADR-0020" in text, name
 
 
 def test_legacy_private_overlay_ingress_references_are_removed() -> None:

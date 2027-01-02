@@ -1,6 +1,6 @@
 # ADR-0004: 9Router as the sole model and embedding gateway
 
-- Status: Accepted; confirmed 2026-12-27 by ADR-0018 (9Router remains loopback-only with no public Caddy hostname)
+- Status: Accepted; confirmed 2026-12-27 by ADR-0018; dashboard exposure amended 2027-01-02 by ADR-0020 (public `https://9router.<base>` dashboard host; internal OpenAI API remains container/loopback-only and public model API paths return 404)
 - Date: 2026-12-05
 
 ## Context
@@ -55,3 +55,12 @@ Rules:
   dashboard, routing, and provider coverage the student needs.
 - **Local inference:** out of scope. The host is 16 GB and the student chose
   cloud models for course content.
+
+## Amendments
+
+- 2027-01-02: ADR-0020 adds the exact public `https://9router.<base>` Caddy
+  dashboard host for provider/model/combo/API-key administration. The earlier
+  loopback-only dashboard/hostname statements above are superseded for that
+  dashboard host only. The internal OpenAI-compatible API remains
+  Compose/loopback-only (`http://router:20128/v1`, `127.0.0.1:20128`), and all
+  public model API paths are blocked with 404 at Caddy.

@@ -34,7 +34,7 @@ recorded in [`docs/adr/`](docs/adr/), and the shared vocabulary is in
 |---|---|---|
 | `study` | `http://127.0.0.1:8000` | FastAPI API and the built React study app |
 | `gateway` | `http://127.0.0.1:18789`, `http://127.0.0.1:18790` | OpenClaw Gateway / Control UI and isolated widget sandbox |
-| `router` | `http://127.0.0.1:20128` | 9Router dashboard and OpenAI-compatible API |
+| `router` | `http://127.0.0.1:20128` | 9Router dashboard and OpenAI-compatible API; dashboard optionally public at `https://9router.<base>` (model API paths blocked at the edge) |
 | `caddy` | public TCP `80`, `443` (opt-in) | Caddy TLS edge for exact DuckDNS hostnames |
 | `db` | internal `data` network only | PostgreSQL 17 + pgvector |
 | `worker` | internal networks only | Postgres-backed job consumer and Docling ingestion |
@@ -50,10 +50,15 @@ network, a read-only root, tmpfs workspaces, and a non-root user.
 The optional Caddy edge publishes TCP 80/443 for a VPS deployment with a
 DuckDNS base name. It serves only `https://study.<base>.duckdns.org` (Study app
 and API plus public `/connect`), `https://mcp.<base>.duckdns.org/mcp`,
-`https://auth.<base>.duckdns.org`, `https://ctrl.<base>.duckdns.org`, and
-`https://sandbox.<base>.duckdns.org`; every other host and path returns 404 at
-the edge. `/mcp/{scope}` owner endpoints and API docs stay private inside the
-Docker network, and 9Router (`127.0.0.1:20128`) is never exposed publicly. See
+`https://auth.<base>.duckdns.org`, `https://ctrl.<base>.duckdns.org`,
+`https://sandbox.<base>.duckdns.org`, and `https://9router.<base>.duckdns.org`
+for the 9Router dashboard and management UI; every other host returns 404 at
+the edge. The 9Router edge host blocks all model and compatibility API paths
+(`/v1*`, `/api/v1*`, `/v1beta*`, `/api/v1beta*`, `/responses`, `/codex*`, and
+`/systemone`) with 404, so model inference stays on the Compose-only URL
+`http://router:20128/v1` and the loopback port `127.0.0.1:20128`.
+`/mcp/{scope}` owner endpoints and Study API docs stay private inside the
+Docker network. See
 [Public deployment with DuckDNS and Caddy](#public-deployment-with-duckdns-and-caddy).
 
 ## Requirements
@@ -258,14 +263,32 @@ runner.
 
 ### 9Router and OpenClaw
 
-- 9Router dashboard: <http://127.0.0.1:20128>. The initial dashboard password is
-  `ROUTER_INITIAL_PASSWORD` in `.env`. Configure providers and create an API key
-  in the dashboard, then set `ATLAS_ROUTER_API_KEY` in `.env` and restart
-  `study` with `docker compose up -d study`.
-- OpenClaw Control UI: <http://127.0.0.1:18789>. The gateway token is
-  `OPENCLAW_GATEWAY_TOKEN` in `.env`.
+- 9Router dashboard: `https://9router.<ATLAS_DUCKDNS_BASE>` on a public
+  deployment (for example
+  <https://9router.atlas-demo.duckdns.org>) or the loopback fallback
+  <http://127.0.0.1:20128>. The initial dashboard password is
+  `ROUTER_INITIAL_PASSWORD` in `.env`. Configure providers, models, and combos
+  and create a 9Router API key in the dashboard, then set
+  `ATLAS_ROUTER_API_KEY` in `.env` and recreate `study`, `worker`, and
+  `gateway`:
+
+  ```bash
+  docker compose up -d --force-recreate study worker gateway
+  ```
+
+  The public `9router.<base>` host blocks all model API paths with 404. Study,
+  worker, and OpenClaw use the Compose-only URL `http://router:20128/v1`; never
+  configure the public dashboard host as `ATLAS_ROUTER_URL`.
+- OpenClaw Control UI: <http://127.0.0.1:18789> locally or `https://ctrl.<base>`
+  on a public deployment. The gateway token is `OPENCLAW_GATEWAY_TOKEN` in
+  `.env`.
 - The health page only proves that both services are reachable. The model doctor
   proves chat, tool calling, JSON, and embeddings once providers are configured.
+- Never commit `.env`; keep it mode `600`. The init script generates
+  `ROUTER_INITIAL_PASSWORD` and `ROUTER_JWT_SECRET`. Use a strong unique
+  dashboard password, rotate `ROUTER_JWT_SECRET` and recreate `router` if it
+  leaks, and keep the public 9Router hostname unshared if remote dashboard
+  access is not needed.
 
 ### ATLAS coordinator and course tutors
 
@@ -736,4 +759,6 @@ The schema and service boundaries remain deliberately small so later work can
 land without reshaping auth, the worker, the source pipeline, the wiki write
 path, or the MCP read surface. Public VPS exposure is opt-in through the Caddy
 edge and exact DuckDNS hostnames; the default Compose stack keeps every
-application port loopback-only and 9Router private.
+application port loopback-only. Public exposure includes only the 9Router
+dashboard and management UI on `https://9router.<base>`; the 9Router model API
+remains internal (`http://router:20128/v1` and loopback `127.0.0.1:20128`).

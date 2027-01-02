@@ -1,6 +1,6 @@
 # ADR-0018: Public VPS ingress with DuckDNS and Caddy
 
-- Status: Accepted
+- Status: Accepted; amended 2027-01-02 by ADR-0020 (adds exact `https://9router.<base>` dashboard host with public model API paths returning 404; operator docs and tests updated)
 - Date: 2026-12-27
 - Amends: ADR-0001 (local-first Compose topology), ADR-0004 (9Router stays loopback-only), ADR-0015 (Control UI origin resolution), ADR-0016 (dedicated widget sandbox origin)
 
@@ -114,3 +114,14 @@ never public.
 - **Framing denial on the widget sandbox:** rejected; the sandbox origin must
   remain embeddable by the Control UI, so only the non-sandbox hosts deny
   framing.
+
+## Amendments
+
+- 2027-01-02: ADR-0020 adds an exact `https://9router.<base>` Caddy host for the
+  9Router dashboard and management APIs while returning 404 for all public
+  model API paths (`/v1*`, `/v1beta*`, `/api/v1*`, `/api/v1beta*`, `/responses`,
+  `/codex*`, `/systemone`). The earlier statements above that 9Router never
+  gets a Caddy hostname and is reached only through an SSH tunnel are
+  superseded for that dashboard host only. 9Router remains loopback-bound at
+  `127.0.0.1:20128` on the host, and Study/worker/OpenClaw keep using the
+  Compose-only `http://router:20128/v1` API. The exact-host count is now six.

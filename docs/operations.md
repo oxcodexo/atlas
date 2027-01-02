@@ -170,9 +170,13 @@ loopback-only by default; the browser resolves the sandbox origin from
 The default Compose stack remains loopback-only. For a VPS deployment, the
 opt-in `caddy` service in `compose.yaml` publishes TCP 80 and TCP 443,
 terminates HTTPS with automatic per-host Let's Encrypt certificates, and serves
-only five exact hostnames under one DuckDNS base name. Every other host and
-path returns 404 at the edge; 9Router and the internal `/mcp/{scope}` endpoints
-are never published.
+only six exact hostnames under one DuckDNS base name. Every other host returns
+404 at the edge; the internal `/mcp/{scope}` endpoints are never published.
+The `9router.<base>` host exposes only the 9Router dashboard, login, static
+assets, and authenticated management APIs needed to configure providers,
+models, combos, and API keys; every model inference or compatibility path is
+blocked with 404 at the edge. Study, worker, and OpenClaw continue to reach
+9Router through the private Compose address `http://router:20128/v1`.
 
 ### Topology and public routes
 
@@ -183,24 +187,39 @@ are never published.
 | `https://auth.atlas-demo.duckdns.org` | `study:8000` | Exact OAuth metadata and flow endpoints: `/.well-known/oauth-authorization-server`, `/.well-known/openid-configuration`, `/authorize`, `/consent`, `/token`, `/register` |
 | `https://ctrl.atlas-demo.duckdns.org` | `gateway:18789` | OpenClaw Control UI, including WebSocket upgrades, with an edge rate limit |
 | `https://sandbox.atlas-demo.duckdns.org` | `gateway:18790` | OpenClaw widget sandbox only, on its distinct origin, without frame-blocking headers or a rate limit |
+| `https://9router.atlas-demo.duckdns.org` | `router:20128` | 9Router dashboard, Next.js assets, login, and authenticated management APIs (providers, models, combos, keys, settings, usage, and health) with edge rate limits; `/v1`, `/v1/*`, `/v1beta`, `/v1beta/*`, `/api/v1`, `/api/v1/*`, `/api/v1beta`, `/api/v1beta/*`, `/responses`, `/responses/*`, `/codex`, `/codex/*`, `/systemone`, and `/systemone/*` return 404 |
 
 The Caddy edge adds `Strict-Transport-Security` with
 `max-age=31536000; includeSubDomains`, `X-Content-Type-Options: nosniff`,
 `Referrer-Policy: strict-origin-when-cross-origin`,
 `Permissions-Policy: camera=(), microphone=(), geolocation=()`, and removes the
-`Server` header. Study, MCP, auth, and Control UI responses also send
+`Server` header. Study, MCP, auth, Control UI, and 9Router responses also send
 `X-Frame-Options: DENY`; the widget sandbox deliberately omits that header,
 `frame-ancestors`, and `Content-Security-Policy` so its iframe works on the
 Control UI origin. `/openapi.json` and interactive `/docs` and `/redoc` stay
 disabled by default in the Study service as well as blocked at Caddy.
+
+On `https://9router.atlas-demo.duckdns.org`, the dashboard's own login is the
+authorization boundary for management APIs. `/api/health` and the bootstrap
+`/api/init` ping are unauthenticated; management endpoints such as `/api/keys`,
+`/api/combos`, `/api/providers`, `/api/models`, `/api/settings`, and
+`/api/usage/*` require the 9Router session cookie. The public host never
+proxies an OpenAI-compatible inference request: both the root aliases
+(`/v1/*`, `/v1beta/*`, `/responses`, `/codex/*`, `/systemone`) and their
+`/api/v1/*` and `/api/v1beta/*` implementations return 404 before reaching
+9Router. The loopback publication `127.0.0.1:20128` and the Compose URL
+`http://router:20128/v1` remain available for local fallback and internal
+Study, worker, and OpenClaw traffic.
 
 ### Prerequisites
 
 - A VPS with Docker Engine and Compose v2, and an SSH login that can run
   `docker compose` in the repository checkout.
 - A free DuckDNS base such as `atlas-demo.duckdns.org` whose IPv4 A record
-  points at the VPS. DuckDNS resolves the `study`, `mcp`, `auth`, `ctrl`, and
-  `sandbox` sub-subdomains to the same IPv4 address.
+  points at the VPS. DuckDNS resolves the `study`, `mcp`, `auth`, `ctrl`,
+  `sandbox`, and `9router` sub-subdomains to the same IPv4 address. A DNS label
+  may start with a digit, so `9router` is a valid hostname label for DuckDNS and
+  Caddy.
 - Inbound TCP 80 and TCP 443 reachable from the internet. TCP 80 is required
   for the Let's Encrypt HTTP-01 challenge and HTTP-to-HTTPS redirects; TCP 443
   serves HTTPS. Do not open ports 8000, 18789, 18790, or 20128 publicly.
@@ -219,10 +238,10 @@ curl "https://www.duckdns.org/update?domains=atlas-demo&token=<YOUR_DUCKDNS_TOKE
 Replace `atlas-demo` with your DuckDNS subdomain name, `<YOUR_DUCKDNS_TOKEN>`
 with the token shown in the DuckDNS account, and `<VPS_IPV4>` with the VPS
 address. Do not commit the DuckDNS token to `.env`, this repository, or docs.
-Verify that the base and all five names resolve to the VPS:
+Verify that the base and all six names resolve to the VPS:
 
 ```bash
-for host in study mcp auth ctrl sandbox; do
+for host in study mcp auth ctrl sandbox 9router; do
   getent hosts "$host.atlas-demo.duckdns.org"
 done
 ```
@@ -314,7 +333,7 @@ Watch certificate issuance and routing errors with:
 docker compose logs -f caddy
 ```
 
-Once DNS and TCP 80/443 are correct, the five exact hostnames get valid public
+Once DNS and TCP 80/443 are correct, the six exact hostnames get valid public
 certificates on startup without manual certificate commands. If DNS is still
 propagating or TCP 80 is blocked, keep the edge off until both are fixed, then
 restart it and check the logs.
@@ -335,38 +354,46 @@ tokens, and its own login lockout.
 
 The edge rate-limits the Study login handler (`POST /api/auth/login`) per
 remote host, and rate-limits the OAuth/auth routes and Control UI per remote
-host. The Study service keeps its database-backed login lockout and MCP/API
-protections. MCP requests on the public MCP host use the exact path allowlist;
-owner MCP endpoints at `/mcp/{scope}` (for example `/mcp/ada`) remain internal
-inside the Docker network and return 404 on the public Study host.
+host. The 9Router host gets its own per-remote-host limits: 10 requests per
+minute on `/api/auth/login` and 300 requests per minute across the dashboard and
+management API. The Study service keeps its database-backed login lockout and
+MCP/API protections. MCP requests on the public MCP host use the exact path
+allowlist; owner MCP endpoints at `/mcp/{scope}` (for example `/mcp/ada`) remain
+internal inside the Docker network and return 404 on the public Study host.
+Caddy forwards `X-Forwarded-Proto: https` to 9Router, so 9Router marks its
+dashboard auth cookie `Secure` automatically even though its container keeps
+`AUTH_COOKIE_SECURE=false` for local loopback development. 9Router's own
+internal rate limiter sees the Caddy container address on the Docker bridge;
+the per-client edge limit above remains the public rate-limit boundary.
 
-### SSH tunnels for loopback UIs
+### SSH tunnels for loopback UIs and local fallback
 
 The Study app's loopback port, the OpenClaw Control UI and widget sandbox, and
-9Router stay bound to `127.0.0.1`. Reach them for administration through an SSH
-tunnel instead of opening firewall ports:
+9Router stay bound to `127.0.0.1`. The 9Router dashboard is reachable through
+its public `https://9router.<base>` host, while the other loopback UIs remain
+administration fallbacks over an SSH tunnel instead of opening firewall ports:
 
 ```bash
 ssh -L 8000:127.0.0.1:8000 -L 18789:127.0.0.1:18789 \
   -L 18790:127.0.0.1:18790 -L 20128:127.0.0.1:20128 <user>@<vps>
 ```
 
-The required local forwards include
-`ssh -L 8000:127.0.0.1:8000` for Study and
-`ssh -L 20128:127.0.0.1:20128` for the 9Router dashboard. While the tunnel is
-open, open `http://127.0.0.1:8000`, `http://127.0.0.1:18789`,
+The local forwards include `ssh -L 8000:127.0.0.1:8000` for Study and
+`ssh -L 20128:127.0.0.1:20128` for the 9Router loopback fallback. While the
+tunnel is open, open `http://127.0.0.1:8000`, `http://127.0.0.1:18789`,
 `http://127.0.0.1:18790` (widget sandbox), and `http://127.0.0.1:20128`
-(9Router) on the local machine. 9Router has no public Caddy hostname and stays
-loopback-only; reach it only through the tunnel. The public HTTPS origins may
-also be used while the tunnel is open, but the loopback ports are never exposed
-by the VPS.
+(9Router) on the local machine. Normal 9Router administration uses
+`https://9router.<base>` without a tunnel; the loopback forward is only for
+local maintenance or if the public host is deliberately not used. The public
+HTTPS origins may also be used while the tunnel is open, but the loopback ports
+are never exposed by the VPS.
 
 ### Changing hostnames
 
 To move to a different DuckDNS base (or a different hostname arrangement):
 
 1. Update or create the DuckDNS record and run the update command with the new
-   base and VPS IPv4 address; confirm the five names resolve with `getent hosts`.
+   base and VPS IPv4 address; confirm the six names resolve with `getent hosts`.
 2. Set the new `ATLAS_DUCKDNS_BASE` in `.env`. Blank origin variables derive
    from the new base automatically; if you set explicit
    `ATLAS_PUBLIC_BASE_URL`, `ATLAS_MCP_ORIGIN`, `ATLAS_AUTH_ORIGIN`,
@@ -375,11 +402,12 @@ To move to a different DuckDNS base (or a different hostname arrangement):
 3. Recreate the affected services:
    `docker compose up -d --force-recreate study worker gateway caddy`.
 4. Watch `docker compose logs caddy` while Caddy obtains new Let's Encrypt
-   certificates for the five new exact hostnames. Old hostnames are no longer
+   certificates for the six new exact hostnames. Old hostnames are no longer
    in the Caddyfile, so they return 404 at the edge; stale certificates may
    remain stored in `caddy-data` until removed. Clients and friends must use
    the new MCP and auth URLs, and the Control UI and widget sandbox load from
-   the new origins.
+   the new origins. The 9Router dashboard moves to `https://9router.<new-base>`
+   as well; Docker-network and loopback router URLs do not change.
 5. Keep TCP 80 and TCP 443 open and wait for DNS propagation before retrying
    certificate issuance. No wildcard certificate is needed or issued.
 
@@ -387,12 +415,13 @@ To move to a different DuckDNS base (or a different hostname arrangement):
 
 Run these checks from a machine outside the VPS network:
 
-- [ ] DNS: `for host in study mcp auth ctrl sandbox; do getent hosts
+- [ ] DNS: `for host in study mcp auth ctrl sandbox 9router; do getent hosts
       "$host.atlas-demo.duckdns.org"; done` returns the VPS IPv4 address for
       every name.
 - [ ] HTTP to HTTPS: `curl -sI http://study.atlas-demo.duckdns.org/health`
       redirects to HTTPS, and `curl -sI https://study.atlas-demo.duckdns.org/health`
       returns HTTP 200 with a valid certificate and no browser interstitial.
+      Repeat the redirect check for `http://9router.atlas-demo.duckdns.org/`.
 - [ ] Study configuration: `curl -fsS
       https://study.atlas-demo.duckdns.org/api/config` returns the derived
       `https://study.atlas-demo.duckdns.org`,
@@ -401,11 +430,26 @@ Run these checks from a machine outside the VPS network:
 - [ ] Edge blocks: `curl -s -o /dev/null -w '%{http_code}\n'
       https://study.atlas-demo.duckdns.org/openapi.json` and the same request
       for `/docs` and `/mcp/ada` return `404`; an arbitrary hostname under the
-      base and `https://router.atlas-demo.duckdns.org/` also return `404`.
+      base returns `404`.
+- [ ] 9Router dashboard: `curl -sI https://9router.atlas-demo.duckdns.org/`
+      returns a redirect to `/dashboard` (then `/login` until authenticated),
+      and the login page loads with HTTP 200. `curl -s
+      https://9router.atlas-demo.duckdns.org/api/health` returns `{"ok":true}`.
+- [ ] 9Router model API blocks: requests to
+      `https://9router.atlas-demo.duckdns.org/v1/models`,
+      `/api/v1/models`, `/v1beta/models`, `/responses`, and `/systemone`
+      return `404` at Caddy even with a valid 9Router API key. Internal Study,
+      worker, and OpenClaw traffic still uses `http://router:20128/v1`.
+- [ ] 9Router setup: open `https://9router.atlas-demo.duckdns.org/`, log in
+      with `ROUTER_INITIAL_PASSWORD` from `.env`, configure providers/models and
+      any combos, and create an API key. Put it in `ATLAS_ROUTER_API_KEY` in
+      `.env`, then recreate `study`, `worker`, and `gateway`:
+      `docker compose up -d --force-recreate study worker gateway`.
 - [ ] Security headers: `curl -sI https://study.atlas-demo.duckdns.org/health`
       includes `Strict-Transport-Security: max-age=31536000; includeSubDomains`
-      and `X-Content-Type-Options: nosniff`, and omits `Server`. The sandbox
-      host omits `X-Frame-Options` and `frame-ancestors`.
+      and `X-Content-Type-Options: nosniff`, and omits `Server`. The 9router host
+      sends the same headers plus `X-Frame-Options: DENY`. The sandbox host
+      omits `X-Frame-Options` and `frame-ancestors`.
 - [ ] MCP and auth allowlists: `https://mcp.atlas-demo.duckdns.org/mcp` and
       `/.well-known/oauth-protected-resource/mcp` are reachable while other MCP
       paths return 404; `https://auth.atlas-demo.duckdns.org` exposes only the
@@ -426,7 +470,9 @@ Run these checks from a machine outside the VPS network:
       `X-Frame-Options` or `frame-ancestors`.
 - [ ] Loopback privacy: from outside the VPS, ports `8000`, `18789`, `18790`,
       and `20128` are unreachable. On the VPS, `ss -ltnp` shows those ports on
-      `127.0.0.1`; reach Study and 9Router only through the SSH tunnel above.
+      `127.0.0.1`; reach Study through the SSH tunnel above, and reach 9Router
+      through `https://9router.atlas-demo.duckdns.org` (or the loopback tunnel
+      for local fallback).
 - [ ] Local fallback: on the VPS, `http://127.0.0.1:8000` still logs in and
       serves Sources, Wiki, System, and Settings.
 
@@ -435,14 +481,15 @@ Run these checks from a machine outside the VPS network:
 | Symptom | Check |
 |---|---|
 | DuckDNS names do not resolve | Run the DuckDNS update command with the correct domain and VPS IPv4, wait for TTL expiry, and check the A record with `getent hosts` or `dig`. |
-| Certificate issuance fails or `caddy` logs HTTP-01 errors | Confirm DNS points at the VPS, TCP 80 and TCP 443 are open with `sudo ufw status`, no other process owns ports 80/443, and the five exact names resolve. Restart `caddy` after fixing DNS/firewall. |
+| Certificate issuance fails or `caddy` logs HTTP-01 errors | Confirm DNS points at the VPS, TCP 80 and TCP 443 are open with `sudo ufw status`, no other process owns ports 80/443, and the six exact names resolve. Restart `caddy` after fixing DNS/firewall. |
 | Login loops back to the login page | Recreate `study`, `worker`, `gateway`, and `caddy` after changing `.env`; confirm `ATLAS_COOKIE_SECURE` is `auto` or `true`, `ATLAS_PUBLIC_BASE_URL` matches the HTTPS Study origin, and the request arrives with `X-Forwarded-Proto: https`. |
 | Control UI says the origin is not allowed | Confirm `ATLAS_CONTROL_UI_ORIGIN` is the full `https://ctrl.atlas-demo.duckdns.org` origin (or leave it blank to derive it), then recreate `gateway` and reload the tab. |
 | Widget says "This widget could not load" or authorization fails | Confirm the gateway publishes loopback port `18790`, `ATLAS_SANDBOX_ORIGIN` resolves to `https://sandbox.atlas-demo.duckdns.org`, Caddy proxies the sandbox host to `gateway:18790`, and the sandbox response has no `X-Frame-Options` or `frame-ancestors`. |
 | A valid Study page or API path returns 404 | Check the exact path allowlist in `docker/caddy/Caddyfile`; `/mcp/*`, `/docs/*`, `/redoc/*`, and `/openapi.json` are intentionally blocked on the Study host. Recreate `caddy` after editing the Caddyfile. |
-| Requests get HTTP 429 | The Caddy edge or Study login limiter is protecting the route. Wait for `Retry-After` and retry; do not disable the rate limit for public login or Control UI routes. |
-| 9Router cannot be reached from the internet | That is expected. 9Router stays loopback-only on `127.0.0.1:20128`; use the SSH tunnel for administration. |
-| Unknown host or path leaks through | Confirm `docker/caddy/Caddyfile` still has explicit site blocks for only the five names and the `http://`/`https://` 404 catch-alls, then check `docker compose logs caddy`. |
+| Requests get HTTP 429 | The Caddy edge or Study login limiter is protecting the route. Wait for `Retry-After` and retry; do not disable the rate limit for public login, 9Router login, or Control UI routes. |
+| 9Router dashboard is unreachable | Confirm `9router.<base>` resolves to the VPS, Caddy has a valid certificate and its `9router` site block, and `docker compose logs caddy router` shows the proxy reaching `router:20128`. Recreate `caddy` after editing the Caddyfile. |
+| 9Router `/v1/*` or `/api/v1/*` returns 404 publicly | That is expected: public model API paths are blocked at Caddy. Use `http://router:20128/v1` from Study/worker/OpenClaw or the loopback SSH forward for local checks. |
+| Unknown host or path leaks through | Confirm `docker/caddy/Caddyfile` still has explicit site blocks for only the six names and the `http://`/`https://` 404 catch-alls, then check `docker compose logs caddy`. |
 
 ## Friend OAuth connections
 
@@ -860,19 +907,39 @@ the study image so the entrypoint is present, and confirm the service uses
 
 ## OpenClaw and 9Router
 
-- OpenClaw Control UI: <http://127.0.0.1:18789>. Paste
+- OpenClaw Control UI: <http://127.0.0.1:18789> (or
+  `https://ctrl.<base>` on a public deployment). Paste
   `OPENCLAW_GATEWAY_TOKEN` from `.env` into the Control UI settings when asked.
-- 9Router dashboard: <http://127.0.0.1:20128>. Log in with
-  `ROUTER_INITIAL_PASSWORD` from `.env`.
-- Configure providers and create a 9Router API key in the dashboard. Put it in
-  `ATLAS_ROUTER_API_KEY` in `.env`, then recreate `study`:
+- 9Router dashboard: `https://9router.<ATLAS_DUCKDNS_BASE>` on a public
+  deployment (for example
+  <https://9router.atlas-demo.duckdns.org>) or the loopback fallback
+  <http://127.0.0.1:20128>. Log in with `ROUTER_INITIAL_PASSWORD` from `.env`.
+- Configure providers, models, and combos in the dashboard, then create a
+  9Router API key. Put it in `ATLAS_ROUTER_API_KEY` in `.env`, then recreate
+  `study`, `worker`, and `gateway` so every client picks up the key:
 
   ```bash
-  docker compose up -d --force-recreate study
+  docker compose up -d --force-recreate study worker gateway
   ```
+
+The public `9router.<base>` host proxies the dashboard and management APIs
+only; it returns 404 for `/v1/*`, `/api/v1/*`, `/v1beta/*`, `/api/v1beta/*`,
+`/responses`, `/codex/*`, `/systemone`, and their variants. Study, worker, and
+OpenClaw use the Compose-only URL `http://router:20128/v1` with
+`ATLAS_ROUTER_API_KEY`; never configure a public router URL as
+`ATLAS_ROUTER_URL`.
 
 The merged **System** page checks gateway reachability and the 9Router
 `/api/health` endpoint. It does not prove that a model works.
+
+The dashboard is internet-facing whenever Caddy and `ATLAS_DUCKDNS_BASE` are
+configured. Keep `.env` mode `600` and never commit it; `ROUTER_INITIAL_PASSWORD`
+and `ROUTER_JWT_SECRET` are generated as 32-byte hex secrets by
+`scripts/init-secrets.sh`. Use a strong unique dashboard password, rotate
+`ROUTER_JWT_SECRET` and recreate `router` if it leaks (which invalidates existing
+dashboard sessions), and keep the `9router.<base>` hostname unshared if you do
+not need remote administration. Caddy's edge rate limits and security headers
+are defense in depth, not a substitute for 9Router authentication.
 
 ### ATLAS coordinator and course tutors
 
